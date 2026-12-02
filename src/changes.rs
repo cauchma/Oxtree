@@ -1,0 +1,821 @@
+//! Working tree changes and commits, on explicit user action: list modified
+//! files, stage / unstage, diff, commit (or amend). Writes to the repository.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use git2::{
+    DiffOptions, ErrorCode, FileMode, IndexEntry, IndexTime, Oid, Patch, Repository,
+    RepositoryState, Status, StatusOptions,
+};
+
+use crate::repo::{self, FileDiff, RepoError, diff_lines, lossy};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChangeKind {
+    Added,
+    Modified,
+    Deleted,
+    Renamed,
+    Untracked,
+    Conflicted,
+}
+
+impl ChangeKind {
+    pub fn letter(self) -> &'static str {
+        match self {
+            ChangeKind::Added => "A",
+            ChangeKind::Modified => "M",
+            ChangeKind::Deleted => "D",
+            ChangeKind::Renamed => "R",
+            // As VS Code (issue #14): U untracked, C conflict.
+            ChangeKind::Untracked => "U",
+            ChangeKind::Conflicted => "C",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Change {
+    pub path: String,
+    pub kind: ChangeKind,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Changes {
+    pub staged: Vec<Change>,
+    pub unstaged: Vec<Change>,
+    /// A merge, rebase... is in progress: committing here is not offered.
+    pub busy_state: bool,
+    /// Message of the HEAD commit (to pre-fill an amend).
+    pub head_message: Option<String>,
+}
+
+fn open(workdir: &Path) -> Result<Repository, RepoError> {
+    repo::discover(workdir)
+}
+
+/// Staged and unstaged changes of the working tree.
+pub fn status(workdir: &Path) -> Result<Changes, RepoError> {
+    let repo = open(workdir)?;
+    let mut opts = StatusOptions::new();
+    opts.include_untracked(true)
+        .recurse_untracked_dirs(true)
+        .renames_head_to_index(true);
+    let statuses = repo.statuses(Some(&mut opts))?;
+    let mut out = Changes {
+        busy_state: repo.state() != RepositoryState::Clean,
+        head_message: repo
+            .head()
+            .ok()
+            .and_then(|h| h.peel_to_commit().ok())
+            .and_then(|c| c.message().ok().map(str::to_string)),
+        ..Changes::default()
+    };
+    for e in statuses.iter() {
+        let path = lossy(e.path_bytes());
+        let st = e.status();
+        if st.is_conflicted() {
+            out.unstaged.push(Change {
+                path,
+                kind: ChangeKind::Conflicted,
+            });
+            continue;
+        }
+        let staged = if st.contains(Status::INDEX_NEW) {
+            Some(ChangeKind::Added)
+        } else if st.contains(Status::INDEX_DELETED) {
+            Some(ChangeKind::Deleted)
+        } else if st.contains(Status::INDEX_RENAMED) {
+            Some(ChangeKind::Renamed)
+        } else if st.intersects(Status::INDEX_MODIFIED | Status::INDEX_TYPECHANGE) {
+            Some(ChangeKind::Modified)
+        } else {
+            None
+        };
+        if let Some(kind) = staged {
+            out.staged.push(Change {
+                path: path.clone(),
+                kind,
+            });
+        }
+        let unstaged = if st.contains(Status::WT_NEW) {
+            Some(ChangeKind::Untracked)
+        } else if st.contains(Status::WT_DELETED) {
+            Some(ChangeKind::Deleted)
+        } else if st.intersects(Status::WT_MODIFIED | Status::WT_TYPECHANGE | Status::WT_RENAMED) {
+            Some(ChangeKind::Modified)
+        } else {
+            None
+        };
+        if let Some(kind) = unstaged {
+            out.unstaged.push(Change { path, kind });
+        }
+    }
+    Ok(out)
+}
+
+/// Diff of one file: index against HEAD (`staged`) or working tree against
+/// the index. An untracked file is shown whole, as added.
+pub fn diff(workdir: &Path, path: &str, staged: bool) -> Result<FileDiff, RepoError> {
+    let repo = open(workdir)?;
+    let mut opts = DiffOptions::new();
+    opts.pathspec(path)
+        .disable_pathspec_match(true)
+        .include_untracked(true)
+        .show_untracked_content(true);
+    let diff = if staged {
+        let head = repo.head().ok().and_then(|h| h.peel_to_tree().ok());
+        repo.diff_tree_to_index(head.as_ref(), None, Some(&mut opts))?
+    } else {
+        repo.diff_index_to_workdir(None, Some(&mut opts))?
+    };
+    let (lines, binary, truncated) = diff_lines(&diff);
+    Ok(FileDiff {
+        oid: Oid::ZERO_SHA1,
+        path: path.to_string(),
+        binary,
+        lines,
+        truncated,
+    })
+}
+
+/// Adds the paths to the index (a deleted file is recorded as deleted).
+pub fn stage(workdir: &Path, paths: &[String]) -> Result<(), RepoError> {
+    let repo = open(workdir)?;
+    let root = repo
+        .workdir()
+        .ok_or_else(|| RepoError::Git("dépôt sans dossier de travail".into()))?
+        .to_path_buf();
+    let mut index = repo.index()?;
+    for p in paths {
+        // `symlink_metadata`: a link to a missing target is still a file.
+        if std::fs::symlink_metadata(root.join(p)).is_ok() {
+            index.add_path(Path::new(p))?;
+        } else {
+            index.remove_path(Path::new(p))?;
+        }
+    }
+    index.write()?;
+    Ok(())
+}
+
+/// Does the file still hold conflict markers (a line that starts with
+/// `<<<<<<<` or `>>>>>>>`)? Asked before a conflicted file is marked resolved
+/// as it is. A missing file (deleted to resolve) holds none, nor does a
+/// folder (submodule, file / folder conflict): staging says what goes wrong.
+pub fn has_conflict_markers(workdir: &Path, path: &str) -> Result<bool, RepoError> {
+    let repo = open(workdir)?;
+    let root = repo
+        .workdir()
+        .ok_or_else(|| RepoError::Git("dépôt sans dossier de travail".into()))?;
+    let file = root.join(path);
+    if file.is_dir() {
+        return Ok(false);
+    }
+    match std::fs::read(file) {
+        Ok(bytes) => Ok(markers_in(&bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(RepoError::Git(format!("lecture de « {path} » : {e}"))),
+    }
+}
+
+/// A line made of 7 `<` or 7 `>`, alone or followed by a space (the side's
+/// name), as git writes them. `=======` alone is not looked for: it is also
+/// a Markdown heading underline.
+fn markers_in(bytes: &[u8]) -> bool {
+    bytes.split(|&b| b == b'\n').any(|line| {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        [b"<<<<<<<", b">>>>>>>"]
+            .iter()
+            .any(|m| line.starts_with(*m) && matches!(line.get(7), None | Some(b' ')))
+    })
+}
+
+/// Removes the paths from the index (the working tree is left untouched):
+/// each entry goes back to its HEAD version, or leaves the index when HEAD
+/// does not have it. Exact paths: `reset_default` reads them as patterns,
+/// and unstaging `app/[id].tsx` would unstage `app/i.tsx` too.
+pub fn unstage(workdir: &Path, paths: &[String]) -> Result<(), RepoError> {
+    let repo = open(workdir)?;
+    let head_tree = match repo.head() {
+        Ok(head) => Some(head.peel_to_tree()?),
+        // No commit yet: the index simply forgets the files.
+        Err(e) if e.code() == ErrorCode::UnbornBranch => None,
+        Err(e) => return Err(e.into()),
+    };
+    let mut index = repo.index()?;
+    for p in paths {
+        let path = Path::new(p);
+        match head_tree.as_ref().map(|t| t.get_path(path)) {
+            Some(Ok(entry)) => index.add(&index_entry(
+                p,
+                entry.id(),
+                u32::try_from(entry.filemode()).unwrap_or(0o100_644),
+            ))?,
+            Some(Err(e)) if e.code() != ErrorCode::NotFound => return Err(e.into()),
+            // Not in HEAD (a new file): out of the index.
+            _ => match index.remove_path(path) {
+                Err(e) if e.code() != ErrorCode::NotFound => return Err(e.into()),
+                _ => {}
+            },
+        }
+    }
+    index.write()?;
+    Ok(())
+}
+
+/// Where a changed file (`path`, relative to the repository, `/`-separated)
+/// is on disk, with the system's separators.
+pub fn file_on_disk(workdir: &Path, path: &str) -> Result<std::path::PathBuf, RepoError> {
+    let repo = open(workdir)?;
+    let root = repo
+        .workdir()
+        .ok_or_else(|| RepoError::Git("dépôt sans dossier de travail".into()))?;
+    Ok(path
+        .split('/')
+        .fold(root.to_path_buf(), |dir, part| dir.join(part)))
+}
+
+/// Discards the unstaged changes of the paths, as VS Code does: a file the
+/// index knows goes back to its indexed version (`git checkout -- path`); a
+/// file it does not know (untracked) is deleted. Staged changes are kept.
+pub fn discard(workdir: &Path, paths: &[String]) -> Result<(), RepoError> {
+    let repo = open(workdir)?;
+    let root = repo
+        .workdir()
+        .ok_or_else(|| RepoError::Git("dépôt sans dossier de travail".into()))?
+        .to_path_buf();
+    let index = repo.index()?;
+    let mut checkout = git2::build::CheckoutBuilder::new();
+    // Exact paths, not patterns (as `unstage`).
+    checkout.force().disable_pathspec_match(true);
+    let (tracked, untracked): (Vec<&String>, Vec<&String>) = paths
+        .iter()
+        .partition(|p| index.get_path(Path::new(p.as_str()), 0).is_some());
+    // Tracked files first: a deletion that fails below leaves them restored.
+    if !tracked.is_empty() {
+        for p in &tracked {
+            checkout.path(p.as_str());
+        }
+        repo.checkout_index(None, Some(&mut checkout))?;
+    }
+    // Every untracked file is tried; the failures are reported together.
+    let mut failed = Vec::new();
+    for p in untracked {
+        let file = root.join(p);
+        if file.is_dir() {
+            // A nested repository, reported as a folder: left alone.
+            failed.push(format!("« {p} » : dossier non supprimé"));
+            continue;
+        }
+        match std::fs::remove_file(&file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                failed.push(format!("« {p} » : {e}"));
+            }
+            _ => {}
+        }
+    }
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(RepoError::Git(format!(
+            "suppression impossible\n{}",
+            failed.join("\n")
+        )))
+    }
+}
+
+/// Index entry of `path` with the content `id`, without stat data: git
+/// compares the content on the next status.
+fn index_entry(path: &str, id: Oid, mode: u32) -> IndexEntry {
+    IndexEntry {
+        ctime: IndexTime::new(0, 0),
+        mtime: IndexTime::new(0, 0),
+        dev: 0,
+        ino: 0,
+        mode,
+        uid: 0,
+        gid: 0,
+        file_size: 0,
+        id,
+        flags: 0,
+        flags_extended: 0,
+        path: path.as_bytes().to_vec(),
+    }
+}
+
+/// A changed line of a file diff, as the diff shows it: a removed line by
+/// its number in the old version, an added line by its number in the new one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LineRef {
+    Old(u32),
+    New(u32),
+}
+
+/// A changed line picked in a diff: where it is, and its text as shown
+/// (checked again before writing: a line that moved is not taken).
+pub type Picked = (LineRef, String);
+
+/// The line of a diff as `apply_lines` takes it (changed lines only).
+pub fn picked(line: &repo::DiffLine) -> Option<Picked> {
+    let at = match line.kind {
+        repo::LineKind::Added => line.new_no.map(LineRef::New),
+        repo::LineKind::Removed => line.old_no.map(LineRef::Old),
+        repo::LineKind::Context | repo::LineKind::Hunk => None,
+    };
+    at.map(|at| (at, line.text.clone()))
+}
+
+/// Stages part of a file (issue #2): the lines picked in its "non indexé"
+/// diff (`staged == false`), or unstages the lines picked in its "indexé"
+/// diff (`staged == true`). The working tree is never touched.
+///
+/// The diff is computed again, with the options of `diff`, and the index
+/// content rebuilt from its old side (the index, or HEAD) and the changes
+/// kept. A picked line that is no longer the same change (another number
+/// or another text) means the diff shown is out of date: nothing is written.
+pub fn apply_lines(
+    workdir: &Path,
+    path: &str,
+    staged: bool,
+    picked: &[Picked],
+) -> Result<(), RepoError> {
+    if picked.is_empty() {
+        return Ok(());
+    }
+    let repo = open(workdir)?;
+    let mut index = repo.index()?;
+    let file = Path::new(path);
+    if (1..=3).any(|stage| index.get_path(file, stage).is_some()) {
+        return Err(RepoError::Git(
+            "fichier en conflit : résolvez-le dans l'écran de fusion".into(),
+        ));
+    }
+    let head_tree = match repo.head() {
+        Ok(head) => Some(head.peel_to_tree()?),
+        Err(e) if e.code() == ErrorCode::UnbornBranch => None,
+        Err(e) => return Err(e.into()),
+    };
+    let mut opts = DiffOptions::new();
+    opts.pathspec(path)
+        .disable_pathspec_match(true)
+        .include_untracked(true)
+        .show_untracked_content(true);
+    let diff = if staged {
+        repo.diff_tree_to_index(head_tree.as_ref(), Some(&index), Some(&mut opts))?
+    } else {
+        repo.diff_index_to_workdir(Some(&index), Some(&mut opts))?
+    };
+    if diff.deltas().len() != 1 {
+        return Err(stale());
+    }
+    let whole =
+        || RepoError::Git("fichier binaire, lien ou sous-module : indexez-le en entier".into());
+    let patch = Patch::from_diff(&diff, 0)?.ok_or_else(whole)?;
+    let delta = patch.delta();
+    let text_mode = |m: FileMode| {
+        matches!(
+            m,
+            FileMode::Blob | FileMode::BlobExecutable | FileMode::Unreadable
+        )
+    };
+    if delta.flags().is_binary()
+        || !text_mode(delta.old_file().mode())
+        || !text_mode(delta.new_file().mode())
+    {
+        return Err(whole());
+    }
+
+    let mut changed = BTreeMap::new();
+    for h in 0..patch.num_hunks() {
+        for l in 0..patch.num_lines_in_hunk(h)? {
+            let line = patch.line_in_hunk(h, l)?;
+            let at = match (line.origin(), line.old_lineno(), line.new_lineno()) {
+                ('-', Some(o), _) => LineRef::Old(o),
+                ('+', _, Some(n)) => LineRef::New(n),
+                _ => continue,
+            };
+            changed.insert(at, repo::display_text(line.content()));
+        }
+    }
+    if picked
+        .iter()
+        .any(|(at, text)| changed.get(at) != Some(text))
+    {
+        return Err(stale());
+    }
+    let picked: BTreeSet<LineRef> = picked.iter().map(|(at, _)| *at).collect();
+    // Every change picked: the whole file, deletions and modes included.
+    if picked.len() == changed.len() {
+        let paths = [path.to_string()];
+        return if staged {
+            unstage(workdir, &paths)
+        } else {
+            stage(workdir, &paths)
+        };
+    }
+
+    let old_id = delta.old_file().id();
+    let old = if old_id.is_zero() {
+        Vec::new()
+    } else {
+        repo.find_blob(old_id)?.content().to_vec()
+    };
+    // Staging applies the picked changes; unstaging keeps all the others.
+    let content = rebuild(&old, &patch, |r| picked.contains(&r) != staged)?;
+    let id = repo.blob(&content)?;
+    // Mode: the index entry's, else (a new or deleted file) the other side's.
+    let mode = index.get_path(file, 0).map_or_else(
+        || {
+            [delta.new_file().mode(), delta.old_file().mode()]
+                .into_iter()
+                .find(|&m| m != FileMode::Unreadable)
+                .map_or(0o100_644, u32::from)
+        },
+        |e| e.mode,
+    );
+    index.add(&index_entry(path, id, mode))?;
+    index.write()?;
+    Ok(())
+}
+
+fn stale() -> RepoError {
+    RepoError::Git("le fichier a changé depuis l'affichage du diff : rechargez (F5)".into())
+}
+
+/// The old content with the changes `take` keeps: context and changes not
+/// taken stay as they were; removed lines taken go, added lines taken come in.
+fn rebuild(
+    old: &[u8],
+    patch: &Patch<'_>,
+    take: impl Fn(LineRef) -> bool,
+) -> Result<Vec<u8>, RepoError> {
+    /// Appends a line; a last line without a newline gets one when another
+    /// line follows it.
+    fn push(out: &mut Vec<u8>, line: &[u8]) {
+        if out.last().is_some_and(|&b| b != b'\n') {
+            out.push(b'\n');
+        }
+        out.extend_from_slice(line);
+    }
+    let old_lines: Vec<&[u8]> = old.split_inclusive(|&b| b == b'\n').collect();
+    // Copies the old lines up to `end` (a line number, inclusive).
+    let copy_to = |out: &mut Vec<u8>, next: &mut usize, end: usize| {
+        if end > old_lines.len() {
+            return Err(stale());
+        }
+        while *next < end {
+            push(out, old_lines[*next]);
+            *next += 1;
+        }
+        Ok(())
+    };
+    let mut out = Vec::with_capacity(old.len());
+    // Old lines already copied or dropped.
+    let mut next = 0;
+    for h in 0..patch.num_hunks() {
+        for l in 0..patch.num_lines_in_hunk(h)? {
+            let line = patch.line_in_hunk(h, l)?;
+            match (line.origin(), line.old_lineno(), line.new_lineno()) {
+                (' ', Some(o), _) => copy_to(&mut out, &mut next, o as usize)?,
+                ('-', Some(o), _) => {
+                    copy_to(&mut out, &mut next, (o as usize).saturating_sub(1))?;
+                    if take(LineRef::Old(o)) {
+                        next = o as usize;
+                    } else {
+                        copy_to(&mut out, &mut next, o as usize)?;
+                    }
+                }
+                ('+', _, Some(n)) if take(LineRef::New(n)) => push(&mut out, line.content()),
+                // "\ No newline at end of file": the bytes already say it.
+                _ => {}
+            }
+        }
+    }
+    copy_to(&mut out, &mut next, old_lines.len())?;
+    Ok(out)
+}
+
+/// Commits the index (or amends HEAD). Returns the new commit.
+pub fn commit(workdir: &Path, message: &str, amend: bool) -> Result<Oid, RepoError> {
+    let message = message.trim();
+    if message.is_empty() {
+        return Err(RepoError::Git("le message de commit est vide".into()));
+    }
+    let repo = open(workdir)?;
+    if repo.state() != RepositoryState::Clean {
+        return Err(RepoError::Git(
+            "une fusion ou un rebase est en cours : terminez-le d'abord".into(),
+        ));
+    }
+    let mut index = repo.index()?;
+    let tree = repo.find_tree(index.write_tree()?)?;
+    let parent = match repo.head() {
+        Ok(h) => Some(h.peel_to_commit()?),
+        Err(e) if e.code() == ErrorCode::UnbornBranch => None,
+        Err(e) => return Err(e.into()),
+    };
+    let message = format!("{message}\n");
+    if amend {
+        let Some(head) = parent else {
+            return Err(RepoError::Git("aucun commit à modifier".into()));
+        };
+        return Ok(head.amend(Some("HEAD"), None, None, None, Some(&message), Some(&tree))?);
+    }
+    if parent.as_ref().is_some_and(|p| p.tree_id() == tree.id())
+        || (parent.is_none() && tree.is_empty())
+    {
+        return Err(RepoError::Git(
+            "rien n'est indexé : indexez des fichiers".into(),
+        ));
+    }
+    let sig = repo.signature().map_err(|_| {
+        RepoError::Git("identité inconnue : définissez user.name et user.email dans git".into())
+    })?;
+    let parents: Vec<&git2::Commit<'_>> = parent.iter().collect();
+    Ok(repo.commit(Some("HEAD"), &sig, &sig, &message, &tree, &parents)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn tmp(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("oxtree-changes-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).expect("mkdir");
+        d
+    }
+
+    #[test]
+    fn finds_conflict_markers() {
+        assert!(markers_in(
+            b"a\n<<<<<<< HEAD\nb\n=======\nc\n>>>>>>> topic\n"
+        ));
+        assert!(markers_in(b"a\r\n>>>>>>> topic\r\n"));
+        assert!(markers_in(b"<<<<<<<\n"));
+        // A Markdown underline, or a longer run of signs, is not a marker.
+        assert!(!markers_in(b"Title\n=======\ntext\n"));
+        assert!(!markers_in(b"<<<<<<<<<< not a marker\n x <<<<<<< y\n"));
+        assert!(!markers_in(b""));
+    }
+
+    #[test]
+    fn conflict_markers_of_a_missing_file() {
+        let dir = tmp("markers");
+        Repository::init(&dir).expect("init");
+        fs::write(dir.join("f.txt"), "ok\n>>>>>>> theirs\n").expect("write");
+        assert!(has_conflict_markers(&dir, "f.txt").expect("read"));
+        // Deleted to resolve the conflict: nothing left to check.
+        assert!(!has_conflict_markers(&dir, "gone.txt").expect("missing"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unstage_takes_paths_literally() {
+        let dir = tmp("literal");
+        let repo = Repository::init(&dir).expect("init");
+        let mut cfg = repo.config().expect("config");
+        cfg.set_str("user.name", "T").expect("name");
+        cfg.set_str("user.email", "t@t").expect("email");
+        fs::create_dir_all(dir.join("app")).expect("mkdir");
+        fs::write(dir.join("app/i.tsx"), "1\n").expect("write");
+        stage(&dir, &["app/i.tsx".into()]).expect("stage");
+        commit(&dir, "first", false).expect("commit");
+
+        // "[id]" as a pattern matches "i": only the bracketed file must move.
+        fs::write(dir.join("app/i.tsx"), "2\n").expect("write");
+        fs::write(dir.join("app/[id].tsx"), "new\n").expect("write");
+        stage(&dir, &["app/i.tsx".into(), "app/[id].tsx".into()]).expect("stage");
+        unstage(&dir, &["app/[id].tsx".into()]).expect("unstage");
+        let c = status(&dir).expect("status");
+        let staged: Vec<&str> = c.staged.iter().map(|s| s.path.as_str()).collect();
+        assert_eq!(staged, vec!["app/i.tsx"]);
+
+        // Back to the HEAD version (not out of the index) for a tracked file.
+        unstage(&dir, &["app/i.tsx".into()]).expect("unstage");
+        let c = status(&dir).expect("status");
+        assert!(c.staged.is_empty());
+        assert!(
+            c.unstaged
+                .iter()
+                .any(|u| u.path == "app/i.tsx" && u.kind == ChangeKind::Modified)
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn discard_restores_the_index_version_and_deletes_untracked() {
+        let dir = init("discard");
+        fs::write(dir.join("a.txt"), "1\n").expect("write");
+        fs::write(dir.join("[b].txt"), "1\n").expect("write");
+        fs::write(dir.join("b.txt"), "1\n").expect("write");
+        stage(&dir, &["a.txt".into(), "[b].txt".into(), "b.txt".into()]).expect("stage");
+        commit(&dir, "first", false).expect("commit");
+
+        // a.txt: staged "2", then "3" in the working tree.
+        fs::write(dir.join("a.txt"), "2\n").expect("write");
+        stage(&dir, &["a.txt".into()]).expect("stage");
+        fs::write(dir.join("a.txt"), "3\n").expect("write");
+        fs::write(dir.join("[b].txt"), "2\n").expect("write");
+        fs::write(dir.join("b.txt"), "2\n").expect("write");
+        fs::write(dir.join("new.txt"), "x\n").expect("write");
+        discard(&dir, &["a.txt".into(), "[b].txt".into(), "new.txt".into()]).expect("discard");
+
+        // Back to the staged version, the staged change kept.
+        assert_eq!(fs::read_to_string(dir.join("a.txt")).expect("read"), "2\n");
+        assert_eq!(
+            fs::read_to_string(dir.join("[b].txt")).expect("read"),
+            "1\n"
+        );
+        // "[b]" is not a pattern: b.txt keeps its change.
+        assert_eq!(fs::read_to_string(dir.join("b.txt")).expect("read"), "2\n");
+        assert!(!dir.join("new.txt").exists());
+        let c = status(&dir).expect("status");
+        let unstaged: Vec<&str> = c.unstaged.iter().map(|s| s.path.as_str()).collect();
+        assert_eq!(unstaged, vec!["b.txt"]);
+        assert_eq!(c.staged.len(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The changed lines `refs` of the current diff, as the UI picks them.
+    fn pk(dir: &Path, path: &str, staged: bool, refs: &[LineRef]) -> Vec<Picked> {
+        diff(dir, path, staged)
+            .expect("diff")
+            .lines
+            .iter()
+            .filter_map(picked)
+            .filter(|(at, _)| refs.contains(at))
+            .collect()
+    }
+
+    fn init(name: &str) -> std::path::PathBuf {
+        let dir = tmp(name);
+        let repo = Repository::init(&dir).expect("init");
+        let mut cfg = repo.config().expect("config");
+        cfg.set_str("user.name", "T").expect("name");
+        cfg.set_str("user.email", "t@t").expect("email");
+        dir
+    }
+
+    #[test]
+    fn some_lines_of_deletions_and_crlf() {
+        use LineRef::{New, Old};
+        // A file deleted on disk: one removed line staged.
+        let dir = init("deleted");
+        fs::write(dir.join("a.txt"), "1\n2\n3\n").expect("write");
+        stage(&dir, &["a.txt".into()]).expect("stage");
+        commit(&dir, "first", false).expect("commit");
+        fs::remove_file(dir.join("a.txt")).expect("rm");
+        apply_lines(&dir, "a.txt", false, &pk(&dir, "a.txt", false, &[Old(2)])).expect("one");
+        assert_eq!(index_text(&dir, "a.txt"), "1\n3\n");
+        // The whole deletion staged, then one line of it unstaged: it comes back.
+        stage(&dir, &["a.txt".into()]).expect("stage deletion");
+        apply_lines(&dir, "a.txt", true, &pk(&dir, "a.txt", true, &[Old(1)])).expect("back");
+        assert_eq!(index_text(&dir, "a.txt"), "1\n");
+        let _ = fs::remove_dir_all(&dir);
+
+        // CRLF on disk with core.autocrlf: the index keeps LF.
+        let dir = init("crlf");
+        Repository::open(&dir)
+            .expect("open")
+            .config()
+            .expect("config")
+            .set_bool("core.autocrlf", true)
+            .expect("autocrlf");
+        fs::write(dir.join("c.txt"), "a\r\nb\r\nc\r\n").expect("write");
+        stage(&dir, &["c.txt".into()]).expect("stage");
+        commit(&dir, "first", false).expect("commit");
+        assert_eq!(index_text(&dir, "c.txt"), "a\nb\nc\n");
+        fs::write(dir.join("c.txt"), "a\r\nB\r\nc\r\nd\r\n").expect("write");
+        apply_lines(&dir, "c.txt", false, &pk(&dir, "c.txt", false, &[New(4)])).expect("crlf");
+        assert_eq!(index_text(&dir, "c.txt"), "a\nb\nc\nd\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn index_text(dir: &Path, path: &str) -> String {
+        let repo = Repository::open(dir).expect("open");
+        let index = repo.index().expect("index");
+        let entry = index.get_path(Path::new(path), 0).expect("in the index");
+        let blob = repo.find_blob(entry.id).expect("blob");
+        String::from_utf8(blob.content().to_vec()).expect("utf-8")
+    }
+
+    #[test]
+    fn stage_and_unstage_some_lines() {
+        let dir = tmp("lines");
+        let repo = Repository::init(&dir).expect("init");
+        let mut cfg = repo.config().expect("config");
+        cfg.set_str("user.name", "T").expect("name");
+        cfg.set_str("user.email", "t@t").expect("email");
+        let base = "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n";
+        fs::write(dir.join("a.txt"), base).expect("write");
+        stage(&dir, &["a.txt".into()]).expect("stage");
+        commit(&dir, "first", false).expect("commit");
+
+        // Two changes far apart, and a last line without a newline.
+        fs::write(dir.join("a.txt"), "1\nTWO\n3\n4\n5\n6\n7\n8\nNINE\n10\n11").expect("write");
+        use LineRef::{New, Old};
+        apply_lines(
+            &dir,
+            "a.txt",
+            false,
+            &pk(&dir, "a.txt", false, &[Old(2), New(2)]),
+        )
+        .expect("first change");
+        assert_eq!(
+            index_text(&dir, "a.txt"),
+            "1\nTWO\n3\n4\n5\n6\n7\n8\n9\n10\n"
+        );
+        apply_lines(&dir, "a.txt", false, &pk(&dir, "a.txt", false, &[New(11)]))
+            .expect("added line");
+        assert_eq!(
+            index_text(&dir, "a.txt"),
+            "1\nTWO\n3\n4\n5\n6\n7\n8\n9\n10\n11"
+        );
+
+        // Unstaging from the staged diff keeps the other staged change.
+        apply_lines(
+            &dir,
+            "a.txt",
+            true,
+            &pk(&dir, "a.txt", true, &[Old(2), New(2)]),
+        )
+        .expect("unstage");
+        assert_eq!(
+            index_text(&dir, "a.txt"),
+            "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11"
+        );
+        // Half a change: the removal alone.
+        apply_lines(&dir, "a.txt", false, &pk(&dir, "a.txt", false, &[Old(9)])).expect("removal");
+        assert_eq!(index_text(&dir, "a.txt"), "1\n2\n3\n4\n5\n6\n7\n8\n10\n11");
+
+        // A line that is not a change: the diff shown is out of date.
+        assert!(apply_lines(&dir, "a.txt", false, &[(Old(5), "5".into())]).is_err());
+        // The right number, another text: the line moved since it was shown.
+        assert!(apply_lines(&dir, "a.txt", false, &[(New(9), "9".into())]).is_err());
+        assert_eq!(index_text(&dir, "a.txt"), "1\n2\n3\n4\n5\n6\n7\n8\n10\n11");
+
+        // Every change picked: the whole file, as with "+".
+        let all: Vec<Picked> = diff(&dir, "a.txt", false)
+            .expect("diff")
+            .lines
+            .iter()
+            .filter_map(picked)
+            .collect();
+        apply_lines(&dir, "a.txt", false, &all).expect("all");
+        assert!(status(&dir).expect("status").unstaged.is_empty());
+
+        // A new file: part of it staged, the rest stays untracked work.
+        fs::write(dir.join("b.txt"), "x\ny\nz\n").expect("write");
+        apply_lines(&dir, "b.txt", false, &pk(&dir, "b.txt", false, &[New(2)])).expect("new file");
+        assert_eq!(index_text(&dir, "b.txt"), "y\n");
+        let c = status(&dir).expect("status");
+        assert!(c.staged.iter().any(|s| s.path == "b.txt"));
+        assert!(c.unstaged.iter().any(|s| s.path == "b.txt"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stage_commit_amend_cycle() {
+        let dir = tmp("cycle");
+        let repo = Repository::init(&dir).expect("init");
+        let mut cfg = repo.config().expect("config");
+        cfg.set_str("user.name", "T").expect("name");
+        cfg.set_str("user.email", "t@t").expect("email");
+
+        fs::write(dir.join("a.txt"), "1\n").expect("write");
+        let c = status(&dir).expect("status");
+        assert_eq!(c.unstaged.len(), 1);
+        assert_eq!(c.unstaged[0].kind, ChangeKind::Untracked);
+        assert!(commit(&dir, "x", false).is_err(), "nothing staged");
+
+        stage(&dir, &["a.txt".into()]).expect("stage");
+        let c = status(&dir).expect("status");
+        assert_eq!((c.staged.len(), c.unstaged.len()), (1, 0));
+        assert!(!diff(&dir, "a.txt", true).expect("diff").lines.is_empty());
+        assert!(commit(&dir, "  ", false).is_err(), "empty message");
+        commit(&dir, "first", false).expect("commit");
+
+        fs::write(dir.join("a.txt"), "2\n").expect("write");
+        let c = status(&dir).expect("status");
+        assert_eq!(c.unstaged[0].kind, ChangeKind::Modified);
+        assert!(!diff(&dir, "a.txt", false).expect("diff").lines.is_empty());
+        stage(&dir, &["a.txt".into()]).expect("stage");
+        unstage(&dir, &["a.txt".into()]).expect("unstage");
+        assert_eq!(status(&dir).expect("status").staged.len(), 0);
+        stage(&dir, &["a.txt".into()]).expect("stage");
+        commit(&dir, "first, reworded", true).expect("amend");
+        let head = repo.head().expect("head").peel_to_commit().expect("commit");
+        assert_eq!(head.message().ok(), Some("first, reworded\n"));
+        assert_eq!(head.parent_count(), 0, "amend keeps a single commit");
+
+        fs::remove_file(dir.join("a.txt")).expect("rm");
+        stage(&dir, &["a.txt".into()]).expect("stage deletion");
+        let c = status(&dir).expect("status");
+        assert_eq!(c.staged[0].kind, ChangeKind::Deleted);
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

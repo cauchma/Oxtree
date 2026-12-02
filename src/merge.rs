@@ -1,0 +1,695 @@
+//! Merge conflict resolution (J7). The only module that writes to the
+//! repository, and only on an explicit user action: write a resolved file,
+//! commit the merge, abort the merge.
+
+use std::fmt;
+use std::path::Path;
+
+use git2::{MergeFileInput, MergeFileOptions, ObjectType, Oid, RepositoryState, ResetType};
+
+use crate::repo::{self, lossy};
+
+#[derive(Debug, Clone)]
+pub enum MergeError {
+    Git(String),
+    Io(String),
+    Invalid(String),
+}
+
+impl fmt::Display for MergeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            MergeError::Git(m) => write!(f, "erreur git : {m}"),
+            MergeError::Io(m) => write!(f, "erreur d'écriture : {m}"),
+            MergeError::Invalid(m) => f.write_str(m),
+        }
+    }
+}
+
+impl From<git2::Error> for MergeError {
+    fn from(e: git2::Error) -> Self {
+        MergeError::Git(e.message().to_string())
+    }
+}
+
+impl From<std::io::Error> for MergeError {
+    fn from(e: std::io::Error) -> Self {
+        MergeError::Io(e.to_string())
+    }
+}
+
+impl From<repo::RepoError> for MergeError {
+    fn from(e: repo::RepoError) -> Self {
+        MergeError::Git(e.to_string())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Ours,
+    Theirs,
+}
+
+/// One conflict hunk. Lines keep their end-of-line characters.
+#[derive(Debug, Clone)]
+pub struct Block {
+    pub ours: Vec<String>,
+    pub theirs: Vec<String>,
+    pub base: Vec<String>,
+    /// First line of the hunk in our version (1-based).
+    pub line: usize,
+    /// Sides sent to the result, in the order they were chosen. Empty: unresolved.
+    pub choice: Vec<Side>,
+}
+
+impl Block {
+    pub fn is_resolved(&self) -> bool {
+        !self.choice.is_empty()
+    }
+
+    pub fn side(&self, side: Side) -> &[String] {
+        match side {
+            Side::Ours => &self.ours,
+            Side::Theirs => &self.theirs,
+        }
+    }
+
+    /// Longest of the three versions, in lines (aligned height of variant B).
+    pub fn height(&self) -> usize {
+        self.ours.len().max(self.theirs.len()).max(self.base.len())
+    }
+
+    /// Lines kept in the result, with their origin.
+    pub fn result(&self) -> Vec<(Side, &str)> {
+        self.choice
+            .iter()
+            .flat_map(|&s| self.side(s).iter().map(move |l| (s, l.as_str())))
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum Segment {
+    Common(Vec<String>),
+    Conflict(Block),
+}
+
+#[derive(Debug, Clone)]
+pub struct ConflictFile {
+    pub path: String,
+    pub segments: Vec<Segment>,
+    /// Why the file cannot be resolved in the app (binary, not UTF-8).
+    pub unsupported: Option<String>,
+    /// The file on disk and in the index matches the current choices.
+    pub written: bool,
+}
+
+impl ConflictFile {
+    pub fn blocks(&self) -> impl Iterator<Item = &Block> {
+        self.segments.iter().filter_map(|s| match s {
+            Segment::Conflict(b) => Some(b),
+            Segment::Common(_) => None,
+        })
+    }
+
+    pub fn block_count(&self) -> usize {
+        self.blocks().count()
+    }
+
+    pub fn resolved_count(&self) -> usize {
+        self.blocks().filter(|b| b.is_resolved()).count()
+    }
+
+    pub fn is_resolved(&self) -> bool {
+        self.unsupported.is_none() && self.resolved_count() == self.block_count()
+    }
+
+    /// The `n`-th conflict block.
+    pub fn block_mut(&mut self, n: usize) -> Option<&mut Block> {
+        self.segments
+            .iter_mut()
+            .filter_map(|s| match s {
+                Segment::Conflict(b) => Some(b),
+                Segment::Common(_) => None,
+            })
+            .nth(n)
+    }
+
+    /// The file as it will be written; `None` while a block is unresolved.
+    pub fn render(&self) -> Option<String> {
+        if !self.is_resolved() {
+            return None;
+        }
+        let mut lines: Vec<&str> = Vec::new();
+        for seg in &self.segments {
+            match seg {
+                Segment::Common(l) => lines.extend(l.iter().map(String::as_str)),
+                Segment::Conflict(b) => lines.extend(b.result().into_iter().map(|(_, l)| l)),
+            }
+        }
+        let mut out = String::new();
+        let last = lines.len().saturating_sub(1);
+        for (i, l) in lines.iter().enumerate() {
+            out.push_str(l);
+            // A line without end-of-line followed by more content.
+            if i < last && !l.ends_with('\n') {
+                out.push('\n');
+            }
+        }
+        Some(out)
+    }
+}
+
+/// A merge in progress.
+#[derive(Debug, Clone)]
+pub struct MergeState {
+    pub ours_name: String,
+    pub theirs_name: String,
+    pub ours_short: String,
+    pub theirs_short: String,
+    pub files: Vec<ConflictFile>,
+    /// Files changed by the merge and staged without conflict.
+    pub auto_merged: usize,
+    /// Content of MERGE_MSG.
+    pub message: String,
+}
+
+impl MergeState {
+    pub fn total_blocks(&self) -> usize {
+        self.files.iter().map(ConflictFile::block_count).sum()
+    }
+
+    pub fn resolved_blocks(&self) -> usize {
+        self.files.iter().map(ConflictFile::resolved_count).sum()
+    }
+
+    /// Every file is resolved and written (the merge can be committed).
+    pub fn ready(&self) -> bool {
+        self.files.iter().all(|f| f.is_resolved() && f.written)
+    }
+
+    /// Replaces the choice of a block. The file is no longer in sync with disk.
+    pub fn set_choice(&mut self, file: usize, block: usize, choice: Vec<Side>) {
+        if let Some(f) = self.files.get_mut(file)
+            && let Some(b) = f.block_mut(block)
+        {
+            b.choice = choice;
+            f.written = false;
+        }
+    }
+
+    /// Sends a side to the result after the ones already sent (variant B).
+    pub fn send_side(&mut self, file: usize, block: usize, side: Side) {
+        let Some(b) = self.files.get(file).and_then(|f| f.blocks().nth(block)) else {
+            return;
+        };
+        if b.choice.contains(&side) {
+            return;
+        }
+        let mut choice = b.choice.clone();
+        choice.push(side);
+        self.set_choice(file, block, choice);
+    }
+
+    /// Writes a resolved file to the working tree and stages it.
+    pub fn write_file(&mut self, workdir: &Path, file: usize) -> Result<(), MergeError> {
+        let f = self
+            .files
+            .get_mut(file)
+            .ok_or_else(|| MergeError::Invalid("fichier inconnu".into()))?;
+        let content = f
+            .render()
+            .ok_or_else(|| MergeError::Invalid("il reste des conflits dans ce fichier".into()))?;
+        let repo = repo::discover(workdir)?;
+        let root = repo
+            .workdir()
+            .ok_or_else(|| MergeError::Invalid("dépôt sans répertoire de travail".into()))?;
+        std::fs::write(root.join(&f.path), content)?;
+        let mut index = repo.index()?;
+        index.add_path(Path::new(&f.path))?;
+        index.write()?;
+        f.written = true;
+        Ok(())
+    }
+}
+
+/// Splits a diff3-style merge result into common lines and conflict blocks.
+fn parse_markers(content: &str) -> Vec<Segment> {
+    #[derive(PartialEq)]
+    enum Zone {
+        Common,
+        Ours,
+        Base,
+        Theirs,
+    }
+    let mut segments = Vec::new();
+    let mut common: Vec<String> = Vec::new();
+    let mut zone = Zone::Common;
+    let mut block = Block {
+        ours: vec![],
+        theirs: vec![],
+        base: vec![],
+        line: 0,
+        choice: vec![],
+    };
+    let mut ours_line = 1;
+    for line in content.split_inclusive('\n') {
+        let bare = line.trim_end_matches(['\r', '\n']);
+        match zone {
+            Zone::Common if bare.starts_with("<<<<<<<") => {
+                if !common.is_empty() {
+                    segments.push(Segment::Common(std::mem::take(&mut common)));
+                }
+                block.line = ours_line;
+                zone = Zone::Ours;
+            }
+            Zone::Ours if bare.starts_with("|||||||") => zone = Zone::Base,
+            Zone::Ours | Zone::Base if bare == "=======" => zone = Zone::Theirs,
+            Zone::Theirs if bare.starts_with(">>>>>>>") => {
+                ours_line += block.ours.len();
+                let finished = std::mem::replace(
+                    &mut block,
+                    Block {
+                        ours: vec![],
+                        theirs: vec![],
+                        base: vec![],
+                        line: 0,
+                        choice: vec![],
+                    },
+                );
+                segments.push(Segment::Conflict(finished));
+                zone = Zone::Common;
+            }
+            Zone::Common => {
+                ours_line += 1;
+                common.push(line.to_string());
+            }
+            Zone::Ours => block.ours.push(line.to_string()),
+            Zone::Base => block.base.push(line.to_string()),
+            Zone::Theirs => block.theirs.push(line.to_string()),
+        }
+    }
+    if !common.is_empty() {
+        segments.push(Segment::Common(common));
+    }
+    segments
+}
+
+fn blob_text(
+    repo: &git2::Repository,
+    entry: Option<&git2::IndexEntry>,
+) -> Result<Vec<u8>, git2::Error> {
+    match entry {
+        Some(e) => Ok(repo.find_blob(e.id)?.content().to_vec()),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// Reads the three versions of a file and cuts them into conflict blocks.
+fn read_conflict(
+    repo: &git2::Repository,
+    conflict: &git2::IndexConflict,
+) -> Result<ConflictFile, MergeError> {
+    let entry = conflict
+        .our
+        .as_ref()
+        .or(conflict.their.as_ref())
+        .or(conflict.ancestor.as_ref())
+        .ok_or_else(|| MergeError::Invalid("conflit sans entrée".into()))?;
+    let path = lossy(&entry.path);
+    let base = blob_text(repo, conflict.ancestor.as_ref())?;
+    let ours = blob_text(repo, conflict.our.as_ref())?;
+    let theirs = blob_text(repo, conflict.their.as_ref())?;
+
+    let unsupported = [&base, &ours, &theirs].iter().find_map(|b| {
+        if b.contains(&0) {
+            Some("fichier binaire : à résoudre avec git en ligne de commande".to_string())
+        } else if std::str::from_utf8(b).is_err() {
+            Some("fichier non UTF-8 : à résoudre avec git en ligne de commande".to_string())
+        } else {
+            None
+        }
+    });
+    if unsupported.is_some() {
+        return Ok(ConflictFile {
+            path,
+            segments: Vec::new(),
+            unsupported,
+            written: false,
+        });
+    }
+
+    fn input<'a>(content: &'a [u8], path: &str) -> MergeFileInput<'a> {
+        let mut i = MergeFileInput::new();
+        i.content(content);
+        i.path(path);
+        i
+    }
+    let mut opts = MergeFileOptions::new();
+    opts.style_diff3(true);
+    let merged = git2::merge_file(
+        &input(&base, &path),
+        &input(&ours, &path),
+        &input(&theirs, &path),
+        Some(&mut opts),
+    )?;
+    let text = String::from_utf8_lossy(merged.content()).into_owned();
+    Ok(ConflictFile {
+        path,
+        segments: parse_markers(&text),
+        unsupported: None,
+        written: false,
+    })
+}
+
+/// Branch name from a MERGE_MSG first line ("Merge branch 'x' into main").
+fn theirs_from_message(message: &str) -> Option<String> {
+    let first = message.lines().next()?;
+    let start = first.find('\'')? + 1;
+    let len = first[start..].find('\'')?;
+    Some(first[start..start + len].to_string())
+}
+
+/// The merge in progress in the repository of `workdir`, if any.
+pub fn load(workdir: &Path) -> Result<Option<MergeState>, MergeError> {
+    let mut repo = repo::discover(workdir)?;
+    if repo.state() != RepositoryState::Merge {
+        return Ok(None);
+    }
+    let mut heads = Vec::new();
+    repo.mergehead_foreach(|oid| {
+        heads.push(*oid);
+        true
+    })?;
+    let message = repo.message().unwrap_or_default();
+    let head_commit = repo.head()?.peel_to_commit()?;
+    let short = |oid: Oid| oid.to_string().chars().take(7).collect::<String>();
+    let theirs_short = heads.first().map(|o| short(*o)).unwrap_or_default();
+    let ours_name = repo.head()?.shorthand().unwrap_or("HEAD").to_string();
+    let theirs_name = theirs_from_message(&message).unwrap_or_else(|| theirs_short.clone());
+
+    let index = repo.index()?;
+    let mut files = Vec::new();
+    for conflict in index.conflicts()? {
+        files.push(read_conflict(&repo, &conflict?)?);
+    }
+    let conflicted: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+    let head_tree = head_commit.tree()?;
+    let diff = repo.diff_tree_to_index(Some(&head_tree), Some(&index), None)?;
+    let auto_merged = diff
+        .deltas()
+        .filter(|d| {
+            let p = d
+                .new_file()
+                .path()
+                .map(|p| lossy(p.as_os_str().as_encoded_bytes()));
+            p.is_some_and(|p| !conflicted.contains(&p.as_str()))
+        })
+        .count();
+    // A merge with nothing to resolve (all staged) can still be committed.
+    for f in &mut files {
+        f.written = false;
+    }
+    Ok(Some(MergeState {
+        ours_name,
+        theirs_name,
+        ours_short: short(head_commit.id()),
+        theirs_short,
+        files,
+        auto_merged,
+        message,
+    }))
+}
+
+/// Creates the merge commit (HEAD and MERGE_HEAD as parents) and ends the merge.
+pub fn commit(workdir: &Path) -> Result<Oid, MergeError> {
+    let mut repo = repo::discover(workdir)?;
+    if repo.state() != RepositoryState::Merge {
+        return Err(MergeError::Invalid("aucune fusion en cours".into()));
+    }
+    let mut heads = Vec::new();
+    repo.mergehead_foreach(|oid| {
+        heads.push(*oid);
+        true
+    })?;
+    let mut index = repo.index()?;
+    if index.has_conflicts() {
+        return Err(MergeError::Invalid(
+            "il reste des conflits non résolus".into(),
+        ));
+    }
+    let tree = repo.find_tree(index.write_tree()?)?;
+    let sig = repo.signature()?;
+    let mut parents = vec![repo.head()?.peel_to_commit()?];
+    for oid in heads {
+        parents.push(repo.find_commit(oid)?);
+    }
+    let message = repo.message()?;
+    let refs: Vec<&git2::Commit<'_>> = parents.iter().collect();
+    let oid = repo.commit(Some("HEAD"), &sig, &sig, &message, &tree, &refs)?;
+    repo.cleanup_state()?;
+    Ok(oid)
+}
+
+/// Abandons the merge: hard reset on HEAD (working tree changes are lost).
+pub fn abort(workdir: &Path) -> Result<(), MergeError> {
+    let repo = repo::discover(workdir)?;
+    let head = repo.head()?.peel(ObjectType::Commit)?;
+    repo.reset(&head, ResetType::Hard, None)?;
+    repo.cleanup_state()?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new() -> TempDir {
+            let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos());
+            let dir = std::env::temp_dir()
+                .join(format!("oxtree-test-{}-{nanos}-{n}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            TempDir(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn lines(prefix: &str, a: &str, b: &str) -> String {
+        (1..=12)
+            .map(|i| match i {
+                2 => format!("{a}\n"),
+                11 => format!("{b}\n"),
+                _ => format!("{prefix}{i}\n"),
+            })
+            .collect()
+    }
+
+    fn commit_all(repo: &git2::Repository, msg: &str) -> Oid {
+        let mut index = repo.index().unwrap();
+        index
+            .add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)
+            .unwrap();
+        index.write().unwrap();
+        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let sig = git2::Signature::now("Test", "test@example.com").unwrap();
+        let parents: Vec<git2::Commit<'_>> = repo
+            .head()
+            .ok()
+            .and_then(|h| h.peel_to_commit().ok())
+            .into_iter()
+            .collect();
+        let refs: Vec<&git2::Commit<'_>> = parents.iter().collect();
+        repo.commit(Some("HEAD"), &sig, &sig, msg, &tree, &refs)
+            .unwrap()
+    }
+
+    /// A repository in the middle of a conflicting merge: two blocks in `f.txt`,
+    /// plus `clean.txt` changed only on the feature branch.
+    fn conflicted() -> (TempDir, git2::Repository) {
+        let dir = TempDir::new();
+        let repo = git2::Repository::init(&dir.0).unwrap();
+        let mut cfg = repo.config().unwrap();
+        cfg.set_str("user.name", "Test").unwrap();
+        cfg.set_str("user.email", "test@example.com").unwrap();
+        std::fs::write(dir.0.join("f.txt"), lines("l", "l2", "l11")).unwrap();
+        std::fs::write(dir.0.join("clean.txt"), "one\n").unwrap();
+        let base = commit_all(&repo, "base");
+        let main_branch = repo.head().unwrap().name().unwrap().to_string();
+        {
+            let base_commit = repo.find_commit(base).unwrap();
+            repo.branch("feature", &base_commit, false).unwrap();
+        }
+
+        std::fs::write(dir.0.join("f.txt"), lines("l", "ours2", "ours11")).unwrap();
+        commit_all(&repo, "ours");
+
+        repo.set_head("refs/heads/feature").unwrap();
+        repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force()))
+            .unwrap();
+        std::fs::write(dir.0.join("f.txt"), lines("l", "theirs2", "theirs11")).unwrap();
+        std::fs::write(dir.0.join("clean.txt"), "one\ntwo\n").unwrap();
+        commit_all(&repo, "theirs");
+
+        repo.set_head(&main_branch).unwrap();
+        repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force()))
+            .unwrap();
+        {
+            let theirs = repo.find_reference("refs/heads/feature").unwrap();
+            let annotated = repo.reference_to_annotated_commit(&theirs).unwrap();
+            repo.merge(&[&annotated], None, None).unwrap();
+        }
+        (dir, repo)
+    }
+
+    /// "Marquer comme résolu" of the Modifications screen: staging the file as
+    /// it is ends its conflict, whether it was edited or deleted.
+    #[test]
+    fn staging_a_conflicted_file_resolves_it() {
+        use crate::changes::{self, ChangeKind};
+        for delete in [false, true] {
+            let (dir, repo) = conflicted();
+            if delete {
+                std::fs::remove_file(dir.0.join("f.txt")).unwrap();
+            } else {
+                std::fs::write(dir.0.join("f.txt"), "resolved\n").unwrap();
+            }
+            changes::stage(&dir.0, &["f.txt".to_string()]).unwrap();
+            let mut index = repo.index().unwrap();
+            index.read(true).unwrap();
+            assert!(!index.has_conflicts(), "delete = {delete}");
+            let st = changes::status(&dir.0).unwrap();
+            assert!(st.unstaged.iter().all(|c| c.kind != ChangeKind::Conflicted));
+            assert!(st.staged.iter().any(|c| c.path == "f.txt"));
+            assert!(load(&dir.0).unwrap().unwrap().files.is_empty());
+        }
+    }
+
+    #[test]
+    fn splits_conflicts_into_blocks() {
+        let (dir, _repo) = conflicted();
+        let state = load(&dir.0).unwrap().unwrap();
+        assert_eq!(state.theirs_name, "feature");
+        assert_eq!(state.files.len(), 1);
+        assert_eq!(state.auto_merged, 1);
+        let f = &state.files[0];
+        assert_eq!(f.path, "f.txt");
+        assert_eq!(f.block_count(), 2);
+        let blocks: Vec<&Block> = f.blocks().collect();
+        assert_eq!(blocks[0].ours, ["ours2\n"]);
+        assert_eq!(blocks[0].theirs, ["theirs2\n"]);
+        assert_eq!(blocks[0].base, ["l2\n"]);
+        assert_eq!(blocks[0].line, 2);
+        assert_eq!(blocks[1].line, 11);
+        assert_eq!(state.total_blocks(), 2);
+        assert_eq!(state.resolved_blocks(), 0);
+        assert!(f.render().is_none());
+    }
+
+    #[test]
+    fn no_merge_means_none() {
+        let dir = TempDir::new();
+        let repo = git2::Repository::init(&dir.0).unwrap();
+        std::fs::write(dir.0.join("a"), "a\n").unwrap();
+        commit_all(&repo, "a");
+        assert!(load(&dir.0).unwrap().is_none());
+    }
+
+    #[test]
+    fn three_choices_render_and_commit() {
+        let (dir, repo) = conflicted();
+        let mut state = load(&dir.0).unwrap().unwrap();
+        state.set_choice(0, 0, vec![Side::Ours]);
+        assert!(state.files[0].render().is_none());
+        // Both, in click order: theirs then ours.
+        state.send_side(0, 1, Side::Theirs);
+        state.send_side(0, 1, Side::Ours);
+        state.send_side(0, 1, Side::Ours); // already sent: ignored
+        assert!(state.files[0].is_resolved());
+        let expected = lines("l", "ours2", "theirs11\nours11");
+        assert_eq!(state.files[0].render().unwrap(), expected);
+
+        // Not committable before the file is written.
+        assert!(!state.ready());
+        assert!(commit(&dir.0).is_err());
+        state.write_file(&dir.0, 0).unwrap();
+        assert!(state.ready());
+        assert_eq!(
+            std::fs::read_to_string(dir.0.join("f.txt")).unwrap(),
+            expected
+        );
+
+        let oid = commit(&dir.0).unwrap();
+        let merged = repo.find_commit(oid).unwrap();
+        assert_eq!(merged.parent_count(), 2);
+        assert!(
+            merged
+                .message()
+                .unwrap()
+                .starts_with("Merge branch 'feature'")
+        );
+        assert_eq!(repo.state(), RepositoryState::Clean);
+        assert!(load(&dir.0).unwrap().is_none());
+        // Auto-merged file is part of the commit.
+        let blob = merged.tree().unwrap().get_name("clean.txt").unwrap().id();
+        assert_eq!(repo.find_blob(blob).unwrap().content(), b"one\ntwo\n");
+    }
+
+    #[test]
+    fn theirs_and_reset() {
+        let (dir, _repo) = conflicted();
+        let mut state = load(&dir.0).unwrap().unwrap();
+        state.set_choice(0, 0, vec![Side::Theirs]);
+        state.set_choice(0, 1, vec![Side::Theirs]);
+        assert_eq!(
+            state.files[0].render().unwrap(),
+            lines("l", "theirs2", "theirs11")
+        );
+        state.set_choice(0, 1, vec![]);
+        assert_eq!(state.resolved_blocks(), 1);
+        assert!(state.files[0].render().is_none());
+    }
+
+    #[test]
+    fn abort_restores_head() {
+        let (dir, repo) = conflicted();
+        abort(&dir.0).unwrap();
+        assert_eq!(repo.state(), RepositoryState::Clean);
+        assert_eq!(
+            std::fs::read_to_string(dir.0.join("f.txt")).unwrap(),
+            lines("l", "ours2", "ours11")
+        );
+        assert!(load(&dir.0).unwrap().is_none());
+    }
+
+    #[test]
+    fn marker_parser_handles_missing_trailing_newline() {
+        let segs = parse_markers("a\n<<<<<<< x\nb\n||||||| y\nc\n=======\nd\n>>>>>>> z\ne");
+        assert_eq!(segs.len(), 3);
+        let file = ConflictFile {
+            path: "f".into(),
+            segments: segs,
+            unsupported: None,
+            written: false,
+        };
+        let mut file = file;
+        if let Some(b) = file.block_mut(0) {
+            b.choice = vec![Side::Ours, Side::Theirs];
+        }
+        assert_eq!(file.render().unwrap(), "a\nb\nd\ne");
+    }
+}

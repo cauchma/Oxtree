@@ -1,0 +1,45 @@
+# Architecture — Oxtree
+
+## Vue d'ensemble
+
+Oxtree est un client Git desktop natif (Linux et Windows) écrit en Rust avec [iced](https://iced.rs) 0.14 et [git2](https://crates.io/crates/git2) 0.21.
+
+Par défaut, l'ouverture et la navigation dans un dépôt sont strictement en lecture seule et sans aucune requête réseau. Toute opération d'écriture sur le dépôt ou d'accès réseau s'exécute uniquement sur action explicite de l'utilisateur (clic).
+
+Au lancement, une tâche de fond ouvre le dépôt (`Repository::discover`), lit les commits, références et stashes, puis calcule le graphe de lanes. Les opérations potentiellement coûteuses (diffs, filtres par chemin, recherche, opérations distantes) tournent sur des threads dédiés qui rouvrent le dépôt par son chemin ; le thread UI ne détient jamais de `git2::Repository`.
+
+## Modules et frontières
+
+| Module | Rôle | Écritures / Réseau |
+|---|---|---|
+| `src/repo.rs` | Lecture pure via `git2` (commits, refs, stashes, diffs) | Aucune (lecture seule) |
+| `src/graph.rs` | Attribution des lanes et routage des courbes (indépendant de git, testé isolément) | Aucune |
+| `src/changes.rs` | Statut de l'arbre de travail, indexation (fichiers, dossiers, blocs, lignes), commit et amend | Écriture sur action explicite |
+| `src/merge.rs` | Détection et résolution des conflits de fusion (blocs ou trois colonnes), commit / annulation | Écriture sur action explicite |
+| `src/worktree.rs` | Liste, création et suppression sécurisée des worktrees Git | Écriture sur action explicite |
+| `src/remote.rs` | `fetch --all --prune`, `pull --ff-only`, `push`, pull requests via `git` et `gh` | Seul module utilisant le réseau |
+| `src/settings.rs` | Persistance des préférences utilisateur hors du dépôt (`settings.ini`) | Config utilisateur uniquement |
+| `src/picker.rs` | Sélecteur de dossier natif (COM `IFileOpenDialog` sous Windows, `zenity`/`kdialog` sous Linux) | Aucune |
+| `src/theme.rs` | 15 palettes de thèmes (4 familles), polices embarquées, échelle visuelle et styles iced | Aucune |
+| `src/sizes.rs` | Bornes et redimensionnement à la souris des volets et colonnes | Aucune |
+| `src/format.rs` | Dates relatives, initiales, troncature de chemins et recherche insensible à la casse | Aucune |
+| `src/logo.rs` | Rendu procédural du logo Oxtree (icône de fenêtre, `.ico` Windows) | Aucune |
+| `src/app.rs` | État iced, messages, `update`, raccourcis clavier et orchestration des tâches de fond | Orchestration |
+| `src/ui/*` | Vues pures par écran/panneau (`commit_list`, `detail`, `sidebar`, `search`, `changes`, `conflicts`, `projects`, `pr`, `minimap`, `graph_canvas`, `icons`) | Aucune |
+
+## Décisions d'architecture (ADR)
+
+### ADR-001 — Stack minimale (2 crates)
+- **Contexte** : application desktop Linux et Windows rapide, légère et prévisible.
+- **Décision** : dépendre uniquement d'`iced` 0.14 (`features = ["canvas"]`) et de `git2` 0.21 (features par défaut, sans `https`/`ssh`), avec toolchain Rust épinglée dans `rust-toolchain.toml`.
+- **Conséquences** : temps de compilation maîtrisé, empreinte mémoire réduite, absence de runtime web ; le formatage de dates, la persistance INI, le parsing CLI et le dessin du logo sont écrits en Rust standard.
+
+### ADR-002 — Virtualisation de la liste de commits
+- **Contexte** : rester fluide sur des historiques de 50 000 commits et plus.
+- **Décision** : un `scrollable` contenant un espaceur haut, uniquement les lignes visibles (± 12 lignes de marge) et un espaceur bas ; la position est suivie par `on_scroll`. Le graphe est dessiné dans un `canvas` unique superposé à la fenêtre visible.
+- **Conséquences** : le coût par frame est proportionnel à la hauteur de la fenêtre, jamais à la taille de l'historique (~0,7 s de chargement pour 50 000 commits en release).
+
+### ADR-003 — Lane 0 réservée à la chaîne principale de `HEAD`
+- **Contexte** : garder la branche courante immédiatement repérable visuellement.
+- **Décision** : la chaîne des premiers parents de `HEAD` occupe toujours la lane 0 (gauche, couleur primaire du thème). Les autres branches prennent la première lane libre à partir de 1 et recyclent les lanes libérées.
+- **Conséquences** : graphe compact, stable et lisible ; les courbes de fork et de fusion sont tracées depuis la ligne de l'enfant.

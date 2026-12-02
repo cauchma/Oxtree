@@ -1,0 +1,1285 @@
+//! Views. One file per screen or panel; `view` assembles them.
+
+mod changes;
+mod commit_list;
+mod conflicts;
+mod detail;
+mod graph_canvas;
+mod icons;
+mod minimap;
+mod pr;
+mod projects;
+mod search;
+mod sidebar;
+
+use iced::widget::text::Wrapping;
+use iced::widget::{
+    Space, button, checkbox, column, container, mouse_area, opaque, row, stack, text, tooltip,
+};
+use iced::{Alignment, Element, Fill, Length, Padding, mouse};
+
+use crate::app::{App, LoadState, Loaded, Message, NoticeAction};
+use crate::format;
+use crate::remote::RemoteOp;
+use crate::repo::{HeadState, RefInfo, RefKind};
+use crate::sizes::{self, Divider};
+use crate::theme;
+use icons::{Icon, icon};
+
+/// Height of the panels between the bars (detail panel, list, diff).
+pub fn panel_height(app: &App) -> f32 {
+    let search = if app.search.open {
+        theme::SEARCH_BAR_H + 1.0
+    } else {
+        0.0
+    };
+    // Merge in progress: banner above the main screen.
+    let banner = if app.merge.is_some() {
+        theme::BAR_H + 1.0
+    } else {
+        0.0
+    };
+    let notice = match notice_height(app) {
+        0.0 => 0.0,
+        h => h + 1.0,
+    };
+    app.window.height
+        - (theme::TOP_BAR_H + 1.0)
+        - notice
+        - banner
+        - search
+        - (theme::STATUS_H + 1.0)
+}
+
+/// Height of the result notice under the top bar (0 when there is none): one
+/// bar, or two when git's output is shown under the headline.
+pub fn notice_height(app: &App) -> f32 {
+    match &app.remote_notice {
+        None => 0.0,
+        Some((_, msg)) if notice_parts(msg).1.is_empty() => theme::BAR_H,
+        Some(_) => NOTICE_TALL_H,
+    }
+}
+
+/// Notice with git's output: headline (18 px line) and two 15 px lines.
+const NOTICE_TALL_H: f32 = 64.0;
+
+/// Headline and the last two lines of detail of a notice message.
+fn notice_parts(msg: &str) -> (&str, Vec<&str>) {
+    let mut lines = msg.lines().filter(|l| !l.trim().is_empty());
+    let headline = lines.next().unwrap_or_default();
+    let rest: Vec<&str> = lines.collect();
+    let detail = rest[rest.len().saturating_sub(2)..].to_vec();
+    (headline, detail)
+}
+
+/// Allowed range of the size behind `divider` for the current window.
+pub fn size_bounds(app: &App, divider: Divider) -> (f32, f32) {
+    let (min, max) = sizes::bounds(divider, app.window, panel_height(app));
+    if matches!(divider, Divider::Graph) {
+        // The graph never takes the description's last 160 px; bounding the
+        // size itself (not only the drawing) keeps dragging responsive.
+        let cap = list_width(app) - 2.0 * theme::PAD_X - theme::COL_GAP - 160.0;
+        return (min, max.min(cap).max(min));
+    }
+    (min, max)
+}
+
+/// Width of the commit list: the window minus the open side panels.
+pub fn list_width(app: &App) -> f32 {
+    let full = app.diff_full && app.selected.is_some();
+    let side = if app.sidebar_open && !full {
+        current_size(app, Divider::Sidebar) + theme::DIVIDER_HIT
+    } else {
+        0.0
+    };
+    let detail = if app.detail_open && app.selected.is_some() && !full {
+        current_size(app, Divider::Detail) + theme::DIVIDER_HIT
+    } else {
+        0.0
+    };
+    app.window.width - side - detail
+}
+
+/// Size in use behind `divider`: the dragged one, else the default, kept in
+/// bounds when the window changes.
+pub fn current_size(app: &App, divider: Divider) -> f32 {
+    let w = app.window.width;
+    let s = &app.sizes;
+    let value = match divider {
+        Divider::Sidebar => s.sidebar.unwrap_or_else(|| theme::sidebar_width(w)),
+        Divider::Detail => s.detail.unwrap_or_else(|| theme::detail_width(w)),
+        Divider::DetailSplit => s.detail_top.unwrap_or_else(|| panel_height(app) * 0.55),
+        Divider::DiffFiles => s.diff_files,
+        Divider::Graph => s.graph.unwrap_or_else(|| {
+            app.loaded()
+                .map_or(theme::COL_GRAPH, |l| commit_list::auto_graph_width(app, l))
+        }),
+        Divider::Author => s.author,
+        Divider::Commit => s.commit,
+        Divider::Date => s.date,
+    };
+    let (min, max) = size_bounds(app, divider);
+    value.clamp(min, max)
+}
+
+/// The divider is hovered or dragged: its line is highlighted.
+fn divider_active(app: &App, divider: Divider) -> bool {
+    app.hovered_divider == Some(divider) || app.drag.is_some_and(|d| d.divider == divider)
+}
+
+/// Makes `content` a drag handle for `divider`: resize cursor, drag on press,
+/// default size on double-click, highlight on hover.
+fn resize_area<'a>(
+    content: impl Into<Element<'a, Message>>,
+    divider: Divider,
+) -> Element<'a, Message> {
+    mouse_area(content)
+        .interaction(if divider.vertical() {
+            mouse::Interaction::ResizingVertically
+        } else {
+            mouse::Interaction::ResizingHorizontally
+        })
+        .on_press(Message::DragStart(divider))
+        .on_double_click(Message::ResetSize(divider))
+        .on_enter(Message::DividerHover(Some(divider)))
+        .on_exit(Message::DividerHover(None))
+        .into()
+}
+
+/// Divider between two panels: a 1 px line (2 px, blue, when hovered or
+/// dragged) in a `DIVIDER_HIT` px wide area.
+pub(crate) fn panel_divider<'a>(app: &App, divider: Divider) -> Element<'a, Message> {
+    let active = divider_active(app, divider);
+    let color = if active {
+        theme::p().link
+    } else {
+        theme::p().border
+    };
+    let thickness = if active { 2.0 } else { 1.0 };
+    let hit = if divider.vertical() {
+        container(
+            container(Space::new())
+                .width(Fill)
+                .height(thickness)
+                .style(theme::filled(color)),
+        )
+        .width(Fill)
+        .height(theme::DIVIDER_HIT)
+        .center_y(theme::DIVIDER_HIT)
+    } else {
+        container(
+            container(Space::new())
+                .width(thickness)
+                .height(Fill)
+                .style(theme::filled(color)),
+        )
+        .width(theme::DIVIDER_HIT)
+        .height(Fill)
+        .center_x(theme::DIVIDER_HIT)
+    };
+    resize_area(hit, divider)
+}
+
+/// Handle between two column headers: a short line in the column gap.
+pub(crate) fn column_handle<'a>(app: &App, divider: Divider) -> Element<'a, Message> {
+    let active = divider_active(app, divider);
+    let line = container(Space::new())
+        .width(if active { 2.0 } else { 1.0 })
+        .height(14)
+        .style(theme::filled(if active {
+            theme::p().link
+        } else {
+            theme::p().control_border
+        }));
+    resize_area(
+        container(line)
+            .width(theme::COL_GAP)
+            .height(Fill)
+            .center_x(theme::COL_GAP)
+            .center_y(Fill),
+        divider,
+    )
+}
+
+pub fn view(app: &App) -> Element<'_, Message> {
+    let body: Element<'_, Message> = match &app.state {
+        LoadState::Loading => centered(
+            column![
+                text("Chargement de l'historique…").color(theme::p().text_2),
+                text(app.path.to_string_lossy())
+                    .size(12)
+                    .font(theme::MONO)
+                    .color(theme::p().text_muted),
+            ]
+            .spacing(8)
+            .align_x(Alignment::Center)
+            .into(),
+        ),
+        LoadState::Failed(err) => projects::view(app, Some(err)),
+        LoadState::Ready(_) if app.projects_open => projects::view(app, None),
+        LoadState::Ready(_) if app.pr_open => pr::view(app),
+        LoadState::Ready(_) if app.changes_open => changes::view(app),
+        LoadState::Ready(loaded) if app.conflicts_open && app.merge.is_some() => {
+            let screen = column![
+                conflicts::top_bar(loaded, app.conflicts_from_changes),
+                hline(),
+                conflicts::view(app)
+            ];
+            // The confirmation veil covers the whole window, top bar included.
+            let screen: Element<'_, Message> = match conflicts::confirmation_overlay(app) {
+                Some(overlay) => stack![screen, overlay].into(),
+                None => screen.into(),
+            };
+            // Same root as the other screens (a stack): going in and out of
+            // this screen keeps the state of the graph (its scrolling).
+            let screen = container(screen)
+                .width(Fill)
+                .height(Fill)
+                .style(theme::app_bg);
+            return stack![screen, Space::new()].into();
+        }
+        LoadState::Ready(loaded) => match conflicts::merge_banner(app) {
+            Some(banner) => column![banner, main_screen(app, loaded)].into(),
+            None => main_screen(app, loaded),
+        },
+    };
+    let mut screen = column![top_bar(app), hline()];
+    if let Some(n) = remote_notice(app) {
+        screen = screen.push(n).push(hline());
+    }
+    let screen = container(screen.push(body))
+        .width(Fill)
+        .height(Fill)
+        .style(theme::app_bg);
+    // The theme menu floats over the window, above the status bar. Its layer
+    // is always there (empty when closed): the screen below keeps its state.
+    // Screens with the status bar: the graph and Modifications.
+    let with_status =
+        matches!(app.state, LoadState::Ready(_)) && !app.projects_open && !app.pr_open;
+    let menu: Element<'_, Message> = if app.theme_menu && with_status {
+        theme_menu(app)
+    } else {
+        Space::new().into()
+    };
+    stack![screen, menu].into()
+}
+
+fn centered(content: Element<'_, Message>) -> Element<'_, Message> {
+    container(content).center(Fill).into()
+}
+
+pub(super) fn hline<'a>() -> Element<'a, Message> {
+    container(Space::new())
+        .width(Fill)
+        .height(1)
+        .style(theme::divider)
+        .into()
+}
+
+/// Tooltip with the app's style, below the element.
+pub(crate) fn tip<'a>(
+    content: impl Into<Element<'a, Message>>,
+    label: impl text::IntoFragment<'a>,
+) -> Element<'a, Message> {
+    tip_at(content, label, tooltip::Position::Bottom, 0.0)
+}
+
+/// `tip` above the element, for the status bar: below it there is no room,
+/// and iced pushes the tooltip back up over the element (issue #1).
+pub(crate) fn tip_above<'a>(
+    content: impl Into<Element<'a, Message>>,
+    label: impl text::IntoFragment<'a>,
+) -> Element<'a, Message> {
+    tip_at(content, label, tooltip::Position::Top, 6.0)
+}
+
+fn tip_at<'a>(
+    content: impl Into<Element<'a, Message>>,
+    label: impl text::IntoFragment<'a>,
+    position: tooltip::Position,
+    gap: f32,
+) -> Element<'a, Message> {
+    tooltip(
+        content,
+        container(text(label).size(12))
+            .padding(Padding::from([4.0, 8.0]))
+            .style(theme::tooltip_box),
+        position,
+    )
+    .gap(gap)
+    .into()
+}
+
+/// Secondary button with a text label: `height` px high (`CONTROL_L` / `_M` /
+/// `_S`), label centred vertically and never wrapped. Restyle it with `.style`.
+pub(crate) fn text_button<'a>(
+    label: impl text::IntoFragment<'a>,
+    height: f32,
+    msg: Option<Message>,
+) -> button::Button<'a, Message> {
+    labelled_button(label, height, msg, theme::SANS).style(theme::button_secondary)
+}
+
+/// Primary (orange) button: `text_button` in semibold.
+pub(crate) fn primary_button<'a>(
+    label: impl text::IntoFragment<'a>,
+    height: f32,
+    msg: Option<Message>,
+) -> button::Button<'a, Message> {
+    labelled_button(label, height, msg, theme::SANS_SEMIBOLD).style(theme::button_primary)
+}
+
+fn labelled_button<'a>(
+    label: impl text::IntoFragment<'a>,
+    height: f32,
+    msg: Option<Message>,
+    font: iced::Font,
+) -> button::Button<'a, Message> {
+    let (size, pad) = if height >= theme::CONTROL_L {
+        (13, 14.0)
+    } else if height >= theme::CONTROL_M {
+        (13, 12.0)
+    } else {
+        (12, 10.0)
+    };
+    button(
+        container(text(label).size(size).font(font).wrapping(Wrapping::None))
+            .height(Fill)
+            .center_y(Fill),
+    )
+    .height(height)
+    .padding(Padding::from([0.0, pad]))
+    .on_press_maybe(msg)
+}
+
+/// Way back to the graph: flat, an arrow and a label, like the project and
+/// branch buttons of the top bar (issue #8: no more bordered "← …" button).
+pub(crate) fn back_button<'a>(label: &'a str, msg: Message) -> Element<'a, Message> {
+    tip(
+        button(
+            row![
+                icon(Icon::Back, 14.0),
+                text(label)
+                    .size(13)
+                    .color(theme::p().text_2)
+                    .wrapping(Wrapping::None),
+            ]
+            .spacing(6)
+            .height(Fill)
+            .align_y(Alignment::Center),
+        )
+        .height(theme::CONTROL_M)
+        .padding(Padding {
+            top: 0.0,
+            right: 10.0,
+            bottom: 0.0,
+            left: 6.0,
+        })
+        .style(theme::button_item(false))
+        .on_press(msg),
+        "Revenir au graphe (Échap)",
+    )
+}
+
+/// Square flat icon button (✕, previous / next…), `size` px wide and high.
+pub(crate) fn flat_icon_button<'a>(
+    label: &'a str,
+    size: f32,
+    msg: Option<Message>,
+) -> button::Button<'a, Message> {
+    button(
+        container(
+            text(label)
+                .size(12)
+                .font(theme::MONO)
+                .color(theme::p().text_2),
+        )
+        .center(Fill),
+    )
+    .width(size)
+    .height(size)
+    .padding(0)
+    .style(theme::button_item(false))
+    .on_press_maybe(msg)
+}
+
+/// Repository: folder name in front, its parent muted, full path on hover.
+pub(super) fn repo_label(l: &Loaded) -> Element<'_, Message> {
+    tip(
+        repo_label_fit(l, 320.0, usize::MAX),
+        l.data.display_path.as_str(),
+    )
+}
+
+/// `repo_label` in `parent_w` px for the parent folder (hidden under 8
+/// characters) and at most `name_chars` characters for the name.
+fn repo_label_fit(l: &Loaded, parent_w: f32, name_chars: usize) -> Element<'_, Message> {
+    let parent_chars = (parent_w.min(320.0) / theme::mono_width(1, 12.0)).floor() as usize;
+    let mut repo = row![].align_y(Alignment::Center);
+    if parent_chars >= 8 {
+        let mut parent = format::ellipsize_start(&l.repo_parent, parent_chars).into_owned();
+        // Cut on a folder boundary: "…\Projects\", not "…p\Projects\".
+        if let Some(rest) = parent.strip_prefix('…')
+            && let Some(i) = rest.find(['/', '\\'])
+            && i > 0
+        {
+            parent = format!("…{}", &rest[i..]);
+        }
+        repo = repo.push(
+            text(parent)
+                .size(12)
+                .font(theme::MONO)
+                .color(theme::p().text_muted)
+                .wrapping(Wrapping::None),
+        );
+    }
+    repo = repo.push(
+        text(format::ellipsize(&l.repo_name, name_chars).into_owned())
+            .size(14)
+            .font(theme::SANS_SEMIBOLD)
+            .color(theme::p().text)
+            .wrapping(Wrapping::None),
+    );
+    repo.into()
+}
+
+/// What the top bar shows, by window width (see docs/DECISIONS.md).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Tier {
+    /// Under 1180 px: short labels, parent folder only if there is room.
+    S,
+    /// 1180 to 1359 px.
+    M,
+    /// 1360 px and more: everything, shortcuts included.
+    L,
+}
+
+impl Tier {
+    fn of(width: f32) -> Tier {
+        if width >= 1360.0 {
+            Tier::L
+        } else if width >= 1180.0 {
+            Tier::M
+        } else {
+            Tier::S
+        }
+    }
+
+    /// Characters kept for the branch and the repository names.
+    fn caps(self) -> (usize, usize) {
+        match self {
+            Tier::L => (28, 24),
+            Tier::M => (20, 20),
+            Tier::S => (14, 18),
+        }
+    }
+}
+
+/// Estimated width of a label of `size` px: 0.6 em per character (exact for
+/// JetBrains Mono; over Inter's width for a whole label, if not for every
+/// capital).
+fn label_w(label: &str, size: f32) -> f32 {
+    theme::mono_width(label.chars().count(), size)
+}
+
+/// Right part of the top bar and its width (upper bound): it is laid out
+/// first and keeps its width, whatever the window.
+fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
+    let loaded = app.loaded();
+    let other_screen = app.changes_open || app.pr_open || app.projects_open;
+    // Every control of the bar is 28 px high, like the project and branch
+    // buttons (issue #5); 13 px labels, 12 px paddings.
+    let button_w = |label: &str| label_w(label, 13.0) + 24.0;
+    let mut actions = row![].spacing(8).align_y(Alignment::Center);
+    let mut width = 0.0;
+    let mut count = 0;
+
+    if loaded.is_some() {
+        let changes_open = app.changes_open;
+        let label = match app
+            .changes
+            .as_ref()
+            .map_or(0, |c| c.staged.len() + c.unstaged.len())
+        {
+            0 => "Modifications".to_string(),
+            n => format!("Modifications ({n})"),
+        };
+        width += button_w(&label);
+        count += 1;
+        actions = actions.push(tip(
+            text_button(
+                label,
+                theme::CONTROL_M,
+                Some(if changes_open {
+                    Message::CloseChanges
+                } else {
+                    Message::OpenChanges
+                }),
+            )
+            .style(theme::button_toggle(changes_open)),
+            if changes_open {
+                "Revenir au graphe (Échap)"
+            } else {
+                "Fichiers modifiés, indexation et commit"
+            },
+        ));
+
+        // A toggle: shown pressed while the search bar is open.
+        let open = app.search.open && !other_screen;
+        let mut search = row![text("Rechercher").wrapping(Wrapping::None)]
+            .spacing(8)
+            .height(Fill)
+            .align_y(Alignment::Center);
+        width += button_w("Rechercher");
+        if tier == Tier::L {
+            search = search.push(
+                text("Ctrl+F")
+                    .size(11)
+                    .font(theme::MONO)
+                    .color(theme::p().text_muted)
+                    .wrapping(Wrapping::None),
+            );
+            width += 8.0 + label_w("Ctrl+F", 11.0);
+        }
+        count += 1;
+        actions = actions.push(tip(
+            button(search)
+                .height(theme::CONTROL_M)
+                .padding(Padding::from([0.0, 12.0]))
+                .style(theme::button_toggle(open))
+                .on_press(Message::ToggleSearch),
+            if open {
+                "Fermer la recherche (Échap)"
+            } else {
+                "Rechercher (Ctrl+F)"
+            },
+        ));
+
+        // Sync group, after a separator.
+        actions = actions.push(
+            container(
+                container(Space::new())
+                    .width(1)
+                    .height(24)
+                    .style(theme::divider),
+            )
+            .padding(Padding::from([0.0, 4.0])),
+        );
+        width += 9.0;
+        count += 1;
+    }
+
+    let head_ref = loaded.and_then(|l| {
+        l.data
+            .refs
+            .iter()
+            .find(|r| r.is_head && r.kind == RefKind::Local)
+    });
+    let ahead = head_ref.and_then(|r| r.ahead_behind).map_or(0, |(a, _)| a);
+    // A branch that is not on the remote yet: Push publishes it.
+    let needs_publish = head_ref.is_some_and(|r| r.upstream.is_none());
+    let push_label = if needs_publish {
+        "Publier".to_string()
+    } else if ahead > 0 {
+        format!("Push ↑{ahead}")
+    } else {
+        "Push".to_string()
+    };
+    let busy = app.remote_busy;
+    let enabled = loaded.is_some() && busy.is_none();
+    // Only one action is highlighted: Push, when there is something to push.
+    let sync_button = |op: RemoteOp, label: String, primary: bool, hint: &'static str| {
+        let running = busy.is_some_and(|b| b.label() == op.label());
+        let label = if running {
+            format!("{}…", op.label())
+        } else {
+            label
+        };
+        let msg = enabled.then_some(Message::RemoteRun(op));
+        tip(
+            if primary {
+                primary_button(label, theme::CONTROL_M, msg)
+            } else {
+                text_button(label, theme::CONTROL_M, msg)
+            },
+            if busy.is_some() && !running {
+                "Une opération est déjà en cours…"
+            } else {
+                hint
+            },
+        )
+    };
+    // The running label ("Fetch…") is one character longer.
+    width += button_w("Fetch…") + button_w("Pull…") + button_w(&push_label) + 1.0;
+    count += 3;
+    actions = actions
+        .push(sync_button(
+            RemoteOp::Fetch,
+            "Fetch".into(),
+            false,
+            "Récupérer les changements du remote (retire les branches supprimées)",
+        ))
+        .push(sync_button(
+            RemoteOp::Pull,
+            "Pull".into(),
+            false,
+            "Récupérer et avancer la branche courante (sans fusion)",
+        ))
+        .push(sync_button(
+            RemoteOp::Push,
+            push_label,
+            ahead > 0 || needs_publish,
+            if needs_publish {
+                "Publier la branche courante sur le remote"
+            } else {
+                "Pousser les commits de la branche courante"
+            },
+        ));
+    let pr_label = if tier == Tier::S {
+        "PR"
+    } else {
+        "Pull request"
+    };
+    width += button_w(pr_label);
+    count += 1;
+    actions = actions.push(tip(
+        text_button(
+            pr_label,
+            theme::CONTROL_M,
+            enabled.then_some(Message::OpenPr),
+        ),
+        "Créer une pull request GitHub pour la branche courante",
+    ));
+    width += 8.0 * (count - 1) as f32;
+    (actions.into(), width)
+}
+
+fn top_bar(app: &App) -> Element<'_, Message> {
+    let tier = Tier::of(app.window.width);
+    let toggle = tip(
+        button(container(icon(Icon::Sidebar, 16.0)).center(Fill))
+            .width(theme::CONTROL_M)
+            .height(theme::CONTROL_M)
+            .padding(0)
+            .style(theme::button_item(app.sidebar_open))
+            .on_press(Message::ToggleSidebar),
+        if app.sidebar_open {
+            "Masquer les branches (Ctrl+B)"
+        } else {
+            "Afficher les branches (Ctrl+B)"
+        },
+    );
+    let (actions, actions_w) = top_actions(app, tier);
+    // Room left for the repository and the branch: the window minus the
+    // paddings, the sidebar button, the logo, three gaps and the actions.
+    let room =
+        app.window.width - 2.0 * theme::PAD_X - theme::CONTROL_M - 18.0 - 3.0 * 12.0 - actions_w;
+
+    let mut identity = row![].spacing(12).align_y(Alignment::Center);
+    if let Some(l) = app.loaded() {
+        let (branch_chars, name_chars) = tier.caps();
+        let full = match &l.data.head {
+            HeadState::Branch { name, .. } | HeadState::Unborn { name } => name.clone(),
+            HeadState::Detached { target } => format!("détachée {}", l.data.commits[*target].short),
+        };
+        let shown = format::ellipsize(&full, branch_chars).into_owned();
+        let name = format::ellipsize(&l.repo_name, name_chars);
+        // Branch button: icon, gap, label, 10 px paddings. Project button:
+        // 10 px paddings, gap and chevron.
+        let head_w = 14.0 + 8.0 + label_w(&shown, 13.0) + 20.0;
+        let switcher_w = 20.0 + 8.0 + 12.0;
+        let parent_w = room - label_w(&name, 14.0) - 12.0 - head_w - switcher_w;
+        let switcher = button(
+            row![
+                repo_label_fit(l, parent_w, name_chars),
+                icon(Icon::Chevron, 12.0)
+            ]
+            .spacing(8)
+            .height(Fill)
+            .align_y(Alignment::Center),
+        )
+        .height(theme::CONTROL_M)
+        .padding(Padding::from([0.0, 10.0]))
+        .style(theme::button_item(app.projects_open))
+        .on_press(if app.projects_open {
+            Message::CloseProjects
+        } else {
+            Message::OpenProjects
+        });
+        identity = identity.push(tip(
+            switcher,
+            format!("{} · Changer de projet (Ctrl+O)", l.data.display_path),
+        ));
+        // Current branch: a flat button that selects the HEAD commit.
+        let head = button(
+            row![
+                icon(Icon::Branch, 14.0),
+                text(shown)
+                    .font(theme::MONO)
+                    .color(theme::p().text)
+                    .wrapping(Wrapping::None),
+            ]
+            .spacing(8)
+            .height(Fill)
+            .align_y(Alignment::Center),
+        )
+        .height(theme::CONTROL_M)
+        .padding(Padding::from([0.0, 10.0]))
+        .style(theme::button_item(false))
+        .on_press_maybe(l.data.head.target().map(Message::SelectCommit));
+        identity = identity.push(tip(head, format!("Aller à HEAD · {full}")));
+    }
+
+    // The identity takes what the actions leave, and is cut if needed: the
+    // actions are never pushed out of the window.
+    let bar = row![
+        toggle,
+        icon(Icon::Logo, 18.0),
+        container(identity).width(Fill).clip(true),
+        actions,
+    ]
+    .spacing(12)
+    .align_y(Alignment::Center);
+    container(bar)
+        .padding(Padding::from([10.0, theme::PAD_X]))
+        .width(Fill)
+        .style(theme::panel)
+        .into()
+}
+
+fn branch_banner<'a>(app: &'a App, loaded: &'a Loaded) -> Option<Element<'a, Message>> {
+    let h = app.highlight.as_ref()?;
+    let r = loaded.data.refs.get(h.ref_index)?;
+    let color = theme::lane_color(app.color_of(loaded, r.target));
+    let banner = row![
+        text("Branche mise en avant :")
+            .size(12)
+            .color(theme::p().text_2),
+        container(text(&r.name).size(11).font(theme::MONO))
+            .padding(Padding::from([1.0, 7.0]))
+            .style(theme::label(color, false)),
+        container(
+            text("autres lignes estompées")
+                .size(12)
+                .color(theme::p().text_muted)
+                .wrapping(Wrapping::None)
+        )
+        .width(Fill)
+        .clip(true),
+        tip(
+            flat_icon_button("✕", theme::CONTROL_S, Some(Message::ClearHighlight)),
+            "Retirer la mise en avant (Échap)",
+        ),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    Some(
+        container(banner)
+            .padding(Padding::from([0.0, theme::PAD_X]))
+            .height(theme::BAR_H)
+            .center_y(theme::BAR_H)
+            .width(Fill)
+            .into(),
+    )
+}
+
+fn main_screen<'a>(app: &'a App, loaded: &'a Loaded) -> Element<'a, Message> {
+    // Every optional panel keeps its slot (an empty `Space` when hidden) so the
+    // commit list stays at the same place in the widget tree and keeps its
+    // scroll position when panels open or close.
+    let empty = || -> Element<'a, Message> { Space::new().into() };
+
+    // Panel widths: dragged by the user, else a share of the window; the list
+    // gets the rest.
+    let full = app.diff_full && app.selected.is_some();
+    let show_side = app.sidebar_open && !full;
+    let show_detail = app.detail_open && app.selected.is_some() && !full;
+    let side_w = current_size(app, Divider::Sidebar);
+    let detail_w = current_size(app, Divider::Detail);
+    let cols = commit_list::columns(app, list_width(app));
+
+    let (banner, banner_line) = match branch_banner(app, loaded) {
+        Some(b) => (b, hline()),
+        None => (empty(), empty()),
+    };
+    let list_col = column![
+        banner,
+        banner_line,
+        commit_list::header(app, &cols),
+        hline(),
+        commit_list::list(app, loaded, &cols),
+    ];
+
+    let (side, side_line) = if show_side {
+        (
+            sidebar::panel(app, loaded, side_w),
+            panel_divider(app, Divider::Sidebar),
+        )
+    } else {
+        (empty(), empty())
+    };
+    let (detail, detail_line) = if show_detail {
+        (
+            detail::panel(app, loaded, detail_w),
+            panel_divider(app, Divider::Detail),
+        )
+    } else {
+        (empty(), empty())
+    };
+    // Full-window diff: the list stays in the tree (zero width) so it keeps
+    // its scroll position.
+    let list_width = if full { Length::Fixed(0.0) } else { Fill };
+    let diff_view: Element<'a, Message> = if full {
+        let files_w = current_size(app, Divider::DiffFiles);
+        row![
+            detail::diff_sidebar(app, loaded, files_w),
+            panel_divider(app, Divider::DiffFiles),
+            detail::diff_pane(
+                app,
+                detail::DiffIn::Full,
+                app.window.width - files_w - theme::DIVIDER_HIT
+            )
+        ]
+        .into()
+    } else {
+        empty()
+    };
+    let middle = row![
+        side,
+        side_line,
+        container(list_col)
+            .width(list_width)
+            .height(Fill)
+            .clip(true),
+        detail_line,
+        detail,
+        diff_view,
+    ];
+
+    let (search_bar, search_line) = if app.search.open {
+        (search::bar(app), hline())
+    } else {
+        (empty(), empty())
+    };
+    column![
+        search_bar,
+        search_line,
+        container(middle).height(Fill),
+        hline(),
+        status_bar(app, loaded),
+    ]
+    .into()
+}
+
+/// Bottom bar of the graph screen, also under the Modifications screen
+/// (issue #11): sync state, counts, "branche courante seule", theme.
+pub(super) fn status_bar<'a>(app: &'a App, loaded: &'a Loaded) -> Element<'a, Message> {
+    let data = &loaded.data;
+    let small = |s: String| {
+        text(s)
+            .size(12)
+            .font(theme::MONO)
+            .color(theme::p().text_muted)
+            .wrapping(Wrapping::None)
+    };
+    let mut bar = row![].spacing(16).align_y(Alignment::Center);
+
+    if app.diff_full && app.selected.is_some() {
+        bar = bar.push(small(
+            "↑↓ : fichier · Pg↑/Pg↓ : défiler · Début/Fin · Échap : retour au graphe".into(),
+        ));
+    } else if app.search.open && app.search.is_active() {
+        let n = app.search.results.as_ref().map_or(0, |r| r.len());
+        bar = bar
+            .push(small(format!(
+                "{n} correspondance{}",
+                if n > 1 { "s" } else { "" }
+            )))
+            .push(small(
+                "Entrée : suivant · Maj+Entrée : précédent · Échap : effacer".into(),
+            ));
+    } else if let Some(h) = &app.highlight {
+        let name = data.refs.get(h.ref_index).map_or("", |r| r.name.as_str());
+        let head = match &data.head {
+            HeadState::Branch { name, .. } => name.clone(),
+            _ => "HEAD".to_string(),
+        };
+        let n = h.own_commits;
+        let s = if n > 1 { "s" } else { "" };
+        let text = match (n, h.merged) {
+            (0, _) => format!("{name} · branche de HEAD"),
+            (_, true) => format!("{name} · {n} commit{s} propre{s} · fusionnée dans {head}"),
+            (_, false) => format!("{name} · {n} commit{s} devant {head}"),
+        };
+        bar = bar.push(small(text));
+    } else {
+        let head_ref = data
+            .refs
+            .iter()
+            .find(|r| r.is_head && r.kind == RefKind::Local);
+        let (dot, sync) = match head_ref {
+            Some(RefInfo {
+                upstream: Some(up),
+                ahead_behind: Some((0, 0)),
+                ..
+            }) => (
+                theme::p().add,
+                format!("à jour avec {}", up.split('/').next().unwrap_or(up)),
+            ),
+            Some(RefInfo {
+                upstream: Some(up),
+                ahead_behind: Some((a, b)),
+                ..
+            }) => (theme::p().tag, format!("↑{a} ↓{b} par rapport à {up}")),
+            _ if matches!(data.head, HeadState::Detached { .. }) => {
+                (theme::p().tag, "HEAD détachée".to_string())
+            }
+            _ => (theme::p().text_muted, "pas d'upstream".to_string()),
+        };
+        bar = bar.push(
+            row![
+                icon(
+                    Icon::Dot {
+                        color: dot,
+                        filled: true
+                    },
+                    8.0
+                ),
+                small(sync)
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        );
+        let count = |k: RefKind| data.refs.iter().filter(|r| r.kind == k).count();
+        let plural = |n: usize, word: &str| format!("{n} {word}{}", if n > 1 { "s" } else { "" });
+        let commits = if app.only_current {
+            format!(
+                "{} / {}",
+                loaded.focus.rows.len(),
+                plural(data.commits.len(), "commit")
+            )
+        } else {
+            plural(data.commits.len(), "commit")
+        };
+        bar = bar
+            .push(small(commits))
+            .push(small(plural(count(RefKind::Local), "branche")))
+            .push(small(plural(count(RefKind::Tag), "tag")));
+    }
+    let branch = match &data.head {
+        HeadState::Branch { name, .. } | HeadState::Unborn { name } => name.as_str(),
+        HeadState::Detached { .. } => "HEAD",
+    };
+    let toggle = tip_above(
+        checkbox(app.only_current)
+            .label("Branche courante seule")
+            .on_toggle(|_| Message::ToggleOnlyCurrent)
+            .size(14)
+            .spacing(8)
+            .text_size(12)
+            .text_wrapping(Wrapping::None)
+            .style(theme::checkbox_style),
+        format!(
+            "Masquer les branches qui n'impactent pas {branch} : ni fusionnées dedans, \
+             ni son upstream (Ctrl+H)"
+        ),
+    );
+    let right = match (app.detail_open, app.selected, &data.head) {
+        (true, Some(s), _) => format!("sélection {}", data.commits[s].short),
+        (_, _, HeadState::Unborn { name }) => format!("HEAD {name} (aucun commit)"),
+        (_, _, head) => head
+            .target()
+            .map(|t| format!("HEAD {}", data.commits[t].short))
+            .unwrap_or_default(),
+    };
+    // The left part takes what is left and is cut if needed: the toggle and
+    // the selection are never pushed out of the window.
+    let bar = row![
+        container(bar).width(Fill).clip(true),
+        toggle,
+        small(right),
+        theme_picker(app),
+    ]
+    .spacing(16)
+    .align_y(Alignment::Center);
+    container(bar)
+        .padding(Padding::from([0.0, theme::PAD_X]))
+        .height(theme::STATUS_H)
+        .center_y(theme::STATUS_H)
+        .width(Fill)
+        .style(theme::panel)
+        .into()
+}
+
+/// Theme button, at the right of the status bar (issue #3): opens the menu
+/// of the themes by group. No tooltip: the menu opens upwards, and a tooltip
+/// would cover it.
+fn theme_picker(app: &App) -> Element<'_, Message> {
+    button(
+        row![
+            text("Thème")
+                .size(12)
+                .color(theme::p().text_muted)
+                .wrapping(Wrapping::None),
+            text(app.theme_name.to_string())
+                .size(12)
+                .wrapping(Wrapping::None),
+            icon(Icon::ChevronUp, 10.0),
+        ]
+        .spacing(6)
+        .height(Fill)
+        .align_y(Alignment::Center),
+    )
+    .height(22)
+    .padding(Padding::from([0.0, 8.0]))
+    .style(theme::dropdown(app.theme_menu))
+    .on_press(Message::ToggleThemeMenu)
+    .into()
+}
+
+/// Width of a column of the theme menu (px).
+const THEME_MENU_COL_W: f32 = 222.0;
+
+/// The themes by group, in two columns (Classiques and Haut contraste, Doux
+/// and Originaux) so that the menu fits in a small window, just above the
+/// theme button. It covers the window: a click outside the menu closes it
+/// and reaches nothing below.
+fn theme_menu(app: &App) -> Element<'_, Message> {
+    let groups = &theme::ThemeName::GROUPS;
+    let (left, right) = groups.split_at(groups.len().div_ceil(2));
+    let menu = container(
+        row![
+            theme_groups(app, left),
+            container(Space::new())
+                .width(1)
+                .height(Fill)
+                .style(theme::divider),
+            theme_groups(app, right),
+        ]
+        .spacing(4),
+    )
+    .padding(4)
+    .style(theme::menu_box);
+    opaque(
+        mouse_area(
+            container(opaque(menu))
+                .align_right(Fill)
+                .align_bottom(Fill)
+                .padding(Padding {
+                    bottom: theme::STATUS_H + 4.0,
+                    right: theme::PAD_X,
+                    ..Padding::ZERO
+                }),
+        )
+        .on_press(Message::CloseThemeMenu),
+    )
+}
+
+/// A column of the theme menu: each group's title and themes, a line
+/// between groups.
+fn theme_groups<'a>(
+    app: &'a App,
+    groups: &[(&'static str, &'static [theme::ThemeName])],
+) -> Element<'a, Message> {
+    let mut list = column![].width(THEME_MENU_COL_W);
+    for (i, (title, themes)) in groups.iter().enumerate() {
+        if i > 0 {
+            list = list.push(container(hline()).padding(Padding::from([4.0, 4.0])));
+        }
+        list = list.push(
+            container(
+                text(title.to_uppercase())
+                    .size(11)
+                    .font(theme::SANS_SEMIBOLD)
+                    .color(theme::p().text_muted)
+                    .wrapping(Wrapping::None),
+            )
+            .padding(Padding {
+                top: 6.0,
+                right: 8.0,
+                bottom: 4.0,
+                left: 8.0,
+            }),
+        );
+        for &t in *themes {
+            list = list.push(theme_item(t, t == app.theme_name));
+        }
+    }
+    list.into()
+}
+
+/// One theme of the menu: a preview (its background and three branch
+/// colours), its name, a tick on the current one.
+fn theme_item<'a>(t: theme::ThemeName, current: bool) -> Element<'a, Message> {
+    let colors = t.palette();
+    let dot = |c: iced::Color| {
+        container(Space::new())
+            .width(8)
+            .height(8)
+            .style(move |_: &iced::Theme| container::Style {
+                background: Some(c.into()),
+                border: iced::Border {
+                    radius: 4.0.into(),
+                    ..iced::Border::default()
+                },
+                ..container::Style::default()
+            })
+    };
+    let preview = container(
+        row![
+            dot(colors.lanes[0]),
+            dot(colors.lanes[1]),
+            dot(colors.lanes[2])
+        ]
+        .spacing(3),
+    )
+    .padding(Padding::from([4.0, 6.0]))
+    .style(move |_: &iced::Theme| container::Style {
+        background: Some(colors.app_bg.into()),
+        border: iced::Border {
+            color: theme::p().control_border,
+            width: 1.0,
+            radius: 4.0.into(),
+        },
+        ..container::Style::default()
+    });
+    let tick: Element<'a, Message> = if current {
+        icon(Icon::Check, 12.0).into()
+    } else {
+        Space::new().width(12).into()
+    };
+    button(
+        row![
+            preview,
+            text(t.to_string())
+                .size(13)
+                .width(Fill)
+                .wrapping(Wrapping::None),
+            tick,
+        ]
+        .spacing(10)
+        .height(Fill)
+        .align_y(Alignment::Center),
+    )
+    .width(Fill)
+    .height(28)
+    .padding(Padding::from([0.0, 8.0]))
+    .style(theme::button_item(current))
+    .on_press(Message::SetTheme(t))
+    .into()
+}
+
+/// Height of a line of the three-column conflict view (px).
+pub const CONFLICT_ROW_H: f32 = 22.0;
+
+/// Vertical offset of the `n`-th conflict block in the three-column view.
+pub fn conflict_offset(file: &crate::merge::ConflictFile, n: usize) -> f32 {
+    let mut rows = 0usize;
+    let mut seen = 0usize;
+    for seg in &file.segments {
+        match seg {
+            crate::merge::Segment::Common(l) => rows += l.len(),
+            crate::merge::Segment::Conflict(b) => {
+                if seen == n {
+                    break;
+                }
+                seen += 1;
+                rows += b.height().max(b.result().len()).max(1);
+            }
+        }
+    }
+    rows as f32 * CONFLICT_ROW_H
+}
+
+/// Result of the last remote operation or commit: a headline, the end of
+/// git's output in small print, and the next useful action. Fixed height
+/// (`notice_height`): long lines are cut, never wrapped.
+fn remote_notice(app: &App) -> Option<Element<'_, Message>> {
+    let (ok, msg) = app.remote_notice.as_ref()?;
+    let (headline, detail) = notice_parts(msg);
+    // Colour and a symbol: the state does not rely on colour alone.
+    let (mark, color, bg) = if *ok {
+        ("✓", theme::p().add, theme::p().panel_bg)
+    } else {
+        ("⚠", theme::p().error_text, theme::p().del_gutter)
+    };
+    let mut lines = column![
+        text(format!("{mark} {headline}"))
+            .size(13)
+            .line_height(theme::lh(18.0))
+            .color(color)
+            .wrapping(Wrapping::None)
+    ];
+    for l in detail {
+        lines = lines.push(
+            text(l.to_string())
+                .size(11)
+                .line_height(theme::lh(15.0))
+                .font(theme::MONO)
+                .color(theme::p().text_muted)
+                .wrapping(Wrapping::None),
+        );
+    }
+    let action =
+        |label: &'static str, msg: Message| text_button(label, theme::CONTROL_S, Some(msg));
+    let mut bar = row![container(lines).width(Fill).clip(true)]
+        .spacing(8)
+        .height(Fill)
+        .align_y(Alignment::Center);
+    match &app.notice_action {
+        Some(NoticeAction::Url(url)) => {
+            bar = bar
+                .push(action(
+                    "Ouvrir dans le navigateur",
+                    Message::OpenUrl(url.clone()),
+                ))
+                .push(action("Copier le lien", Message::CopyText(url.clone())));
+        }
+        Some(NoticeAction::CreatePr) => {
+            bar = bar.push(action("Créer une pull request", Message::OpenPr));
+        }
+        None if !*ok => {
+            bar = bar.push(action("Copier le message", Message::CopyText(msg.clone())));
+        }
+        None => {}
+    }
+    bar = bar.push(tip(
+        flat_icon_button("✕", theme::CONTROL_S, Some(Message::DismissRemote)),
+        "Fermer (Échap)",
+    ));
+    Some(
+        container(bar)
+            .padding(Padding::from([0.0, theme::PAD_X]))
+            .height(notice_height(app))
+            .width(Fill)
+            .style(theme::filled(bg))
+            .into(),
+    )
+}
+
+/// Title bar of a full-window screen (`BAR_H` high): way back to the graph.
+pub(crate) fn back_bar(title: &str, back: Message) -> Element<'_, Message> {
+    container(
+        row![
+            back_button("Graphe", back),
+            text(title)
+                .size(14)
+                .font(theme::SANS_SEMIBOLD)
+                .wrapping(Wrapping::None),
+            Space::new().width(Fill),
+            text("Échap pour revenir")
+                .size(11)
+                .color(theme::p().text_muted)
+                .wrapping(Wrapping::None),
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center),
+    )
+    .padding(Padding::from([0.0, theme::PAD_X]))
+    .height(theme::BAR_H)
+    .center_y(theme::BAR_H)
+    .width(Fill)
+    .style(theme::panel)
+    .into()
+}

@@ -1,0 +1,2956 @@
+//! Application state, messages and update logic (iced architecture).
+
+use std::collections::{BTreeSet, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use git2::Oid;
+use iced::keyboard::{self, Key, Modifiers, key::Named};
+use iced::widget::{Id, operation, scrollable, text_editor};
+use iced::{Element, Point, Size, Subscription, Task, event, mouse, window};
+
+use crate::changes::{self, Changes};
+use crate::format;
+use crate::graph::{self, Graph};
+use crate::merge::{self, MergeState, Side};
+use crate::picker;
+use crate::remote::{self, RemoteOp};
+use crate::repo::{self, CommitDetail, FileDiff, HeadState, RefKind, RepoData, RepoError};
+use crate::settings::{self, Settings};
+use crate::sizes::{self, Divider, Drag, Sizes};
+use crate::theme;
+use crate::ui;
+use crate::worktree::{self, WorktreeInfo};
+
+pub const LIST_ID: &str = "commit-list";
+pub const SEARCH_ID: &str = "search-input";
+pub const DIFF_ID: &str = "diff";
+pub const DIFF_FILES_ID: &str = "diff-files";
+/// Scroll of the diff of the Modifications screen.
+pub const CHANGE_DIFF_ID: &str = "change-diff";
+pub const CONFLICT_ID: &str = "conflict-body";
+pub const COMMIT_ID: &str = "commit-subject";
+pub const PR_TITLE_ID: &str = "pr-title";
+pub const OPEN_ID: &str = "open-repo";
+const BUSY_SWITCH: &str =
+    "Une opération réseau est en cours : attendez sa fin pour changer de projet.";
+/// Two clicks on the same commit row within this delay: a double-click.
+const DOUBLE_CLICK: Duration = Duration::from_millis(500);
+
+/// Smallest window (logical px).
+const MIN_WINDOW: Size = Size::new(1060.0, 520.0);
+
+/// `path`: the folder given on the command line, if any.
+pub fn run(path: Option<PathBuf>) -> iced::Result {
+    let saved = settings::load();
+    #[cfg(target_os = "linux")]
+    let platform_specific = iced::window::settings::PlatformSpecific {
+        application_id: "oxtree".to_string(),
+        ..iced::window::settings::PlatformSpecific::default()
+    };
+    #[cfg(not(target_os = "linux"))]
+    let platform_specific = iced::window::settings::PlatformSpecific::default();
+
+    let window = iced::window::Settings {
+        // As the window was when last closed.
+        size: saved
+            .window
+            .map_or(Size::new(1280.0, 800.0), |s| s.max(MIN_WINDOW)),
+        maximized: saved.maximized,
+        min_size: Some(MIN_WINDOW),
+        icon: iced::window::icon::from_rgba(crate::logo::rgba(64), 64, 64).ok(),
+        // Closing first writes the window size (`Message::CloseRequested`).
+        exit_on_close_request: false,
+        platform_specific,
+        ..iced::window::Settings::default()
+    };
+    let mut app = iced::application(
+        move || App::boot(path.clone(), saved.clone()),
+        App::update,
+        App::view,
+    )
+    // First: `settings` replaces the default font and the fonts set below.
+    .settings(iced::Settings {
+        default_text_size: theme::TEXT_DEFAULT.into(),
+        ..iced::Settings::default()
+    })
+    .title(App::title)
+    .theme(App::theme)
+    .subscription(App::subscription)
+    .default_font(theme::SANS)
+    .window(window);
+    for font in theme::FONT_FILES {
+        app = app.font(font);
+    }
+    app.run()
+}
+
+/// Everything computed once the repository is loaded.
+pub struct Loaded {
+    pub data: Arc<RepoData>,
+    pub graph: Graph,
+    pub head_ancestors: HashSet<usize>,
+    /// First-parent chain of HEAD (the mainline).
+    pub head_chain: HashSet<usize>,
+    /// Children of each commit (inverse of `parents`).
+    pub children: Vec<Vec<usize>>,
+    /// Repository folder name and its shortened parent ("~/Projets/").
+    pub repo_name: String,
+    pub repo_parent: String,
+    /// Merge in progress (conflict screen), read with the history.
+    pub merge: Option<MergeState>,
+    /// "Branche courante seule" view: commits that impact HEAD's branch.
+    pub focus: Focus,
+}
+
+/// Commits that impact the current branch: its history (branches merged into
+/// it included) and its upstream's (what a pull would bring), with their own
+/// graph layout so that the lines stay right.
+pub struct Focus {
+    /// Sorted commit indices.
+    pub rows: Vec<usize>,
+    pub graph: Graph,
+}
+
+impl Focus {
+    pub fn contains(&self, commit: usize) -> bool {
+        self.rows.binary_search(&commit).is_ok()
+    }
+}
+
+pub enum LoadState {
+    Loading,
+    Failed(String),
+    Ready(Box<Loaded>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Period {
+    All,
+    Week,
+    Month,
+    Quarter,
+    Year,
+}
+
+impl Period {
+    pub const ALL: [Period; 5] = [
+        Period::All,
+        Period::Week,
+        Period::Month,
+        Period::Quarter,
+        Period::Year,
+    ];
+
+    pub fn days(self) -> Option<i64> {
+        match self {
+            Period::All => None,
+            Period::Week => Some(7),
+            Period::Month => Some(30),
+            Period::Quarter => Some(90),
+            Period::Year => Some(365),
+        }
+    }
+}
+
+impl std::fmt::Display for Period {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Period::All => "depuis : toujours",
+            Period::Week => "depuis : 7 jours",
+            Period::Month => "depuis : 30 jours",
+            Period::Quarter => "depuis : 90 jours",
+            Period::Year => "depuis : 1 an",
+        })
+    }
+}
+
+/// How the full-window diff shows a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DiffLayout {
+    /// Old and new lines one under the other.
+    #[default]
+    Unified,
+    /// Old file on the left, new file on the right.
+    Split,
+}
+
+/// A scrolled diff that has a minimap: a commit's (`DIFF_ID`) or the
+/// Modifications screen's (`CHANGE_DIFF_ID`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffScroll {
+    Commit,
+    Changes,
+}
+
+impl DiffScroll {
+    pub fn id(self) -> &'static str {
+        match self {
+            DiffScroll::Commit => DIFF_ID,
+            DiffScroll::Changes => CHANGE_DIFF_ID,
+        }
+    }
+}
+
+/// Where a diff's scroll stands (px): offset, visible height, content height.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ScrollView {
+    pub offset: f32,
+    pub height: f32,
+    pub content: f32,
+}
+
+impl ScrollView {
+    pub fn of(v: &scrollable::Viewport) -> Self {
+        ScrollView {
+            offset: v.absolute_offset().y,
+            height: v.bounds().height,
+            content: v.content_bounds().height,
+        }
+    }
+
+    /// The content is taller than the pane: it scrolls.
+    pub fn scrolls(&self) -> bool {
+        self.content > self.height + 1.0
+    }
+}
+
+/// Layout of the conflict screen (both share the same resolution state).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ConflictsView {
+    /// One card per conflict.
+    #[default]
+    Stacked,
+    /// Whole file: mine | result | theirs.
+    Columns,
+}
+
+/// Action waiting for the user's confirmation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Confirm {
+    Commit,
+    Abort,
+}
+
+/// Choice offered by the buttons of the stacked view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Choice {
+    Ours,
+    Theirs,
+    Both,
+    Reset,
+}
+
+#[derive(Default)]
+pub struct Search {
+    pub open: bool,
+    pub query: String,
+    pub author: String,
+    pub path_input: String,
+    /// Applied path filter and its matching commits (None while computing).
+    pub path_filter: Option<(String, Option<Arc<HashSet<usize>>>)>,
+    pub period: Option<Period>,
+    pub hide: bool,
+    /// Matching commit indices, in row order. `None` when no search is active.
+    pub results: Option<Arc<Vec<usize>>>,
+    /// Position of the current result in `results`.
+    pub current: Option<usize>,
+    pub generation: u64,
+    pub busy: bool,
+}
+
+impl Search {
+    pub fn is_active(&self) -> bool {
+        !self.query.trim().is_empty()
+            || !self.author.trim().is_empty()
+            || self.path_filter.is_some()
+            || self.period.is_some_and(|p| p != Period::All)
+    }
+}
+
+pub struct Highlight {
+    pub ref_index: usize,
+    pub chain: HashSet<usize>,
+    pub fork: Option<usize>,
+    /// Commits of the branch not on HEAD's mainline.
+    pub own_commits: usize,
+    /// Branch tip already reachable from HEAD.
+    pub merged: bool,
+}
+
+pub struct App {
+    pub path: PathBuf,
+    /// Started without a folder and nothing opened yet: the failure screen
+    /// is a welcome screen ("Ouvrir un dépôt git").
+    pub implicit: bool,
+    /// Repositories opened, most recent first (saved, "Projets" screen).
+    pub projects: Vec<PathBuf>,
+    /// "Projets" screen open over a loaded repository.
+    pub projects_open: bool,
+    /// Why the last project could not be opened (shown on that screen).
+    pub projects_error: Option<String>,
+    /// Projects whose folder no longer exists (checked when the screen opens).
+    pub projects_missing: HashSet<PathBuf>,
+    /// Folder dialog open, or a folder being checked before opening it.
+    pub picking: bool,
+    pub opening: bool,
+    /// Folder typed on the "Projets" screen.
+    pub open_input: String,
+    /// Home folder, to shorten the paths shown ("~\Projets").
+    pub home: Option<String>,
+    pub state: LoadState,
+    pub now: i64,
+    pub selected: Option<usize>,
+    pub detail_open: bool,
+    /// Full-window diff view (files on the left, diff on the right).
+    pub diff_full: bool,
+    pub diff_layout: DiffLayout,
+    pub detail: Option<Result<CommitDetail, RepoError>>,
+    /// Branches (local and remote) whose tip contains the selected commit.
+    pub branches: Vec<String>,
+    pub selected_file: Option<usize>,
+    pub file_diff: Option<Result<FileDiff, RepoError>>,
+    pub copied: bool,
+    pub scroll_y: f32,
+    pub viewport_h: f32,
+    pub sidebar_open: bool,
+    pub ref_filter: String,
+    pub highlight: Option<Highlight>,
+    pub search: Search,
+    pub shift: bool,
+    /// Window size (logical px), for the panel widths and the list columns.
+    pub window: Size,
+    /// Sizes changed by dragging the dividers, the drag in progress and the
+    /// divider under the cursor (highlighted).
+    pub sizes: Sizes,
+    /// Window size to restore next time (the last normal one: not maximized).
+    window_size: Option<Size>,
+    window_maximized: bool,
+    pub drag: Option<Drag>,
+    pub hovered_divider: Option<Divider>,
+    /// Last click on a commit row (rows are buttons: no double-click event).
+    pub last_click: Option<(usize, Instant)>,
+    pub merge: Option<MergeState>,
+    pub conflicts_open: bool,
+    /// Kept for the whole session (not saved on disk).
+    pub conflicts_view: ConflictsView,
+    pub conflict_file: usize,
+    /// Current conflict of the file (previous / next buttons of the columns view).
+    pub conflict_cursor: usize,
+    pub confirm: Option<Confirm>,
+    pub merge_error: Option<String>,
+    /// Fetch / pull / push running.
+    pub remote_busy: Option<RemoteOp>,
+    /// Result of the last remote operation (shown under the top bar).
+    pub remote_notice: Option<(bool, String)>,
+    /// Sidebar: only local branches that also exist on the remote.
+    pub only_origin: bool,
+    /// Graph: only the commits that impact the current branch (`Loaded::focus`).
+    pub only_current: bool,
+    /// "Modifications" screen: working tree changes and commit form.
+    pub changes_open: bool,
+    pub changes: Option<Changes>,
+    /// Selected file (path, staged?) and its diff.
+    pub change_sel: Option<(String, bool)>,
+    pub change_diff: Option<Result<FileDiff, RepoError>>,
+    /// Lines of that diff are being staged: it stays on screen (no flash, the
+    /// scroll position is kept) until it is read again, but its lines can no
+    /// longer be picked (they would be shifted).
+    pub diff_stale: bool,
+    /// Bumped each time that diff gets other lines: its rows are keyed by it,
+    /// so that iced gives them a fresh hover state. Otherwise the line that
+    /// slides under a still cursor (after a block is staged) keeps the state
+    /// of the one it replaces and never reports the cursor entering it.
+    pub diff_gen: u64,
+    /// Scroll of the commit diff and of the Modifications diff, as last
+    /// reported (their minimaps).
+    pub diff_view: Option<ScrollView>,
+    pub change_view: Option<ScrollView>,
+    /// Conflicted file that still holds conflict markers: staging it as it is
+    /// waits for a confirmation.
+    pub mark_confirm: Option<String>,
+    /// The conflict screen was opened from the Modifications screen: going
+    /// back returns there.
+    pub conflicts_from_changes: bool,
+    /// The cursor is over the changed files lists: the tree shows all its
+    /// guide lines (issue #12).
+    pub changes_list_hover: bool,
+    /// Row of the changed files lists under the cursor (staged list?, file
+    /// or folder path): it shows its actions, as in VS Code.
+    pub change_row_hover: Option<(bool, String)>,
+    /// Unstaged row whose "discard changes" awaits a confirmation: its path
+    /// (file or folder) and the files it would reset.
+    pub discard_confirm: Option<(String, Vec<String>)>,
+    /// Lines checked in that diff (indices in its lines), to stage part of a file.
+    pub line_pick: BTreeSet<usize>,
+    /// Changed line under the cursor (its whole block lights up).
+    pub pick_hover: Option<usize>,
+    /// Last line clicked alone: Shift+click picks the range from it.
+    pub pick_anchor: Option<usize>,
+    /// Changed files as a folder tree (saved in the settings).
+    pub changes_tree: bool,
+    /// Colour theme (saved in the settings; `theme::p()` reads it).
+    pub theme_name: theme::ThemeName,
+    /// The theme menu of the status bar is open.
+    pub theme_menu: bool,
+    /// Worktrees of the open repository (Projets screen), once read.
+    pub worktrees: Option<Result<Vec<WorktreeInfo>, String>>,
+    /// "Nouveau worktree" form: branch and folder.
+    pub wt_branch: String,
+    pub wt_path: String,
+    /// The folder was typed: it no longer follows the branch name.
+    pub wt_path_edited: bool,
+    pub wt_busy: bool,
+    /// Worktree whose deletion awaits a confirmation (its name).
+    pub wt_confirm: Option<String>,
+    /// Outcome of the last worktree action: (success?, message).
+    pub wt_notice: Option<(bool, String)>,
+    /// Folded folders of that tree: (staged list?, folder path).
+    pub collapsed: HashSet<(bool, String)>,
+    pub commit_subject: String,
+    pub commit_body: text_editor::Content,
+    /// Form content saved when "amend" is ticked, restored when unticked.
+    pub draft_before_amend: Option<(String, String)>,
+    pub amend: bool,
+    pub changes_error: Option<String>,
+    /// "Pull request" form.
+    pub pr_open: bool,
+    pub pr_title: String,
+    pub pr_body: text_editor::Content,
+    pub pr_base: String,
+    /// Branch the PR title was filled for.
+    pub pr_branch: String,
+    /// What the notice offers next (open the PR, create one).
+    pub notice_action: Option<NoticeAction>,
+    /// Identifies the current notice (a late timer must not close a newer one).
+    pub notice_id: u64,
+}
+
+#[derive(Debug, Clone)]
+pub enum NoticeAction {
+    Url(String),
+    CreatePr,
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    /// Repository asked for, and the result (a late result for another
+    /// repository is dropped).
+    Loaded(PathBuf, Arc<Result<Loaded, RepoError>>),
+    Scrolled(scrollable::Viewport),
+    SelectRow(usize),
+    SelectCommit(usize),
+    Key(Key, Modifiers),
+    ModifiersChanged(Modifiers),
+    WindowResized(Size),
+    Escape,
+    DetailLoaded(Arc<Result<CommitDetail, RepoError>>),
+    SelectFile(usize),
+    OpenDiffFull,
+    SetDiffLayout(DiffLayout),
+    CloseDiff,
+    DragStart(Divider),
+    DragMove(Point),
+    DragEnd,
+    ResetSize(Divider),
+    DividerHover(Option<Divider>),
+    FileDiffLoaded(Arc<Result<FileDiff, RepoError>>),
+    CopyHash,
+    CloseDetail,
+    ToggleSidebar,
+    RefFilterChanged(String),
+    RefClicked(usize),
+    ClearHighlight,
+    OpenSearch,
+    ToggleSearch,
+    CloseSearch,
+    QueryChanged(String),
+    AuthorChanged(String),
+    PathInputChanged(String),
+    ApplyPath,
+    ClearPath,
+    PeriodChanged(Period),
+    HideToggled(bool),
+    SearchSubmit,
+    NextResult,
+    PrevResult,
+    SearchDone(u64, Arc<Vec<usize>>),
+    PathFilterDone(String, Arc<Result<HashSet<usize>, RepoError>>),
+    Reload,
+    OpenConflicts,
+    CloseConflicts,
+    SetConflictsView(ConflictsView),
+    ConflictSelectFile(usize),
+    ConflictChoose(usize, usize, Choice),
+    ConflictSend(usize, usize, Side),
+    ConflictWrite(usize),
+    ConflictNav(isize),
+    AskCommit,
+    AskAbort,
+    CancelConfirm,
+    ConfirmYes,
+    MergeDone(Result<(), String>),
+    DismissError,
+    RemoteRun(RemoteOp),
+    RemoteDone(RemoteOp, Result<String, String>),
+    DismissRemote,
+    ToggleOnlyOrigin,
+    ToggleOnlyCurrent,
+    SettingsSaved(Result<(), String>),
+    OpenInputChanged(String),
+    OpenRepo,
+    OpenProjects,
+    CloseProjects,
+    PickFolder,
+    FolderPicked(Result<Option<PathBuf>, String>),
+    OpenProject(PathBuf),
+    ProjectChecked(Result<PathBuf, String>),
+    ProjectsChecked(HashSet<PathBuf>),
+    RemoveProject(PathBuf),
+    OpenChanges,
+    CloseChanges,
+    ChangesLoaded(Arc<Result<Changes, RepoError>>),
+    ChangeSelect(String, bool),
+    ChangeDiffLoaded(String, bool, Arc<Result<FileDiff, RepoError>>),
+    Stage(Vec<String>),
+    Unstage(Vec<String>),
+    /// Changed files as a tree (true) or a list.
+    SetChangesTree(bool),
+    SetTheme(theme::ThemeName),
+    /// Theme menu of the status bar.
+    ToggleThemeMenu,
+    CloseThemeMenu,
+    /// Close button of the window (or Alt+F4): the settings are written first.
+    CloseRequested(window::Id),
+    /// The window was maximized?: write the settings and quit.
+    CloseWindow(bool),
+    /// Worktrees read for this working tree.
+    WorktreesLoaded(PathBuf, Result<Vec<WorktreeInfo>, String>),
+    WtBranchChanged(String),
+    WtPathChanged(String),
+    CreateWorktree,
+    /// (working tree it was asked from, result).
+    WorktreeCreated(PathBuf, Result<PathBuf, String>),
+    /// Ask to confirm the deletion of a worktree (its name).
+    AskRemoveWorktree(String),
+    CancelRemoveWorktree,
+    RemoveWorktree(String),
+    WorktreeRemoved(PathBuf, Result<(), String>),
+    /// Fold / unfold a folder of that tree: (staged list?, folder path).
+    ToggleFolder(bool, String),
+    /// Pick / unpick a line of the Modifications diff (Shift: the range from
+    /// the anchor line).
+    PickLine(usize),
+    /// The cursor enters / leaves that changed line: its block lights up and
+    /// shows its "Indexer ces N lignes" button.
+    PickHover(usize),
+    PickUnhover(usize),
+    ClearPick,
+    /// Stage (or unstage) the checked lines.
+    ApplyPicked,
+    /// Stage (or unstage) these lines (a whole block).
+    ApplyLines(Vec<changes::Picked>),
+    /// Mark a conflicted file resolved as it is (stage it), once checked for
+    /// conflict markers left in it.
+    MarkResolved(String),
+    MarkChecked(String, Result<bool, String>),
+    /// Markers are left: stage it all the same / do not.
+    MarkResolvedAnyway(String),
+    CancelMarkResolved,
+    /// Open the conflict screen on this file (Modifications screen).
+    ResolveConflict(String),
+    /// The cursor enters / leaves the changed files lists (tree guides).
+    ChangesListHover(bool),
+    /// The cursor enters (`true`) / leaves a row of those lists (staged
+    /// list?, file or folder path).
+    ChangeRowHover(bool, String, bool),
+    /// Open a changed file with the system's default application.
+    OpenChangedFile(String),
+    FileOpenFailed(String),
+    /// "Discard changes" on a row (its path, the files): asks to confirm.
+    AskDiscard(String, Vec<String>),
+    CancelDiscard,
+    ConfirmDiscard,
+    /// A diff was scrolled, or its content changed size.
+    DiffScrolled(DiffScroll, ScrollView),
+    /// Click or drag on a minimap: scroll that diff to this offset (px).
+    MinimapScroll(DiffScroll, f32),
+    SubjectChanged(String),
+    BodyAction(text_editor::Action),
+    WindowFocused,
+    NoticeExpired(u64),
+    CopyText(String),
+    OpenUrl(String),
+    UrlFailed(String),
+    ToggleAmend,
+    DismissChangesError,
+    OpenPr,
+    ClosePr,
+    PrTitleChanged(String),
+    PrBodyAction(text_editor::Action),
+    PrBaseChanged(String),
+    DoCommit,
+    /// Result of a stage / unstage (`false`) or of a commit (`true`).
+    ChangesOpDone(bool, Result<(), String>),
+}
+
+impl std::fmt::Debug for Loaded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Loaded({} commits)", self.data.commits.len())
+    }
+}
+
+/// Runs blocking work on a dedicated thread and resolves with its result.
+fn background<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> impl Future<Output = Option<T>> + Send {
+    let (tx, rx) = iced::futures::channel::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(work());
+    });
+    async move { rx.await.ok() }
+}
+
+/// Loads `path` in the background; the result names the path asked for.
+fn load_task(path: PathBuf) -> Task<Message> {
+    let asked = path.clone();
+    Task::perform(background(move || load_all(path)), move |r| {
+        Message::Loaded(
+            asked.clone(),
+            Arc::new(r.unwrap_or_else(|| Err(RepoError::Git("chargement interrompu".into())))),
+        )
+    })
+}
+
+fn home_dir() -> Option<String> {
+    std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .ok()
+}
+
+fn load_all(path: PathBuf) -> Result<Loaded, RepoError> {
+    let start = std::time::Instant::now();
+    let data = repo::load(&path)?;
+    let loaded_at = start.elapsed();
+    let parents: Vec<Vec<usize>> = data.commits.iter().map(|c| c.parents.clone()).collect();
+    let head_chain = graph::first_parent_chain(&parents, data.head.target());
+    let graph = graph::layout(&parents, &head_chain);
+    let head_ancestors = data
+        .head
+        .target()
+        .map(|h| graph::ancestors(&parents, h))
+        .unwrap_or_default();
+    if std::env::var_os("OXTREE_TIMING").is_some() {
+        eprintln!(
+            "oxtree: {} commits, {} refs, load {:?}, graph {:?}",
+            data.commits.len(),
+            data.refs.len(),
+            loaded_at,
+            start.elapsed() - loaded_at
+        );
+    }
+    // Upstream of HEAD's branch: its commits impact the branch too.
+    let upstream_tip = data
+        .refs
+        .iter()
+        .find(|r| r.is_head && r.kind == RefKind::Local)
+        .and_then(|r| r.upstream.as_deref())
+        .and_then(|up| {
+            data.refs
+                .iter()
+                .find(|r| r.kind == RefKind::Remote && r.name == up)
+        })
+        .map(|r| r.target);
+    let mut keep = head_ancestors.clone();
+    if let Some(up) = upstream_tip {
+        keep.extend(graph::ancestors(&parents, up));
+    }
+    let mut rows: Vec<usize> = keep.into_iter().collect();
+    rows.sort_unstable();
+    let focus = Focus {
+        graph: graph::subgraph(&parents, &rows, &head_chain),
+        rows,
+    };
+    let mut children = vec![Vec::new(); parents.len()];
+    for (child, ps) in parents.iter().enumerate() {
+        for &p in ps {
+            children[p].push(child);
+        }
+    }
+    let home = home_dir();
+    let repo_name = data.workdir.file_name().map_or_else(
+        || data.display_path.clone(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    let repo_parent = data
+        .workdir
+        .parent()
+        .map(|p| format::short_parent(&p.to_string_lossy(), home.as_deref()))
+        .unwrap_or_default();
+    Ok(Loaded {
+        data: Arc::new(data),
+        graph,
+        head_ancestors,
+        head_chain,
+        children,
+        repo_name,
+        repo_parent,
+        merge: merge::load(&path).ok().flatten(),
+        focus,
+    })
+}
+
+/// Branches whose tip is the commit or one of its descendants.
+fn containing_branches(loaded: &Loaded, commit: usize) -> Vec<String> {
+    let descendants = graph::descendants(&loaded.children, commit);
+    loaded
+        .data
+        .refs
+        .iter()
+        .filter(|r| r.kind != RefKind::Tag && descendants.contains(&r.target))
+        .map(|r| r.name.clone())
+        .collect()
+}
+
+impl App {
+    pub fn boot(path: Option<PathBuf>, saved: Settings) -> (App, Task<Message>) {
+        theme::set_theme(saved.theme);
+        let implicit = path.is_none();
+        let path = path.unwrap_or_else(|| PathBuf::from("."));
+        let app = App {
+            path: path.clone(),
+            implicit,
+            projects: saved.projects,
+            projects_open: false,
+            projects_error: None,
+            projects_missing: HashSet::new(),
+            picking: false,
+            opening: false,
+            open_input: String::new(),
+            home: home_dir(),
+            state: LoadState::Loading,
+            now: format::now_secs(),
+            selected: None,
+            detail_open: false,
+            diff_full: false,
+            diff_layout: if saved.diff_split {
+                DiffLayout::Split
+            } else {
+                DiffLayout::Unified
+            },
+            detail: None,
+            branches: Vec::new(),
+            selected_file: None,
+            file_diff: None,
+            copied: false,
+            scroll_y: 0.0,
+            viewport_h: 700.0,
+            sidebar_open: saved.sidebar,
+            ref_filter: String::new(),
+            highlight: None,
+            search: Search::default(),
+            shift: false,
+            window: saved.window.unwrap_or(Size::new(1280.0, 800.0)),
+            window_size: saved.window,
+            window_maximized: saved.maximized,
+            sizes: saved.sizes,
+            drag: None,
+            hovered_divider: None,
+            last_click: None,
+            merge: None,
+            conflicts_open: false,
+            conflicts_view: if saved.conflicts_columns {
+                ConflictsView::Columns
+            } else {
+                ConflictsView::Stacked
+            },
+            conflict_file: 0,
+            conflict_cursor: 0,
+            confirm: None,
+            merge_error: None,
+            remote_busy: None,
+            remote_notice: None,
+            only_origin: saved.only_origin,
+            // Saved between sessions (see `settings`).
+            only_current: saved.only_current,
+            changes_open: false,
+            changes: None,
+            change_sel: None,
+            change_diff: None,
+            diff_stale: false,
+            diff_gen: 0,
+            diff_view: None,
+            change_view: None,
+            mark_confirm: None,
+            conflicts_from_changes: false,
+            changes_list_hover: false,
+            change_row_hover: None,
+            discard_confirm: None,
+            line_pick: BTreeSet::new(),
+            pick_hover: None,
+            pick_anchor: None,
+            changes_tree: saved.changes_tree,
+            theme_name: saved.theme,
+            theme_menu: false,
+            worktrees: None,
+            wt_branch: String::new(),
+            wt_path: String::new(),
+            wt_path_edited: false,
+            wt_busy: false,
+            wt_confirm: None,
+            wt_notice: None,
+            collapsed: HashSet::new(),
+            commit_subject: String::new(),
+            commit_body: text_editor::Content::new(),
+            draft_before_amend: None,
+            amend: false,
+            changes_error: None,
+            pr_open: false,
+            pr_title: String::new(),
+            pr_body: text_editor::Content::new(),
+            pr_base: String::new(),
+            pr_branch: String::new(),
+            notice_action: None,
+            notice_id: 0,
+        };
+        let task = load_task(path);
+        (app, task)
+    }
+
+    /// "projet (branche) — Oxtree": the repository first, as in the taskbar
+    /// several windows differ by it.
+    pub fn title(&self) -> String {
+        let Some(l) = self.loaded() else {
+            return "Oxtree".to_string();
+        };
+        let branch = match &l.data.head {
+            HeadState::Branch { name, .. } | HeadState::Unborn { name } => name.as_str(),
+            HeadState::Detached { .. } => "HEAD détachée",
+        };
+        let merging = if self.merge.is_some() {
+            " · fusion en cours"
+        } else {
+            ""
+        };
+        format!("{} ({branch}){merging} — Oxtree", l.repo_name)
+    }
+
+    pub fn theme(&self) -> iced::Theme {
+        theme::app_theme()
+    }
+
+    pub fn subscription(&self) -> Subscription<Message> {
+        // While a divider is dragged: every cursor move, and the release.
+        let drag = if self.drag.is_some() {
+            event::listen_with(|event, _status, _window: window::Id| match event {
+                iced::Event::Mouse(mouse::Event::CursorMoved { position }) => {
+                    Some(Message::DragMove(position))
+                }
+                iced::Event::Mouse(
+                    mouse::Event::ButtonReleased(mouse::Button::Left) | mouse::Event::CursorLeft,
+                ) => Some(Message::DragEnd),
+                _ => None,
+            })
+        } else {
+            Subscription::none()
+        };
+        let base = event::listen_with(|event, status, _window: window::Id| match event {
+            iced::Event::Window(
+                window::Event::Resized(size) | window::Event::Opened { size, .. },
+            ) => Some(Message::WindowResized(size)),
+            iced::Event::Window(window::Event::Focused) => Some(Message::WindowFocused),
+            iced::Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
+                Some(Message::ModifiersChanged(m))
+            }
+            iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
+                match key.as_ref() {
+                    Key::Named(Named::Escape) => Some(Message::Escape),
+                    Key::Character("f") if modifiers.command() => Some(Message::OpenSearch),
+                    Key::Character("o") if modifiers.command() => Some(Message::OpenProjects),
+                    Key::Character("b") if modifiers.command() => Some(Message::ToggleSidebar),
+                    Key::Character("h") if modifiers.command() => Some(Message::ToggleOnlyCurrent),
+                    Key::Character("r") if modifiers.command() => Some(Message::Reload),
+                    Key::Named(Named::F5) => Some(Message::Reload),
+                    _ if status == event::Status::Ignored => Some(Message::Key(key, modifiers)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        });
+        Subscription::batch([
+            base,
+            drag,
+            window::close_requests().map(Message::CloseRequested),
+        ])
+    }
+
+    pub fn loaded(&self) -> Option<&Loaded> {
+        match &self.state {
+            LoadState::Ready(l) => Some(l),
+            _ => None,
+        }
+    }
+
+    /// Rows currently displayed (commit indices), `None` meaning all commits.
+    pub fn display(&self) -> Option<&[usize]> {
+        if self.search.hide && self.search.is_active() {
+            self.search.results.as_deref().map(Vec::as_slice)
+        } else if self.only_current {
+            self.loaded().map(|l| l.focus.rows.as_slice())
+        } else {
+            None
+        }
+    }
+
+    /// The displayed rows are search results, not a whole history: the graph
+    /// shows the nodes only (lines between non-adjacent rows would mislead).
+    pub fn nodes_only(&self) -> bool {
+        self.search.hide && self.search.is_active() && self.search.results.is_some()
+    }
+
+    /// Graph layout of the displayed history.
+    pub fn graph<'a>(&self, loaded: &'a Loaded) -> &'a Graph {
+        if self.only_current {
+            &loaded.focus.graph
+        } else {
+            &loaded.graph
+        }
+    }
+
+    /// Lane colour of a commit (a hidden commit: its colour in the full graph).
+    pub fn color_of(&self, loaded: &Loaded, commit: usize) -> usize {
+        let graph = if self.only_current && loaded.focus.contains(commit) {
+            &loaded.focus.graph
+        } else {
+            &loaded.graph
+        };
+        graph.rows.get(commit).map_or(0, |r| r.color)
+    }
+
+    pub fn row_count(&self) -> usize {
+        match self.display() {
+            Some(d) => d.len(),
+            None => self.loaded().map_or(0, |l| l.data.commits.len()),
+        }
+    }
+
+    pub fn commit_at(&self, pos: usize) -> Option<usize> {
+        match self.display() {
+            Some(d) => d.get(pos).copied(),
+            None => (pos < self.row_count()).then_some(pos),
+        }
+    }
+
+    fn position_of(&self, commit: usize) -> Option<usize> {
+        match self.display() {
+            Some(d) => d.binary_search(&commit).ok(),
+            None => Some(commit),
+        }
+    }
+
+    fn scroll_to_row(&mut self, pos: usize, center: bool) -> Task<Message> {
+        let y = pos as f32 * theme::ROW_H;
+        let target = if center {
+            Some((y - self.viewport_h / 2.0 + theme::ROW_H / 2.0).max(0.0))
+        } else if y < self.scroll_y {
+            Some(y)
+        } else if y + theme::ROW_H > self.scroll_y + self.viewport_h {
+            Some(y + theme::ROW_H - self.viewport_h)
+        } else {
+            None
+        };
+        match target {
+            Some(t) => {
+                self.scroll_y = t;
+                operation::scroll_to(
+                    Id::new(LIST_ID),
+                    scrollable::AbsoluteOffset {
+                        x: None,
+                        y: Some(t),
+                    },
+                )
+            }
+            None => Task::none(),
+        }
+    }
+
+    fn select(&mut self, commit: usize, center: bool) -> Task<Message> {
+        let Some(loaded) = self.loaded() else {
+            return Task::none();
+        };
+        let Some(info) = loaded.data.commits.get(commit) else {
+            return Task::none();
+        };
+        let oid = info.oid;
+        let workdir = loaded.data.workdir.clone();
+        let branches = containing_branches(loaded, commit);
+        let changed = self.selected != Some(commit);
+        self.selected = Some(commit);
+        self.detail_open = true;
+        let scroll = match self.position_of(commit) {
+            Some(pos) => self.scroll_to_row(pos, center),
+            None => Task::none(),
+        };
+        if !changed && self.detail.is_some() {
+            return scroll;
+        }
+        self.copied = false;
+        self.diff_full = false;
+        self.branches = branches;
+        self.detail = None;
+        self.selected_file = None;
+        self.file_diff = None;
+        let load = Task::perform(
+            background(move || repo::commit_detail(&workdir, oid)),
+            |r| {
+                Message::DetailLoaded(Arc::new(
+                    r.unwrap_or_else(|| Err(RepoError::Git("calcul interrompu".into()))),
+                ))
+            },
+        );
+        Task::batch([scroll, load])
+    }
+
+    fn move_selection(&mut self, delta: isize) -> Task<Message> {
+        let count = self.row_count();
+        if count == 0 {
+            return Task::none();
+        }
+        let current = self.selected.and_then(|c| self.position_of(c));
+        let pos = match current {
+            Some(p) => (p as isize + delta).clamp(0, count as isize - 1) as usize,
+            None => 0,
+        };
+        match self.commit_at(pos) {
+            Some(c) => self.select(c, false),
+            None => Task::none(),
+        }
+    }
+
+    fn load_file_diff(&mut self, file: usize) -> Task<Message> {
+        let (Some(loaded), Some(Ok(detail))) = (self.loaded(), &self.detail) else {
+            return Task::none();
+        };
+        let Some(change) = detail.files.get(file) else {
+            return Task::none();
+        };
+        let workdir = loaded.data.workdir.clone();
+        let oid = detail.oid;
+        let path = change.path.clone();
+        self.selected_file = Some(file);
+        self.file_diff = None;
+        Task::perform(
+            background(move || repo::file_diff(&workdir, oid, &path)),
+            |r| {
+                Message::FileDiffLoaded(Arc::new(
+                    r.unwrap_or_else(|| Err(RepoError::Git("calcul interrompu".into()))),
+                ))
+            },
+        )
+    }
+
+    /// Shows the diff of `file` (preview or full window), scrolled to the top.
+    fn show_file(&mut self, file: usize) -> Task<Message> {
+        let load = self.load_file_diff(file);
+        Task::batch([
+            load,
+            operation::snap_to(Id::new(DIFF_ID), scrollable::RelativeOffset::START),
+        ])
+    }
+
+    /// Previous / next file of the full-window diff (keyboard).
+    fn step_file(&mut self, delta: isize) -> Task<Message> {
+        let Some(Ok(detail)) = &self.detail else {
+            return Task::none();
+        };
+        let n = detail.files.len();
+        if n == 0 {
+            return Task::none();
+        }
+        let current = self.selected_file.map_or(-1, |f| f as isize);
+        let next = (current + delta).clamp(0, n as isize - 1) as usize;
+        if Some(next) == self.selected_file {
+            return Task::none();
+        }
+        // Keep the selected file around the third visible row of the list.
+        let files_y = (next as f32 - 2.0).max(0.0) * theme::ITEM_H;
+        Task::batch([
+            self.show_file(next),
+            operation::scroll_to(
+                Id::new(DIFF_FILES_ID),
+                scrollable::AbsoluteOffset {
+                    x: None,
+                    y: Some(files_y),
+                },
+            ),
+        ])
+    }
+
+    /// Keys of the full-window diff: files with ↑/↓, the diff with the pages.
+    fn diff_key(&mut self, key: &Key, modifiers: Modifiers) -> Task<Message> {
+        let page = (self.window.height - 200.0).max(100.0);
+        let scroll = |y: f32| {
+            operation::scroll_by(Id::new(DIFF_ID), scrollable::AbsoluteOffset { x: 0.0, y })
+        };
+        // Letters and space only without Ctrl / Alt (those are shortcuts).
+        let plain = !modifiers.command() && !modifiers.alt();
+        match key.as_ref() {
+            Key::Named(Named::ArrowDown) => self.step_file(1),
+            Key::Named(Named::ArrowUp) => self.step_file(-1),
+            Key::Character("j") if plain => self.step_file(1),
+            Key::Character("k") if plain => self.step_file(-1),
+            Key::Named(Named::Space) if plain && modifiers.shift() => scroll(-page),
+            Key::Named(Named::Space) if plain => scroll(page),
+            Key::Named(Named::PageDown) => scroll(page),
+            Key::Named(Named::PageUp) => scroll(-page),
+            Key::Named(Named::Home) => {
+                operation::snap_to(Id::new(DIFF_ID), scrollable::RelativeOffset::START)
+            }
+            Key::Named(Named::End) => {
+                operation::snap_to(Id::new(DIFF_ID), scrollable::RelativeOffset::END)
+            }
+            _ => Task::none(),
+        }
+    }
+
+    fn run_search(&mut self) -> Task<Message> {
+        self.search.generation += 1;
+        let generation = self.search.generation;
+        if !self.search.is_active() {
+            self.search.results = None;
+            self.search.current = None;
+            self.search.busy = false;
+            return Task::none();
+        }
+        let Some(loaded) = self.loaded() else {
+            return Task::none();
+        };
+        let path_set = match &self.search.path_filter {
+            Some((_, Some(set))) => Some(set.clone()),
+            Some((_, None)) => {
+                // Path filter still computing; results come when it finishes.
+                self.search.busy = true;
+                return Task::none();
+            }
+            None => None,
+        };
+        let data = loaded.data.clone();
+        let focus = self.only_current.then(|| loaded.focus.rows.clone());
+        let query = self.search.query.trim().to_lowercase();
+        let author = self.search.author.trim().to_lowercase();
+        let since = self
+            .search
+            .period
+            .and_then(Period::days)
+            .map(|d| self.now - d * 86_400);
+        self.search.busy = true;
+        Task::perform(
+            background(move || {
+                data.commits
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, c)| {
+                        let query_ok = query.is_empty()
+                            || c.oid.to_string().starts_with(&query)
+                            || c.message.to_lowercase().contains(&query)
+                            || c.author.to_lowercase().contains(&query)
+                            || c.email.to_lowercase().contains(&query);
+                        let author_ok = author.is_empty()
+                            || c.author.to_lowercase().contains(&author)
+                            || c.email.to_lowercase().contains(&author);
+                        let since_ok = since.is_none_or(|s| c.time >= s);
+                        let path_ok = path_set.as_ref().is_none_or(|set| set.contains(i));
+                        let focus_ok = focus.as_ref().is_none_or(|f| f.binary_search(i).is_ok());
+                        query_ok && author_ok && since_ok && path_ok && focus_ok
+                    })
+                    .map(|(i, _)| i)
+                    .collect::<Vec<_>>()
+            }),
+            move |r| Message::SearchDone(generation, Arc::new(r.unwrap_or_default())),
+        )
+    }
+
+    fn goto_result(&mut self, delta: isize) -> Task<Message> {
+        let Some(results) = self.search.results.clone() else {
+            return Task::none();
+        };
+        if results.is_empty() {
+            return Task::none();
+        }
+        let n = results.len() as isize;
+        let pos = match self.search.current {
+            Some(c) => (c as isize + delta).rem_euclid(n) as usize,
+            None => 0,
+        };
+        self.search.current = Some(pos);
+        self.select(results[pos], true)
+    }
+
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        // A shortcut would act behind the theme menu: the menu closes (a
+        // modifier pressed alone is not a shortcut yet).
+        let shortcut = match &message {
+            Message::Key(key, _) => !matches!(
+                key.as_ref(),
+                Key::Named(Named::Shift | Named::Control | Named::Alt | Named::Super)
+            ),
+            Message::OpenSearch
+            | Message::OpenProjects
+            | Message::ToggleSidebar
+            | Message::ToggleOnlyCurrent
+            | Message::Reload => true,
+            _ => false,
+        };
+        if self.theme_menu && shortcut {
+            self.theme_menu = false;
+        }
+        // A divider that disappears under the cursor never gets its "exit".
+        if matches!(
+            message,
+            Message::ToggleSidebar
+                | Message::CloseDetail
+                | Message::OpenDiffFull
+                | Message::CloseDiff
+                | Message::Escape
+        ) {
+            self.hovered_divider = None;
+        }
+        // Same for a block handle that goes away under the cursor.
+        if matches!(
+            message,
+            Message::SetDiffLayout(_)
+                | Message::CloseChanges
+                | Message::Escape
+                | Message::ChangeSelect(..)
+        ) {
+            self.pick_hover = None;
+        }
+        match message {
+            Message::Loaded(asked, _) if asked != self.path => Task::none(),
+            Message::Loaded(_, result) => {
+                match Arc::try_unwrap(result) {
+                    Ok(Ok(mut loaded)) => {
+                        let refresh = matches!(self.state, LoadState::Ready(_));
+                        self.implicit = false;
+                        // A repository opened (not a reload): first of the projects.
+                        let workdir = &loaded.data.workdir;
+                        let first = self.projects.first();
+                        let save =
+                            if refresh || first.is_some_and(|p| format::same_path(p, workdir)) {
+                                Task::none()
+                            } else {
+                                self.projects.retain(|p| !format::same_path(p, workdir));
+                                self.projects.insert(0, workdir.clone());
+                                self.save_settings()
+                            };
+                        // Commit indices change on a reload: keep the selection by id.
+                        let keep = self
+                            .selected
+                            .zip(self.loaded())
+                            .filter(|_| self.detail_open)
+                            .and_then(|(i, l)| l.data.commits.get(i).map(|c| c.oid));
+                        self.apply_merge(loaded.merge.take(), refresh);
+                        if refresh {
+                            self.reset_after_reload();
+                        }
+                        let again = keep
+                            .and_then(|oid| loaded.data.commits.iter().position(|c| c.oid == oid));
+                        self.state = LoadState::Ready(Box::new(loaded));
+                        let count = self.refresh_changes();
+                        if let Some(i) = again {
+                            return Task::batch([self.select(i, false), count, save]);
+                        }
+                        return Task::batch([count, save]);
+                    }
+                    Ok(Err(err)) => {
+                        // Started outside a repository (Start menu): the last one.
+                        if let Some(last) = self
+                            .projects
+                            .first()
+                            .cloned()
+                            .filter(|l| self.implicit && !format::same_path(l, &self.path))
+                        {
+                            self.path = last;
+                            return self.reload();
+                        }
+                        self.state = LoadState::Failed(err.to_string());
+                        return Task::batch([
+                            self.check_projects(),
+                            operation::focus(Id::new(OPEN_ID)),
+                        ]);
+                    }
+                    Err(_) => self.state = LoadState::Failed("état de chargement partagé".into()),
+                }
+                Task::none()
+            }
+            Message::Scrolled(viewport) => {
+                self.scroll_y = viewport.absolute_offset().y;
+                self.viewport_h = viewport.bounds().height;
+                Task::none()
+            }
+            Message::SelectRow(commit) => {
+                let now = Instant::now();
+                let double = self
+                    .last_click
+                    .is_some_and(|(c, t)| c == commit && now.duration_since(t) < DOUBLE_CLICK);
+                // A third click starts a new pair.
+                self.last_click = (!double).then_some((commit, now));
+                let select = self.select(commit, false);
+                if double {
+                    Task::batch([select, self.update(Message::OpenDiffFull)])
+                } else {
+                    select
+                }
+            }
+            Message::SelectCommit(commit) => {
+                // "Aller à HEAD" from another screen: back to the graph.
+                self.projects_open = false;
+                self.select(commit, true)
+            }
+            Message::Key(..) if self.conflicts_open && self.merge.is_some() => Task::none(),
+            Message::Key(..) if self.changes_open || self.pr_open || self.projects_open => {
+                Task::none()
+            }
+            Message::Key(key, modifiers) if self.diff_full => self.diff_key(&key, modifiers),
+            Message::Key(key, modifiers) => {
+                let page = (self.viewport_h / theme::ROW_H).floor().max(1.0) as isize;
+                match key.as_ref() {
+                    Key::Named(Named::ArrowDown) => self.move_selection(1),
+                    Key::Named(Named::ArrowUp) => self.move_selection(-1),
+                    Key::Named(Named::PageDown) => self.move_selection(page),
+                    Key::Named(Named::PageUp) => self.move_selection(-page),
+                    Key::Named(Named::Home) if modifiers.command() || !self.search.open => {
+                        self.move_selection(isize::MIN / 2)
+                    }
+                    Key::Named(Named::End) if modifiers.command() || !self.search.open => {
+                        self.move_selection(isize::MAX / 2)
+                    }
+                    Key::Named(Named::F3) if modifiers.shift() => self.goto_result(-1),
+                    Key::Named(Named::F3) => self.goto_result(1),
+                    Key::Named(Named::Enter) if self.selected.is_some() => {
+                        self.update(Message::OpenDiffFull)
+                    }
+                    _ => Task::none(),
+                }
+            }
+            Message::ModifiersChanged(m) => {
+                self.shift = m.shift();
+                Task::none()
+            }
+            Message::WindowResized(size) => {
+                self.window = size;
+                Task::none()
+            }
+            Message::Escape => {
+                if self.theme_menu {
+                    self.theme_menu = false;
+                } else if self.confirm.is_some() {
+                    self.confirm = None;
+                } else if self.projects_open && self.wt_confirm.is_some() {
+                    self.wt_confirm = None;
+                } else if self.merge_error.is_some() {
+                    self.merge_error = None;
+                } else if self.remote_notice.is_some() {
+                    self.remote_notice = None;
+                } else if self.projects_open {
+                    return self.update(Message::CloseProjects);
+                } else if self.pr_open && self.remote_busy.is_none() {
+                    self.pr_open = false;
+                } else if self.changes_error.is_some() {
+                    self.changes_error = None;
+                } else if self.changes_open && self.discard_confirm.is_some() {
+                    self.discard_confirm = None;
+                } else if self.changes_open && self.mark_confirm.is_some() {
+                    self.mark_confirm = None;
+                } else if self.changes_open && !self.line_pick.is_empty() {
+                    self.clear_pick();
+                } else if self.changes_open {
+                    self.changes_open = false;
+                } else if self.conflicts_open && self.merge.is_some() {
+                    return self.update(Message::CloseConflicts);
+                } else if self.diff_full {
+                    self.diff_full = false;
+                } else if self.search.open {
+                    if self.search.query.is_empty() {
+                        // Closing also drops the filters: none stays active unseen.
+                        return self.update(Message::CloseSearch);
+                    }
+                    self.search.query.clear();
+                    return self.run_search();
+                } else if self.highlight.is_some() {
+                    self.highlight = None;
+                } else {
+                    self.detail_open = false;
+                }
+                Task::none()
+            }
+            Message::Reload if self.changes_open => {
+                Task::batch([self.reload(), self.refresh_changes()])
+            }
+            Message::Reload => self.reload(),
+            Message::WindowFocused if self.changes_open => self.refresh_changes(),
+            Message::WindowFocused => Task::none(),
+            Message::NoticeExpired(id) => {
+                if id == self.notice_id && self.remote_notice.as_ref().is_some_and(|(ok, _)| *ok) {
+                    self.remote_notice = None;
+                    self.notice_action = None;
+                }
+                Task::none()
+            }
+            Message::CopyText(t) => iced::clipboard::write(t),
+            Message::OpenUrl(url) => {
+                // Not a remote operation: a failure must not end one in progress.
+                Task::perform(background(move || remote::open_url(&url)), |r| match r {
+                    Some(Err(e)) => Message::UrlFailed(e),
+                    _ => Message::WindowFocused,
+                })
+            }
+            Message::UrlFailed(e) => {
+                self.remote_notice = Some((false, format!("Impossible d'ouvrir le lien\n{e}")));
+                self.notice_action = None;
+                self.arm_notice()
+            }
+            Message::OpenConflicts => {
+                self.projects_open = false;
+                self.conflicts_open = self.merge.is_some();
+                // From the Modifications screen: back there afterwards.
+                if self.conflicts_open {
+                    self.conflicts_from_changes = self.changes_open;
+                    self.changes_open = false;
+                }
+                Task::none()
+            }
+            Message::CloseConflicts => {
+                self.conflicts_open = false;
+                self.confirm = None;
+                if std::mem::take(&mut self.conflicts_from_changes) {
+                    return self.update(Message::OpenChanges);
+                }
+                Task::none()
+            }
+            Message::SetConflictsView(view) => {
+                self.conflicts_view = view;
+                self.conflict_cursor = 0;
+                Task::batch([
+                    operation::snap_to(Id::new(CONFLICT_ID), scrollable::RelativeOffset::START),
+                    self.save_settings(),
+                ])
+            }
+            Message::ConflictSelectFile(file) => {
+                self.conflict_file = file;
+                self.conflict_cursor = 0;
+                operation::snap_to(Id::new(CONFLICT_ID), scrollable::RelativeOffset::START)
+            }
+            Message::ConflictChoose(file, block, choice) => {
+                if let Some(m) = self.merge.as_mut() {
+                    m.set_choice(
+                        file,
+                        block,
+                        match choice {
+                            Choice::Ours => vec![Side::Ours],
+                            Choice::Theirs => vec![Side::Theirs],
+                            Choice::Both => vec![Side::Ours, Side::Theirs],
+                            Choice::Reset => vec![],
+                        },
+                    );
+                }
+                // Stacked view: resolving the last block of a file writes it.
+                let done = self
+                    .merge
+                    .as_ref()
+                    .and_then(|m| m.files.get(file))
+                    .is_some_and(|f| f.is_resolved());
+                if done {
+                    self.write_conflict_file(file);
+                }
+                Task::none()
+            }
+            Message::ConflictSend(file, block, side) => {
+                if let Some(m) = self.merge.as_mut() {
+                    m.send_side(file, block, side);
+                }
+                Task::none()
+            }
+            Message::ConflictWrite(file) => {
+                self.write_conflict_file(file);
+                Task::none()
+            }
+            Message::ConflictNav(delta) => {
+                let Some(file) = self
+                    .merge
+                    .as_ref()
+                    .and_then(|m| m.files.get(self.conflict_file))
+                else {
+                    return Task::none();
+                };
+                let count = file.block_count();
+                if count == 0 {
+                    return Task::none();
+                }
+                let next = self
+                    .conflict_cursor
+                    .saturating_add_signed(delta)
+                    .min(count - 1);
+                self.conflict_cursor = next;
+                let y = ui::conflict_offset(file, next);
+                operation::scroll_to(
+                    Id::new(CONFLICT_ID),
+                    scrollable::AbsoluteOffset { x: 0.0, y },
+                )
+            }
+            Message::AskCommit => {
+                if self.merge.as_ref().is_some_and(MergeState::ready) {
+                    self.confirm = Some(Confirm::Commit);
+                }
+                Task::none()
+            }
+            Message::AskAbort => {
+                self.confirm = Some(Confirm::Abort);
+                Task::none()
+            }
+            Message::CancelConfirm => {
+                self.confirm = None;
+                Task::none()
+            }
+            Message::ConfirmYes => {
+                let Some(action) = self.confirm.take() else {
+                    return Task::none();
+                };
+                let path = self.path.clone();
+                Task::perform(
+                    background(move || match action {
+                        Confirm::Commit => merge::commit(&path).map(|_| ()),
+                        Confirm::Abort => merge::abort(&path),
+                    }),
+                    |r| {
+                        Message::MergeDone(match r {
+                            Some(r) => r.map_err(|e| e.to_string()),
+                            None => Err("opération interrompue".to_string()),
+                        })
+                    },
+                )
+            }
+            Message::MergeDone(result) => match result {
+                Ok(()) => {
+                    self.merge = None;
+                    self.conflicts_open = false;
+                    self.conflicts_from_changes = false;
+                    self.reload()
+                }
+                Err(e) => {
+                    self.merge_error = Some(e);
+                    Task::none()
+                }
+            },
+            Message::RemoteRun(op) => {
+                if self.remote_busy.is_some() || self.loaded().is_none() {
+                    return Task::none();
+                }
+                // A branch without upstream: the first push publishes it.
+                let op = match (op, self.loaded()) {
+                    (RemoteOp::Push, Some(l))
+                        if l.data.refs.iter().any(|r| {
+                            r.is_head && r.kind == RefKind::Local && r.upstream.is_none()
+                        }) =>
+                    {
+                        RemoteOp::PushNew
+                    }
+                    _ => op,
+                };
+                self.remote_busy = Some(op);
+                self.remote_notice = None;
+                self.notice_action = None;
+                let path = self.path.clone();
+                let pr = (
+                    self.pr_title.trim().to_string(),
+                    self.pr_body.text().trim().to_string(),
+                    self.pr_base.trim().to_string(),
+                );
+                Task::perform(
+                    background(move || match op {
+                        RemoteOp::PullRequest => remote::create_pr(&path, &pr.0, &pr.1, &pr.2),
+                        _ => remote::run(&path, op),
+                    }),
+                    move |r| {
+                        Message::RemoteDone(
+                            op,
+                            r.unwrap_or_else(|| Err("opération interrompue".to_string())),
+                        )
+                    },
+                )
+            }
+            Message::RemoteDone(op, result) => {
+                self.remote_busy = None;
+                match result {
+                    Ok(text) => {
+                        let headline = match op {
+                            RemoteOp::PullRequest => {
+                                self.pr_open = false;
+                                self.pr_title.clear();
+                                self.pr_body = text_editor::Content::new();
+                                self.notice_action = remote::find_url(&text).map(NoticeAction::Url);
+                                "Pull request créée".to_string()
+                            }
+                            RemoteOp::Pull | RemoteOp::Fetch
+                                if text.contains("Already up to date") =>
+                            {
+                                "Déjà à jour".to_string()
+                            }
+                            RemoteOp::Push | RemoteOp::PushNew => {
+                                self.notice_action = Some(NoticeAction::CreatePr);
+                                "Push terminé".to_string()
+                            }
+                            _ => format!("{} terminé", op.label()),
+                        };
+                        self.remote_notice = Some((true, format!("{headline}\n{text}")));
+                        Task::batch([self.reload(), self.arm_notice()])
+                    }
+                    Err(e) => {
+                        let headline = remote::explain(&e)
+                            .map_or_else(|| format!("{} a échoué", op.label()), str::to_string);
+                        self.remote_notice = Some((false, format!("{headline}\n{e}")));
+                        self.arm_notice()
+                    }
+                }
+            }
+            Message::OpenPr => {
+                self.pr_open = true;
+                self.changes_open = false;
+                self.projects_open = false;
+                let branch = match self.loaded().map(|l| &l.data.head) {
+                    Some(HeadState::Branch { name, .. }) => name.clone(),
+                    _ => String::new(),
+                };
+                // A title typed for another branch is stale.
+                if self.pr_branch != branch {
+                    self.pr_title.clear();
+                    self.pr_branch = branch;
+                }
+                if self.pr_title.is_empty()
+                    && let Some(l) = self.loaded()
+                    && let Some(t) = l.data.head.target()
+                {
+                    self.pr_title = l.data.commits[t].summary.clone();
+                }
+                if self.pr_base.is_empty() {
+                    let has = |n: &str| {
+                        self.loaded().is_some_and(|l| {
+                            l.data
+                                .refs
+                                .iter()
+                                .any(|r| r.kind == RefKind::Local && r.name == n)
+                        })
+                    };
+                    self.pr_base = if has("main") || !has("master") {
+                        "main"
+                    } else {
+                        "master"
+                    }
+                    .to_string();
+                }
+                operation::focus(Id::new(PR_TITLE_ID))
+            }
+            Message::ClosePr => {
+                self.pr_open = false;
+                Task::none()
+            }
+            Message::PrTitleChanged(s) => {
+                self.pr_title = s;
+                Task::none()
+            }
+            Message::PrBodyAction(action) => {
+                self.pr_body.perform(action);
+                Task::none()
+            }
+            Message::PrBaseChanged(s) => {
+                self.pr_base = s;
+                Task::none()
+            }
+            Message::DismissRemote => {
+                self.remote_notice = None;
+                Task::none()
+            }
+            Message::OpenChanges => {
+                self.changes_open = true;
+                self.pr_open = false;
+                self.projects_open = false;
+                self.changes_error = None;
+                Task::batch([self.refresh_changes(), operation::focus(Id::new(COMMIT_ID))])
+            }
+            Message::CloseChanges => {
+                self.changes_open = false;
+                Task::none()
+            }
+            Message::ChangesLoaded(result) => {
+                match Arc::unwrap_or_clone(result) {
+                    Ok(c) => {
+                        let has =
+                            |list: &[changes::Change], p: &str| list.iter().any(|x| x.path == p);
+                        // Keep the selection (it may have moved between lists).
+                        let before = self.change_sel.clone();
+                        self.change_sel = match self.change_sel.take() {
+                            Some((p, st)) if has(if st { &c.staged } else { &c.unstaged }, &p) => {
+                                Some((p, st))
+                            }
+                            Some((p, st)) if has(if st { &c.unstaged } else { &c.staged }, &p) => {
+                                Some((p, !st))
+                            }
+                            _ => c
+                                .unstaged
+                                .first()
+                                .map(|x| (x.path.clone(), false))
+                                .or_else(|| c.staged.first().map(|x| (x.path.clone(), true))),
+                        };
+                        // A pending "discard" whose files changed list is no
+                        // longer the one the user is asked about.
+                        if self
+                            .discard_confirm
+                            .as_ref()
+                            .is_some_and(|(_, ps)| ps.iter().any(|p| !has(&c.unstaged, p)))
+                        {
+                            self.discard_confirm = None;
+                        }
+                        self.changes = Some(c);
+                        // Another file or the other list: the diff shown is not its.
+                        if self.change_sel != before {
+                            self.change_diff = None;
+                            self.diff_stale = false;
+                            self.clear_pick();
+                        }
+                        if !self.changes_open {
+                            // Screen closed: the diff is reloaded when it opens.
+                            self.diff_stale = false;
+                            return Task::none();
+                        }
+                        return match self.change_sel.clone() {
+                            Some((p, st)) => self.load_change_diff(p, st),
+                            None => {
+                                self.change_diff = None;
+                                self.diff_stale = false;
+                                Task::none()
+                            }
+                        };
+                    }
+                    Err(e) => {
+                        self.changes_error = Some(e.to_string());
+                        // No new diff will come: the one shown answers again.
+                        self.diff_stale = false;
+                    }
+                }
+                Task::none()
+            }
+            Message::ChangeSelect(path, staged) => {
+                self.change_sel = Some((path.clone(), staged));
+                self.change_diff = None;
+                self.diff_stale = false;
+                self.mark_confirm = None;
+                self.clear_pick();
+                self.load_change_diff(path, staged)
+            }
+            Message::ChangeDiffLoaded(path, staged, result) => {
+                if self.change_sel.as_ref() == Some(&(path, staged)) {
+                    let fresh = Arc::unwrap_or_clone(result);
+                    // Same lines (window focus, nothing changed): the picks stay;
+                    // otherwise the indices of the previous diff mean nothing.
+                    let same = match (&self.change_diff, &fresh) {
+                        (Some(Ok(old)), Ok(new)) => repo::same_lines(old, new),
+                        _ => false,
+                    };
+                    if !same {
+                        self.clear_pick();
+                        self.diff_gen = self.diff_gen.wrapping_add(1);
+                    }
+                    self.change_diff = Some(fresh);
+                    self.diff_stale = false;
+                }
+                Task::none()
+            }
+            Message::Stage(paths) | Message::Unstage(paths) if paths.is_empty() => Task::none(),
+            Message::Stage(paths) => self.change_op(false, move |w| changes::stage(w, &paths)),
+            Message::WorktreesLoaded(asked, _) if asked != self.path => Task::none(),
+            Message::WorktreesLoaded(_, result) => {
+                self.worktrees = Some(result);
+                self.suggest_wt_path();
+                Task::none()
+            }
+            Message::WtBranchChanged(s) => {
+                self.wt_branch = s;
+                self.suggest_wt_path();
+                Task::none()
+            }
+            Message::WtPathChanged(s) => {
+                self.wt_path_edited = !s.trim().is_empty();
+                self.wt_path = s;
+                Task::none()
+            }
+            Message::CreateWorktree => {
+                let branch = self.wt_branch.trim().to_string();
+                // "Copy as path" in the Explorer adds quotes.
+                let folder = PathBuf::from(self.wt_path.trim().trim_matches('"'));
+                if self.wt_busy || branch.is_empty() || folder.as_os_str().is_empty() {
+                    return Task::none();
+                }
+                self.wt_busy = true;
+                self.wt_notice = None;
+                let dir = self.path.clone();
+                let asked = dir.clone();
+                Task::perform(
+                    background(move || {
+                        worktree::create(&dir, &folder, &branch).map_err(|e| e.to_string())
+                    }),
+                    move |r| {
+                        Message::WorktreeCreated(
+                            asked.clone(),
+                            r.unwrap_or_else(|| Err("opération interrompue".to_string())),
+                        )
+                    },
+                )
+            }
+            Message::WorktreeCreated(asked, _) | Message::WorktreeRemoved(asked, _)
+                if asked != self.path =>
+            {
+                Task::none()
+            }
+            Message::WorktreeCreated(_, result) => {
+                self.wt_busy = false;
+                match result {
+                    Ok(path) => {
+                        self.wt_notice = Some((
+                            true,
+                            format!(
+                                "Worktree créé dans {} : cliquez-le pour l'ouvrir.",
+                                path.display()
+                            ),
+                        ));
+                        self.wt_branch.clear();
+                        self.wt_path.clear();
+                        self.wt_path_edited = false;
+                        // A new branch may have been made: the graph shows it.
+                        Task::batch([self.load_worktrees(), self.reload()])
+                    }
+                    Err(e) => {
+                        self.wt_notice = Some((false, e));
+                        Task::none()
+                    }
+                }
+            }
+            Message::AskRemoveWorktree(name) => {
+                self.wt_confirm = Some(name);
+                self.wt_notice = None;
+                Task::none()
+            }
+            Message::CancelRemoveWorktree => {
+                self.wt_confirm = None;
+                Task::none()
+            }
+            Message::RemoveWorktree(name) => {
+                self.wt_confirm = None;
+                if self.wt_busy {
+                    return Task::none();
+                }
+                self.wt_busy = true;
+                self.wt_notice = None;
+                let dir = self.path.clone();
+                let asked = dir.clone();
+                Task::perform(
+                    background(move || worktree::remove(&dir, &name).map_err(|e| e.to_string())),
+                    move |r| {
+                        Message::WorktreeRemoved(
+                            asked.clone(),
+                            r.unwrap_or_else(|| Err("opération interrompue".to_string())),
+                        )
+                    },
+                )
+            }
+            Message::WorktreeRemoved(_, result) => {
+                self.wt_busy = false;
+                self.wt_notice = Some(match result {
+                    Ok(()) => (
+                        true,
+                        "Worktree supprimé (sa branche est conservée).".to_string(),
+                    ),
+                    Err(e) => (false, e),
+                });
+                self.load_worktrees()
+            }
+            Message::ToggleThemeMenu => {
+                self.theme_menu = !self.theme_menu;
+                Task::none()
+            }
+            Message::CloseThemeMenu => {
+                self.theme_menu = false;
+                Task::none()
+            }
+            Message::CloseRequested(id) => window::is_maximized(id).map(Message::CloseWindow),
+            Message::CloseWindow(maximized) => {
+                self.window_maximized = maximized;
+                // Maximized, or minimized (0 × 0): the size kept is the one
+                // of the last close in a normal state. Fractional sizes (scaled
+                // display) may fall just under the minimum: 1 px of slack.
+                if !maximized
+                    && self.window.width >= MIN_WINDOW.width - 1.0
+                    && self.window.height >= MIN_WINDOW.height - 1.0
+                {
+                    self.window_size = Some(self.window);
+                }
+                // Written here, not in the background: the process ends now.
+                // A failure cannot be shown any more; the window closes anyway.
+                let _ = settings::save(&self.settings(), settings::ticket());
+                iced::exit()
+            }
+            Message::SetTheme(name) => {
+                self.theme_menu = false;
+                if self.theme_name == name {
+                    return Task::none();
+                }
+                self.theme_name = name;
+                theme::set_theme(name);
+                self.save_settings()
+            }
+            Message::SetChangesTree(tree) => {
+                if self.changes_tree == tree {
+                    return Task::none();
+                }
+                self.changes_tree = tree;
+                self.save_settings()
+            }
+            Message::ToggleFolder(staged, path) => {
+                let key = (staged, path);
+                if !self.collapsed.remove(&key) {
+                    self.collapsed.insert(key);
+                }
+                Task::none()
+            }
+            // The diff is being read again after a stage: its lines are shifted.
+            Message::PickLine(_) | Message::PickHover(_) if self.diff_stale => Task::none(),
+            Message::PickLine(i) => {
+                let Some(Ok(fd)) = &self.change_diff else {
+                    return Task::none();
+                };
+                match self.pick_anchor {
+                    // Shift+click: every changed line between the anchor and
+                    // this one takes the anchor's state; the anchor stays.
+                    Some(a) if self.shift && a != i => {
+                        let on = self.line_pick.contains(&a);
+                        let end = i.max(a).min(fd.lines.len().saturating_sub(1));
+                        for j in i.min(a)..=end {
+                            if changes::picked(&fd.lines[j]).is_none() {
+                                continue;
+                            }
+                            if on {
+                                self.line_pick.insert(j);
+                            } else {
+                                self.line_pick.remove(&j);
+                            }
+                        }
+                    }
+                    _ => {
+                        if !self.line_pick.remove(&i) {
+                            self.line_pick.insert(i);
+                        }
+                        self.pick_anchor = Some(i);
+                    }
+                }
+                Task::none()
+            }
+            Message::PickHover(i) => {
+                self.pick_hover = Some(i);
+                Task::none()
+            }
+            // Moving from one line to the next, iced may send the "enter" of
+            // the new one before the "exit" of the old one.
+            Message::PickUnhover(i) => {
+                if self.pick_hover == Some(i) {
+                    self.pick_hover = None;
+                }
+                Task::none()
+            }
+            Message::ClearPick => {
+                self.clear_pick();
+                Task::none()
+            }
+            Message::ApplyPicked => {
+                let refs = match &self.change_diff {
+                    Some(Ok(fd)) => self
+                        .line_pick
+                        .iter()
+                        .filter_map(|&i| fd.lines.get(i).and_then(changes::picked))
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                self.apply_lines(refs)
+            }
+            Message::ApplyLines(refs) => self.apply_lines(refs),
+            Message::MarkResolved(path) => {
+                self.mark_confirm = None;
+                // Its diff is shown, so that the confirmation (if any) is seen.
+                let select = if self.change_sel.as_ref() == Some(&(path.clone(), false)) {
+                    Task::none()
+                } else {
+                    self.update(Message::ChangeSelect(path.clone(), false))
+                };
+                let dir = self.path.clone();
+                let check = Task::perform(
+                    background(move || {
+                        let r =
+                            changes::has_conflict_markers(&dir, &path).map_err(|e| e.to_string());
+                        (path, r)
+                    }),
+                    |r| match r {
+                        Some((path, r)) => Message::MarkChecked(path, r),
+                        None => Message::MarkChecked(
+                            String::new(),
+                            Err("vérification interrompue".into()),
+                        ),
+                    },
+                );
+                Task::batch([select, check])
+            }
+            Message::MarkChecked(path, Ok(true)) => {
+                // Asked again only if the file is still the one shown.
+                if self.change_sel.as_ref() == Some(&(path.clone(), false)) {
+                    self.mark_confirm = Some(path);
+                }
+                Task::none()
+            }
+            Message::MarkChecked(path, Ok(false)) | Message::MarkResolvedAnyway(path) => {
+                self.mark_confirm = None;
+                self.change_op(false, move |w| changes::stage(w, &[path]))
+            }
+            Message::MarkChecked(_, Err(e)) => {
+                self.changes_error = Some(e);
+                Task::none()
+            }
+            Message::CancelMarkResolved => {
+                self.mark_confirm = None;
+                Task::none()
+            }
+            Message::ResolveConflict(path) => {
+                let file = self
+                    .merge
+                    .as_ref()
+                    .and_then(|m| m.files.iter().position(|f| f.path == path));
+                let select = match file {
+                    Some(i) => self.update(Message::ConflictSelectFile(i)),
+                    None => Task::none(),
+                };
+                Task::batch([select, self.update(Message::OpenConflicts)])
+            }
+            Message::ChangesListHover(over) => {
+                self.changes_list_hover = over;
+                if !over {
+                    self.change_row_hover = None;
+                }
+                Task::none()
+            }
+            Message::ChangeRowHover(staged, path, true) => {
+                self.change_row_hover = Some((staged, path));
+                Task::none()
+            }
+            Message::ChangeRowHover(staged, path, false) => {
+                // Leaving a row after entering the next one must not hide
+                // the next one's actions.
+                if self.change_row_hover.as_ref() == Some(&(staged, path)) {
+                    self.change_row_hover = None;
+                }
+                Task::none()
+            }
+            Message::OpenChangedFile(path) => {
+                let dir = self.path.clone();
+                Task::perform(
+                    background(move || {
+                        let file = changes::file_on_disk(&dir, &path).map_err(|e| e.to_string())?;
+                        remote::open_file(&file, repo::editor(&dir).as_deref())
+                    }),
+                    |r| match r {
+                        Some(Err(e)) => Message::FileOpenFailed(e),
+                        _ => Message::WindowFocused,
+                    },
+                )
+            }
+            Message::FileOpenFailed(e) => {
+                self.changes_error = Some(e);
+                Task::none()
+            }
+            Message::AskDiscard(row, paths) => {
+                self.discard_confirm = (!paths.is_empty()).then_some((row, paths));
+                Task::none()
+            }
+            Message::CancelDiscard => {
+                self.discard_confirm = None;
+                Task::none()
+            }
+            Message::ConfirmDiscard => match self.discard_confirm.take() {
+                Some((_, paths)) => self.change_op(false, move |w| changes::discard(w, &paths)),
+                None => Task::none(),
+            },
+            Message::DiffScrolled(pane, view) => {
+                match pane {
+                    DiffScroll::Commit => self.diff_view = Some(view),
+                    DiffScroll::Changes => self.change_view = Some(view),
+                }
+                Task::none()
+            }
+            Message::MinimapScroll(pane, y) => operation::scroll_to(
+                Id::new(pane.id()),
+                scrollable::AbsoluteOffset {
+                    x: None,
+                    y: Some(y),
+                },
+            ),
+            Message::Unstage(paths) => self.change_op(false, move |w| changes::unstage(w, &paths)),
+            Message::SubjectChanged(s) => {
+                self.commit_subject = s;
+                Task::none()
+            }
+            Message::BodyAction(action) => {
+                self.commit_body.perform(action);
+                Task::none()
+            }
+            Message::ToggleAmend => {
+                self.amend = !self.amend;
+                if self.amend {
+                    // Edit the message of HEAD; the current draft is kept aside.
+                    if let Some(msg) = self.changes.as_ref().and_then(|c| c.head_message.clone()) {
+                        self.draft_before_amend = Some((
+                            std::mem::take(&mut self.commit_subject),
+                            self.commit_body.text(),
+                        ));
+                        let (subject, body) = msg.split_once('\n').unwrap_or((&msg, ""));
+                        self.commit_subject = subject.trim().to_string();
+                        self.commit_body = text_editor::Content::with_text(body.trim());
+                    }
+                } else if let Some((subject, body)) = self.draft_before_amend.take() {
+                    self.commit_subject = subject;
+                    self.commit_body = text_editor::Content::with_text(&body);
+                }
+                Task::none()
+            }
+            Message::DismissChangesError => {
+                self.changes_error = None;
+                Task::none()
+            }
+            Message::DoCommit if !self.can_commit() => Task::none(),
+            Message::DoCommit => {
+                let subject = self.commit_subject.trim();
+                let body = self.commit_body.text();
+                let message = if body.trim().is_empty() {
+                    subject.to_string()
+                } else {
+                    format!("{subject}\n\n{}", body.trim())
+                };
+                let amend = self.amend;
+                self.changes_error = None;
+                self.change_op(true, move |w| {
+                    changes::commit(w, &message, amend).map(|_| ())
+                })
+            }
+            Message::ChangesOpDone(is_commit, result) => match result {
+                Ok(()) if is_commit => {
+                    let what = if self.amend {
+                        "Commit modifié"
+                    } else {
+                        "Commit créé"
+                    };
+                    self.remote_notice =
+                        Some((true, format!("{what}\n{}", self.commit_subject.trim())));
+                    self.notice_action = None;
+                    self.commit_subject.clear();
+                    self.commit_body = text_editor::Content::new();
+                    self.draft_before_amend = None;
+                    self.amend = false;
+                    Task::batch([self.refresh_changes(), self.reload(), self.arm_notice()])
+                }
+                // During a merge, staging may resolve a conflict: the merge
+                // state (banner, conflict screen) is read again too.
+                Ok(()) if self.merge.is_some() => {
+                    Task::batch([self.refresh_changes(), self.reload()])
+                }
+                Ok(()) => self.refresh_changes(),
+                Err(e) => {
+                    self.changes_error = Some(e);
+                    // The diff may be out of date (that may be the error): read again.
+                    self.refresh_changes()
+                }
+            },
+            Message::ToggleOnlyCurrent => {
+                let toggled = self.set_only_current(!self.only_current);
+                Task::batch([toggled, self.save_settings()])
+            }
+            Message::SettingsSaved(Ok(())) => Task::none(),
+            Message::OpenInputChanged(s) => {
+                self.open_input = s;
+                Task::none()
+            }
+            Message::OpenRepo => {
+                // "Copier en tant que chemin d'accès" adds quotes.
+                let typed = self.open_input.trim().trim_matches('"').trim();
+                if typed.is_empty() {
+                    return Task::none();
+                }
+                let path = PathBuf::from(typed);
+                self.open_project(path)
+            }
+            Message::OpenProjects => {
+                let worktrees = if self.loaded().is_some() {
+                    self.projects_open = true;
+                    self.wt_notice = None;
+                    self.wt_confirm = None;
+                    self.load_worktrees()
+                } else {
+                    Task::none()
+                };
+                self.projects_error = None;
+                Task::batch([self.check_projects(), worktrees])
+            }
+            Message::ProjectsChecked(missing) => {
+                self.projects_missing = missing;
+                Task::none()
+            }
+            Message::CloseProjects => {
+                self.projects_open = false;
+                self.projects_error = None;
+                // The list is rebuilt: back where it was.
+                operation::scroll_to(
+                    Id::new(LIST_ID),
+                    scrollable::AbsoluteOffset {
+                        x: None,
+                        y: Some(self.scroll_y),
+                    },
+                )
+            }
+            Message::PickFolder => {
+                if self.picking || self.opening {
+                    return Task::none();
+                }
+                self.picking = true;
+                self.projects_error = None;
+                // Start next to the current repository: projects are often siblings.
+                let start = self
+                    .loaded()
+                    .and_then(|l| l.data.workdir.parent().map(Path::to_path_buf))
+                    .or_else(|| self.home.as_ref().map(PathBuf::from));
+                Task::perform(
+                    background(move || {
+                        picker::pick_folder("Choisir le dossier d'un dépôt git", start.as_deref())
+                    }),
+                    |r| Message::FolderPicked(r.unwrap_or(Ok(None))),
+                )
+            }
+            Message::FolderPicked(result) => {
+                self.picking = false;
+                match result {
+                    Ok(Some(path)) => self.open_project(path),
+                    Ok(None) => Task::none(),
+                    Err(e) => {
+                        self.projects_error = Some(e);
+                        Task::none()
+                    }
+                }
+            }
+            Message::OpenProject(path) => self.open_project(path),
+            Message::ProjectChecked(result) => {
+                self.opening = false;
+                match result {
+                    // Already open: back to its graph.
+                    Ok(workdir)
+                        if self
+                            .loaded()
+                            .is_some_and(|l| format::same_path(&l.data.workdir, &workdir)) =>
+                    {
+                        self.update(Message::CloseProjects)
+                    }
+                    // A fetch started meanwhile would end on the new repository.
+                    Ok(_) if self.remote_busy.is_some() => {
+                        self.projects_error = Some(BUSY_SWITCH.into());
+                        Task::none()
+                    }
+                    Ok(workdir) => self.switch_to(workdir),
+                    Err(e) => {
+                        self.projects_error = Some(e);
+                        Task::none()
+                    }
+                }
+            }
+            Message::RemoveProject(path) => {
+                self.projects.retain(|p| *p != path);
+                self.projects_missing.remove(&path);
+                self.save_settings()
+            }
+            Message::SettingsSaved(Err(e)) => {
+                self.remote_notice = Some((false, format!("Réglage non enregistré\n{e}")));
+                self.notice_action = None;
+                self.arm_notice()
+            }
+            Message::ToggleOnlyOrigin => {
+                self.only_origin = !self.only_origin;
+                self.save_settings()
+            }
+            Message::DismissError => {
+                self.merge_error = None;
+                Task::none()
+            }
+            Message::DetailLoaded(result) => {
+                let result = Arc::unwrap_or_clone(result);
+                if let (Ok(d), Some(sel), Some(l)) = (&result, self.selected, self.loaded())
+                    && l.data.commits.get(sel).map(|c| c.oid) != Some(d.oid)
+                {
+                    return Task::none();
+                }
+                let has_files = matches!(&result, Ok(d) if !d.files.is_empty());
+                self.detail = Some(result);
+                if has_files {
+                    self.load_file_diff(0)
+                } else {
+                    // Full window asked while loading: nothing to show.
+                    self.diff_full = false;
+                    Task::none()
+                }
+            }
+            Message::SelectFile(i) => self.show_file(i),
+            Message::OpenDiffFull => {
+                match &self.detail {
+                    // No file, or the detail failed: nothing to show.
+                    Some(Ok(d)) if d.files.is_empty() => Task::none(),
+                    Some(Err(_)) => Task::none(),
+                    // Still loading: the first file comes with the detail.
+                    None => {
+                        self.diff_full = self.selected.is_some();
+                        Task::none()
+                    }
+                    Some(Ok(_)) => {
+                        self.diff_full = true;
+                        match self.selected_file {
+                            Some(_) => Task::none(),
+                            None => self.show_file(0),
+                        }
+                    }
+                }
+            }
+            Message::CloseDiff => {
+                self.diff_full = false;
+                Task::none()
+            }
+            Message::SetDiffLayout(layout) => {
+                self.diff_layout = layout;
+                self.save_settings()
+            }
+            Message::DragStart(divider) => {
+                self.drag = Some(Drag {
+                    divider,
+                    start: ui::current_size(self, divider),
+                    origin: None,
+                });
+                Task::none()
+            }
+            Message::DragMove(pos) => {
+                let Some(mut drag) = self.drag else {
+                    return Task::none();
+                };
+                let origin = *drag.origin.get_or_insert(pos);
+                self.drag = Some(drag);
+                let bounds = ui::size_bounds(self, drag.divider);
+                self.sizes
+                    .set(drag.divider, sizes::dragged(&drag, origin, pos, bounds));
+                Task::none()
+            }
+            Message::DragEnd => {
+                // The size set by hand is kept for the next sessions.
+                if self.drag.take().is_some() {
+                    return self.save_settings();
+                }
+                Task::none()
+            }
+            Message::ResetSize(divider) => {
+                self.drag = None;
+                self.sizes.reset(divider);
+                self.save_settings()
+            }
+            Message::DividerHover(divider) => {
+                self.hovered_divider = divider;
+                Task::none()
+            }
+            Message::FileDiffLoaded(result) => {
+                let result = Arc::unwrap_or_clone(result);
+                let current = match (&self.detail, self.selected_file) {
+                    (Some(Ok(d)), Some(i)) => d.files.get(i).map(|f| (d.oid, f.path.clone())),
+                    _ => None,
+                };
+                if let Ok(fd) = &result
+                    && current
+                        .as_ref()
+                        .is_none_or(|(oid, path)| *oid != fd.oid || *path != fd.path)
+                {
+                    return Task::none();
+                }
+                self.file_diff = Some(result);
+                Task::none()
+            }
+            Message::CopyHash => {
+                let hash = self
+                    .selected
+                    .and_then(|s| self.loaded().and_then(|l| l.data.commits.get(s)))
+                    .map(|c| c.oid.to_string());
+                match hash {
+                    Some(h) => {
+                        self.copied = true;
+                        iced::clipboard::write(h)
+                    }
+                    None => Task::none(),
+                }
+            }
+            Message::CloseDetail => {
+                self.detail_open = false;
+                self.diff_full = false;
+                Task::none()
+            }
+            Message::ToggleSidebar => {
+                self.changes_open = false;
+                self.pr_open = false;
+                self.sidebar_open = !self.sidebar_open;
+                self.save_settings()
+            }
+            Message::RefFilterChanged(s) => {
+                self.ref_filter = s;
+                Task::none()
+            }
+            Message::RefClicked(i) => self.click_ref(i),
+            Message::ClearHighlight => {
+                self.highlight = None;
+                Task::none()
+            }
+            Message::ToggleSearch => {
+                // Over another screen the button shows "closed": it opens.
+                let covered = self.changes_open || self.pr_open || self.projects_open;
+                if self.search.open && !covered {
+                    self.update(Message::CloseSearch)
+                } else {
+                    self.update(Message::OpenSearch)
+                }
+            }
+            Message::OpenSearch => {
+                // The search selects commits of the list: leave the diff first.
+                self.diff_full = false;
+                self.changes_open = false;
+                self.pr_open = false;
+                self.projects_open = false;
+                self.search.open = true;
+                operation::focus(Id::new(SEARCH_ID))
+            }
+            Message::CloseSearch => {
+                self.search = Search {
+                    generation: self.search.generation + 1,
+                    ..Search::default()
+                };
+                Task::none()
+            }
+            Message::QueryChanged(q) => {
+                self.search.query = q;
+                self.run_search()
+            }
+            Message::AuthorChanged(a) => {
+                self.search.author = a;
+                self.run_search()
+            }
+            Message::PathInputChanged(p) => {
+                self.search.path_input = p;
+                Task::none()
+            }
+            Message::ApplyPath => self.apply_path(),
+            Message::ClearPath => {
+                self.search.path_input.clear();
+                self.search.path_filter = None;
+                self.run_search()
+            }
+            Message::PeriodChanged(p) => {
+                self.search.period = Some(p);
+                self.run_search()
+            }
+            Message::HideToggled(hide) => {
+                self.search.hide = hide;
+                let task = self
+                    .selected
+                    .and_then(|c| self.position_of(c))
+                    .map(|pos| self.scroll_to_row(pos, true));
+                if self.selected.and_then(|c| self.position_of(c)).is_none() {
+                    self.scroll_y = 0.0;
+                    return operation::scroll_to(
+                        Id::new(LIST_ID),
+                        scrollable::AbsoluteOffset {
+                            x: None,
+                            y: Some(0.0),
+                        },
+                    );
+                }
+                task.unwrap_or_else(Task::none)
+            }
+            Message::SearchSubmit => {
+                if self.shift {
+                    self.goto_result(-1)
+                } else {
+                    self.goto_result(1)
+                }
+            }
+            Message::NextResult => self.goto_result(1),
+            Message::PrevResult => self.goto_result(-1),
+            Message::SearchDone(generation, results) => {
+                if generation != self.search.generation {
+                    return Task::none();
+                }
+                self.search.busy = false;
+                self.search.results = Some(results.clone());
+                self.search.current = None;
+                if results.is_empty() {
+                    return Task::none();
+                }
+                // Start from the current selection when it matches, else the first result.
+                let pos = self
+                    .selected
+                    .and_then(|s| results.binary_search(&s).ok())
+                    .unwrap_or(0);
+                self.search.current = Some(pos);
+                self.select(results[pos], true)
+            }
+            Message::PathFilterDone(path, result) => {
+                match (&self.search.path_filter, result.as_ref()) {
+                    (Some((p, None)), Ok(set)) if *p == path => {
+                        self.search.path_filter = Some((path, Some(Arc::new(set.clone()))));
+                        self.run_search()
+                    }
+                    (Some((p, None)), Err(_)) if *p == path => {
+                        self.search.path_filter = None;
+                        self.run_search()
+                    }
+                    _ => Task::none(),
+                }
+            }
+        }
+    }
+
+    fn apply_path(&mut self) -> Task<Message> {
+        let path = self.search.path_input.trim().to_string();
+        if path.is_empty() {
+            self.search.path_filter = None;
+            return self.run_search();
+        }
+        let Some(loaded) = self.loaded() else {
+            return Task::none();
+        };
+        let data = loaded.data.clone();
+        self.search.path_filter = Some((path.clone(), None));
+        self.search.busy = true;
+        let p2 = path.clone();
+        Task::perform(
+            background(move || {
+                let oids: Vec<Oid> = data.commits.iter().map(|c| c.oid).collect();
+                repo::commits_touching(&data.workdir, &oids, &p2).map(|set| {
+                    data.commits
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, c)| set.contains(&c.oid))
+                        .map(|(i, _)| i)
+                        .collect::<HashSet<usize>>()
+                })
+            }),
+            move |r| {
+                Message::PathFilterDone(
+                    path.clone(),
+                    Arc::new(r.unwrap_or_else(|| Err(RepoError::Git("calcul interrompu".into())))),
+                )
+            },
+        )
+    }
+
+    /// The settings kept between sessions, as they are now.
+    fn settings(&self) -> Settings {
+        Settings {
+            only_current: self.only_current,
+            changes_tree: self.changes_tree,
+            theme: self.theme_name,
+            diff_split: self.diff_layout == DiffLayout::Split,
+            conflicts_columns: self.conflicts_view == ConflictsView::Columns,
+            sidebar: self.sidebar_open,
+            only_origin: self.only_origin,
+            sizes: self.sizes,
+            window: self.window_size,
+            maximized: self.window_maximized,
+            projects: self.projects.clone(),
+        }
+    }
+
+    /// Writes the settings kept between sessions, off the UI thread.
+    fn save_settings(&self) -> Task<Message> {
+        let s = self.settings();
+        let ticket = settings::ticket();
+        Task::perform(background(move || settings::save(&s, ticket)), |r| {
+            Message::SettingsSaved(r.unwrap_or_else(|| Err("écriture interrompue".to_string())))
+        })
+    }
+
+    /// Shows only the commits that impact the current branch, or everything.
+    /// The selection stays in view; the search is redone on the new rows.
+    fn set_only_current(&mut self, on: bool) -> Task<Message> {
+        if self.only_current == on {
+            return Task::none();
+        }
+        self.only_current = on;
+        let search = if self.search.is_active() {
+            self.run_search()
+        } else {
+            Task::none()
+        };
+        let scroll = match self.selected.and_then(|s| self.position_of(s)) {
+            Some(pos) => self.scroll_to_row(pos, true),
+            None => operation::snap_to(Id::new(LIST_ID), scrollable::RelativeOffset::START),
+        };
+        Task::batch([search, scroll])
+    }
+
+    fn click_ref(&mut self, i: usize) -> Task<Message> {
+        // A branch hidden by "Branche courante seule": show everything first.
+        let hidden = self.only_current
+            && self.loaded().is_some_and(|l| {
+                l.data
+                    .refs
+                    .get(i)
+                    .is_some_and(|r| !l.focus.contains(r.target))
+            });
+        let unhide = if hidden {
+            self.set_only_current(false)
+        } else {
+            Task::none()
+        };
+        Task::batch([unhide, self.click_ref_shown(i)])
+    }
+
+    fn click_ref_shown(&mut self, i: usize) -> Task<Message> {
+        let Some(loaded) = self.loaded() else {
+            return Task::none();
+        };
+        let Some(r) = loaded.data.refs.get(i) else {
+            return Task::none();
+        };
+        let tip = r.target;
+        if r.kind == RefKind::Tag {
+            self.highlight = None;
+            return self.select(tip, true);
+        }
+        if self.highlight.as_ref().is_some_and(|h| h.ref_index == i) {
+            self.highlight = None;
+            return Task::none();
+        }
+        let parents: Vec<Vec<usize>> = loaded
+            .data
+            .commits
+            .iter()
+            .map(|c| c.parents.clone())
+            .collect();
+        let head_target = loaded.data.head.target();
+        let is_head_branch = head_target == Some(tip)
+            || (r.is_head && matches!(loaded.data.head, HeadState::Branch { .. }))
+            || head_target.is_none();
+        let (chain, fork) = graph::branch_chain(&parents, tip, &loaded.head_chain, is_head_branch);
+        let own_commits = if is_head_branch { 0 } else { chain.len() };
+        let merged = !is_head_branch && loaded.head_ancestors.contains(&tip);
+        self.highlight = Some(Highlight {
+            ref_index: i,
+            chain,
+            fork,
+            own_commits,
+            merged,
+        });
+        self.select(tip, true)
+    }
+
+    /// Commit form is complete: message, something staged (or amending), and
+    /// no merge in progress.
+    pub fn can_commit(&self) -> bool {
+        let Some(ch) = self.changes.as_ref() else {
+            return false;
+        };
+        !ch.busy_state
+            && !self.commit_subject.trim().is_empty()
+            && (!ch.staged.is_empty() || self.amend)
+    }
+
+    /// Starts the timer that closes a success notice (errors and links stay).
+    fn arm_notice(&mut self) -> Task<Message> {
+        self.notice_id += 1;
+        let id = self.notice_id;
+        let keep = matches!(self.notice_action, Some(NoticeAction::Url(_)));
+        let ok = self.remote_notice.as_ref().is_some_and(|(ok, _)| *ok);
+        if !ok || keep {
+            return Task::none();
+        }
+        Task::perform(
+            background(|| std::thread::sleep(Duration::from_secs(8))),
+            move |_| Message::NoticeExpired(id),
+        )
+    }
+
+    fn refresh_changes(&self) -> Task<Message> {
+        let path = self.path.clone();
+        Task::perform(background(move || changes::status(&path)), |r| {
+            Message::ChangesLoaded(Arc::new(
+                r.unwrap_or_else(|| Err(RepoError::Git("opération interrompue".into()))),
+            ))
+        })
+    }
+
+    fn load_change_diff(&mut self, path: String, staged: bool) -> Task<Message> {
+        let dir = self.path.clone();
+        let p = path.clone();
+        Task::perform(
+            background(move || changes::diff(&dir, &p, staged)),
+            move |r| {
+                Message::ChangeDiffLoaded(
+                    path.clone(),
+                    staged,
+                    Arc::new(
+                        r.unwrap_or_else(|| Err(RepoError::Git("opération interrompue".into()))),
+                    ),
+                )
+            },
+        )
+    }
+
+    /// Reads the worktrees of the open repository (`WorktreesLoaded`).
+    fn load_worktrees(&self) -> Task<Message> {
+        let dir = self.path.clone();
+        let asked = dir.clone();
+        Task::perform(
+            background(move || worktree::list(&dir).map_err(|e| e.to_string())),
+            move |r| {
+                Message::WorktreesLoaded(
+                    asked.clone(),
+                    r.unwrap_or_else(|| Err("lecture interrompue".to_string())),
+                )
+            },
+        )
+    }
+
+    /// The new worktree's folder follows the branch typed, until edited.
+    fn suggest_wt_path(&mut self) {
+        if self.wt_path_edited {
+            return;
+        }
+        let main = self
+            .worktrees
+            .as_ref()
+            .and_then(|w| w.as_ref().ok())
+            .and_then(|w| w.iter().find(|i| i.name.is_none()))
+            .map(|i| i.path.clone())
+            .or_else(|| self.loaded().map(|l| l.data.workdir.clone()));
+        self.wt_path = match main {
+            Some(main) if !self.wt_branch.trim().is_empty() => {
+                worktree::suggested_path(&main, self.wt_branch.trim())
+                    .display()
+                    .to_string()
+            }
+            _ => String::new(),
+        };
+    }
+
+    /// Forgets the picked lines, the Shift+click anchor and the hovered handle.
+    fn clear_pick(&mut self) {
+        self.line_pick.clear();
+        self.pick_hover = None;
+        self.pick_anchor = None;
+    }
+
+    /// Stages (or unstages, in the staged diff) the given lines of the file
+    /// shown in the Modifications screen.
+    fn apply_lines(&mut self, refs: Vec<changes::Picked>) -> Task<Message> {
+        let Some((path, staged)) = self.change_sel.clone() else {
+            return Task::none();
+        };
+        // No diff shown, or one being read again after a stage: nothing to
+        // pick from.
+        if refs.is_empty() || self.diff_stale || !matches!(self.change_diff, Some(Ok(_))) {
+            return Task::none();
+        }
+        self.clear_pick();
+        // Until the diff is read again, its lines are not those of the index:
+        // no second pick on them (it would take shifted lines). It stays on
+        // screen meanwhile, so that the page does not flash and keeps its
+        // scroll position.
+        self.diff_stale = true;
+        self.change_op(false, move |w| {
+            changes::apply_lines(w, &path, staged, &refs)
+        })
+    }
+
+    /// Runs a write operation on a background thread.
+    fn change_op(
+        &self,
+        is_commit: bool,
+        op: impl FnOnce(&std::path::Path) -> Result<(), RepoError> + Send + 'static,
+    ) -> Task<Message> {
+        let path = self.path.clone();
+        Task::perform(background(move || op(&path)), move |r| {
+            Message::ChangesOpDone(
+                is_commit,
+                match r {
+                    Some(r) => r.map_err(|e| e.to_string()),
+                    None => Err("opération interrompue".to_string()),
+                },
+            )
+        })
+    }
+
+    /// Reloads history and merge state from disk.
+    fn reload(&mut self) -> Task<Message> {
+        load_task(self.path.clone())
+    }
+
+    /// Checks `path` is in a repository, then opens it (`ProjectChecked`).
+    fn open_project(&mut self, path: PathBuf) -> Task<Message> {
+        if self.remote_busy.is_some() {
+            self.projects_error = Some(BUSY_SWITCH.into());
+            return Task::none();
+        }
+        if self.opening {
+            return Task::none();
+        }
+        self.opening = true;
+        self.projects_error = None;
+        Task::perform(
+            background(move || repo::workdir_of(&path).map_err(|e| e.to_string())),
+            |r| {
+                Message::ProjectChecked(r.unwrap_or_else(|| Err("vérification interrompue".into())))
+            },
+        )
+    }
+
+    /// Leaves the current repository (and everything shown about it) for
+    /// `workdir`.
+    fn switch_to(&mut self, workdir: PathBuf) -> Task<Message> {
+        self.path = workdir;
+        self.worktrees = None;
+        self.wt_busy = false;
+        self.wt_branch.clear();
+        self.wt_path.clear();
+        self.wt_path_edited = false;
+        self.wt_confirm = None;
+        self.wt_notice = None;
+        self.collapsed.clear();
+        self.clear_pick();
+        self.mark_confirm = None;
+        self.discard_confirm = None;
+        self.change_row_hover = None;
+        self.conflicts_from_changes = false;
+        self.implicit = false;
+        self.projects_open = false;
+        self.projects_error = None;
+        self.open_input.clear();
+        self.scroll_y = 0.0;
+        self.ref_filter.clear();
+        self.reset_after_reload();
+        self.merge = None;
+        self.conflicts_open = false;
+        self.confirm = None;
+        self.merge_error = None;
+        self.remote_notice = None;
+        self.notice_action = None;
+        self.changes_open = false;
+        self.changes = None;
+        self.change_sel = None;
+        self.change_diff = None;
+        self.diff_stale = false;
+        self.changes_error = None;
+        self.commit_subject.clear();
+        self.commit_body = text_editor::Content::new();
+        self.draft_before_amend = None;
+        self.amend = false;
+        self.pr_open = false;
+        self.pr_title.clear();
+        self.pr_body = text_editor::Content::new();
+        self.pr_base.clear();
+        self.pr_branch.clear();
+        self.state = LoadState::Loading;
+        self.reload()
+    }
+
+    /// Projects whose folder is gone, shown "introuvable". Off the UI
+    /// thread: a disconnected network drive can take seconds to answer.
+    fn check_projects(&self) -> Task<Message> {
+        let projects = self.projects.clone();
+        Task::perform(
+            background(move || {
+                projects
+                    .into_iter()
+                    .filter(|p| !p.is_dir())
+                    .collect::<HashSet<_>>()
+            }),
+            |r| Message::ProjectsChecked(r.unwrap_or_default()),
+        )
+    }
+
+    /// Indices into the commit list are stale after a reload.
+    fn reset_after_reload(&mut self) {
+        self.selected = None;
+        self.detail = None;
+        self.detail_open = false;
+        self.diff_full = false;
+        self.selected_file = None;
+        self.file_diff = None;
+        self.highlight = None;
+        // A late result of the previous search must not match the next one.
+        self.search = Search {
+            generation: self.search.generation + 1,
+            ..Search::default()
+        };
+    }
+
+    /// Takes the merge state read from disk. On a refresh, choices already made
+    /// and files already written are kept.
+    fn apply_merge(&mut self, fresh: Option<MergeState>, refresh: bool) {
+        let Some(mut new) = fresh else {
+            self.merge = None;
+            self.conflicts_open = false;
+            return;
+        };
+        // A merge found on load is not opened: the graph comes first, with
+        // its "FUSION EN COURS" banner (issue #6).
+        if let Some(old) = self.merge.take().filter(|_| refresh) {
+            let mut files = Vec::new();
+            for mut f in old.files {
+                match new.files.iter().position(|n| n.path == f.path) {
+                    Some(i) => {
+                        let mut n = new.files.remove(i);
+                        if n.block_count() == f.block_count() {
+                            for (a, b) in f.blocks().zip(0..) {
+                                if let Some(nb) = n.block_mut(b) {
+                                    nb.choice = a.choice.clone();
+                                }
+                            }
+                        }
+                        files.push(n);
+                    }
+                    None if f.written => files.push(f),
+                    None => {
+                        f.written = false;
+                    }
+                }
+            }
+            files.append(&mut new.files);
+            new.files = files;
+        }
+        self.conflict_file = self.conflict_file.min(new.files.len().saturating_sub(1));
+        self.merge = Some(new);
+    }
+
+    fn write_conflict_file(&mut self, file: usize) {
+        let path = self.path.clone();
+        if let Some(m) = self.merge.as_mut()
+            && let Err(e) = m.write_file(&path, file)
+        {
+            self.merge_error = Some(e.to_string());
+        }
+    }
+
+    pub fn view(&self) -> Element<'_, Message> {
+        ui::view(self)
+    }
+}

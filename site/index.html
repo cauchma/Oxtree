@@ -1,0 +1,971 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <title>Oxtree — Native Rust Git Client with History Graph</title>
+  <meta name="description" content="Native Linux &amp; Windows Git desktop client built in Rust with iced and git2. Loads 50k commits in ~0.7s, zero Electron, read-only by default, hunk/line staging, and 15 built-in themes.">
+
+  <!-- Open Graph / Twitter Card -->
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Oxtree — Native Rust Git Client with History Graph">
+  <meta property="og:description" content="Native Rust Git client for Linux and Windows. ~0.7s for 50k commits, zero Electron, read-only by default, partial staging, and 15 built-in themes.">
+  <meta property="og:image" content="assets/screenshots/graph-main.png">
+  <meta property="og:url" content="https://cauchma.github.io/Oxtree/">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Oxtree — Native Rust Git Client">
+  <meta name="twitter:description" content="Native Rust Git client with history graph, partial staging, worktrees, and 15 built-in themes.">
+  <meta name="twitter:image" content="assets/screenshots/graph-main.png">
+
+  <link rel="icon" type="image/svg+xml" href="assets/logo.svg">
+
+  <!-- Preload critical self-hosted above-the-fold fonts -->
+  <link rel="preload" href="assets/fonts/Inter-Regular.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="preload" href="assets/fonts/Inter-SemiBold.ttf" as="font" type="font/ttf" crossorigin>
+
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <a href="#main-content" class="skip-link" data-i18n="skip.main">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="#top" class="brand" aria-label="Oxtree">
+        <img src="assets/logo.svg" alt="" width="28" height="28" class="brand-logo">
+        <span>Oxtree</span>
+      </a>
+
+      <nav class="primary-nav" aria-label="Primary navigation" data-i18n-aria="nav.aria">
+        <ul>
+          <li><a href="#features" data-i18n="nav.features">Features</a></li>
+          <li><a href="#views" data-i18n="nav.views">Interface</a></li>
+          <li><a href="#themes" data-i18n="nav.themes">Themes</a></li>
+          <li><a href="#install" data-i18n="nav.install">Install</a></li>
+          <li><a href="#shortcuts" data-i18n="nav.shortcuts">Shortcuts</a></li>
+        </ul>
+      </nav>
+
+      <div class="header-actions">
+        <div class="lang-switch" role="group" aria-label="Language selection" data-i18n-aria="nav.lang_aria">
+          <button type="button" class="lang-btn" data-lang="en" aria-pressed="true">EN</button>
+          <button type="button" class="lang-btn" data-lang="fr" aria-pressed="false">FR</button>
+        </div>
+
+        <a
+          href="https://github.com/cauchma/Oxtree"
+          class="icon-link"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Oxtree on GitHub"
+          data-i18n-aria="nav.github_aria"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.53 2.87 8.37 6.84 9.73.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.72-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.49-1.11-1.49-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.57 2.35 1.12 2.92.85.09-.66.35-1.12.63-1.37-2.22-.26-4.55-1.14-4.55-5.08 0-1.12.39-2.04 1.03-2.76-.1-.26-.45-1.3.1-2.72 0 0 .84-.28 2.75 1.05A9.3 9.3 0 0 1 12 6.84c.85 0 1.71.12 2.51.35 1.91-1.33 2.75-1.05 2.75-1.05.55 1.42.2 2.46.1 2.72.64.72 1.03 1.64 1.03 2.76 0 3.95-2.34 4.82-4.57 5.07.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.59.69.49A10.27 10.27 0 0 0 22 12.26C22 6.58 17.52 2 12 2Z"/>
+          </svg>
+          <span class="header-github-label" data-i18n="nav.github">GitHub</span>
+        </a>
+
+        <button
+          type="button"
+          class="menu-toggle"
+          id="menu-toggle"
+          aria-expanded="false"
+          aria-controls="mobile-nav"
+          aria-label="Open navigation menu"
+          data-i18n-aria="nav.menu_open"
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 7h16M4 12h16M4 17h16"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <nav id="mobile-nav" class="mobile-nav" aria-label="Mobile navigation" hidden>
+      <ul>
+        <li><a href="#features" data-i18n="nav.features">Features</a></li>
+        <li><a href="#views" data-i18n="nav.views">Interface</a></li>
+        <li><a href="#themes" data-i18n="nav.themes">Themes</a></li>
+        <li><a href="#install" data-i18n="nav.install">Install</a></li>
+        <li><a href="#shortcuts" data-i18n="nav.shortcuts">Shortcuts</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <main id="main-content" tabindex="-1">
+    <!-- 1. Hero -->
+    <section id="top" class="hero">
+      <div class="container">
+        <div class="hero-copy">
+          <p class="hero-eyebrow">
+            <span class="hero-eyebrow-dot" aria-hidden="true"></span>
+            <span data-i18n="hero.eyebrow">Free &amp; Open Source (GPLv3) · Native Rust · Zero Electron</span>
+          </p>
+          <h1 class="hero-title" data-i18n="hero.title">Your Git history, at native speed.</h1>
+          <p class="hero-subtitle" data-i18n="hero.subtitle">
+            Oxtree is a lightweight desktop Git client built in Rust with iced and git2. Opens 50,000 commits in ~0.7s, stays read-only until you click, and gives you surgical staging and clear diffs.
+          </p>
+
+          <div class="hero-actions">
+            <a
+              id="hero-download-btn"
+              href="https://github.com/cauchma/Oxtree/releases/latest"
+              class="btn btn-primary"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 20h16"/>
+              </svg>
+              <span id="hero-download-label" data-i18n="hero.cta.download">Download Oxtree</span>
+            </a>
+
+            <a
+              href="https://github.com/cauchma/Oxtree"
+              class="btn btn-secondary"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.53 2.87 8.37 6.84 9.73.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.72-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.49-1.11-1.49-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.57 2.35 1.12 2.92.85.09-.66.35-1.12.63-1.37-2.22-.26-4.55-1.14-4.55-5.08 0-1.12.39-2.04 1.03-2.76-.1-.26-.45-1.3.1-2.72 0 0 .84-.28 2.75 1.05A9.3 9.3 0 0 1 12 6.84c.85 0 1.71.12 2.51.35 1.91-1.33 2.75-1.05 2.75-1.05.55 1.42.2 2.46.1 2.72.64.72 1.03 1.64 1.03 2.76 0 3.95-2.34 4.82-4.57 5.07.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.59.69.49A10.27 10.27 0 0 0 22 12.26C22 6.58 17.52 2 12 2Z"/>
+              </svg>
+              <span data-i18n="hero.cta.github">View on GitHub</span>
+            </a>
+          </div>
+
+          <p class="hero-formats">
+            <a href="#install" data-i18n="hero.cta.all_downloads">All formats: Windows .exe / .zip · Linux .deb / .AppImage / .tar.gz</a>
+          </p>
+
+          <ul class="hero-stats">
+            <li><span class="stat-dot stat-dot--orange" aria-hidden="true"></span><span data-i18n="hero.meta.perf">~0.7s for 50k commits</span></li>
+            <li><span class="stat-dot stat-dot--blue" aria-hidden="true"></span><span data-i18n="hero.meta.stack">Rust · iced 0.14 · git2 0.21</span></li>
+            <li><span class="stat-dot stat-dot--green" aria-hidden="true"></span><span data-i18n="hero.meta.safe">No background writes or network</span></li>
+          </ul>
+        </div>
+
+        <div class="hero-frame">
+          <button
+            type="button"
+            class="shot-trigger"
+            data-lightbox-key="graph"
+            aria-label="Inspect main Oxtree screenshot full size"
+            data-i18n-aria="hero.zoom_aria"
+          >
+            <picture>
+              <source srcset="assets/screenshots/graph-main.webp" type="image/webp">
+              <img
+                src="assets/screenshots/graph-main.png"
+                alt="Oxtree main commit graph showing colored branch lanes, merge commits, and release tags"
+                data-i18n-alt="hero.screenshot_alt"
+                width="1728"
+                height="1080"
+                fetchpriority="high"
+                decoding="async"
+              >
+            </picture>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Features Bento Grid -->
+    <section id="features" class="section">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow" data-i18n="features.eyebrow">Built for daily Git workflows</p>
+          <h2 class="section-title" data-i18n="features.title">Fast by architecture. Safe by design.</h2>
+          <p class="section-subtitle" data-i18n="features.subtitle">
+            Two crates, zero web runtime, and clear boundaries between reading your repository and writing to it.
+          </p>
+        </div>
+
+        <div class="bento-grid">
+          <article class="feature-card">
+            <div class="feature-icon feature-icon--orange" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M13 2 4 14h7l-1 8 10-12h-7l0-8Z"/>
+              </svg>
+            </div>
+            <h3 data-i18n="features.perf.title">Native Rust performance</h3>
+            <p data-i18n="features.perf.desc">
+              Powered by iced 0.14 and embedded libgit2 (git2 0.21) with virtualized rows and GPU-accelerated canvas rendering. Loads 50,000 commits in ~0.7s with zero Electron overhead.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon feature-icon--green" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3 5 6v6c0 5 3.5 8.5 7 9.5 3.5-1 7-4.5 7-9.5V6l-7-3Z"/><path d="m9 12 2 2 4-4"/>
+              </svg>
+            </div>
+            <h3 data-i18n="features.safe.title">Safe &amp; read-only by default</h3>
+            <p data-i18n="features.safe.desc">
+              Reading history never touches your working tree or network. Fetch, pull (--ff-only), push, commit, and pull requests run strictly on explicit click using your existing Git credentials and SSH keys.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon feature-icon--blue" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
+              </svg>
+            </div>
+            <h3 data-i18n="features.staging.title">Surgical partial staging</h3>
+            <p data-i18n="features.staging.desc">
+              Browse changed files as a flat list or folder tree. Stage or unstage whole files, folders, individual hunks, or cherry-picked lines without ever modifying files on disk. Amend included.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon feature-icon--purple" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16M7 9h2M7 13h2M15 9h2M15 13h2"/>
+              </svg>
+            </div>
+            <h3 data-i18n="features.diffs.title">Unified, side-by-side &amp; 3-way conflicts</h3>
+            <p data-i18n="features.diffs.desc">
+              Switch instantly between unified and side-by-side diffs with a live minimap. Resolve merge conflicts in focused blocks or a dedicated three-column view with leftover-marker checks.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon feature-icon--pink" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M6 8.5v7M18 8.5c0 4.5-6 4-12 6.5"/>
+              </svg>
+            </div>
+            <h3 data-i18n="features.worktrees.title">Worktrees &amp; multi-project switcher</h3>
+            <p data-i18n="features.worktrees.desc">
+              Switch between recent repositories with Ctrl+O. List, open, create, and safely delete linked Git worktrees (with automatic dirty-tree protection) right from the Projects screen.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon feature-icon--gold" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18 2.5 2.5 0 0 0 2.5-2.5c0-.6-.2-1.1-.6-1.5-.4-.4-.6-.9-.6-1.5A2.5 2.5 0 0 1 15.8 13H18a3 3 0 0 0 3-3 7 7 0 0 0-9-7Z"/>
+              </svg>
+            </div>
+            <h3 data-i18n="features.themes.title">15 built-in themes</h3>
+            <p data-i18n="features.themes.desc">
+              Four curated groups — Classics, High contrast, Soft, and Originals — with live menu previews. Window geometry, panel widths, and view preferences persist automatically across sessions.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Interactive Views Showcase -->
+    <section id="views" class="section">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow" data-i18n="views.eyebrow">Real interface, zero mockups</p>
+          <h2 class="section-title" data-i18n="views.title">Explore every screen of Oxtree</h2>
+          <p class="section-subtitle" data-i18n="views.subtitle">
+            Captured natively at 1440×900 directly from Oxtree on Linux using its embedded Inter and JetBrains Mono fonts.
+          </p>
+        </div>
+
+        <div class="tabs-widget" data-tabs="views">
+          <div class="tablist-wrap">
+            <div class="tablist" role="tablist" aria-label="Oxtree interface views" data-i18n-aria="views.tablist_aria">
+              <button type="button" class="tab-btn" role="tab" id="tab-view-graph" aria-selected="true" tabindex="0" data-tab="graph" data-i18n="views.tab.graph">Commit Graph</button>
+              <button type="button" class="tab-btn" role="tab" id="tab-view-detail" aria-selected="false" tabindex="-1" data-tab="detail" data-i18n="views.tab.detail">Commit Detail &amp; Diff</button>
+              <button type="button" class="tab-btn" role="tab" id="tab-view-branches" aria-selected="false" tabindex="-1" data-tab="branches" data-i18n="views.tab.branches">Branches &amp; Tags</button>
+              <button type="button" class="tab-btn" role="tab" id="tab-view-changes" aria-selected="false" tabindex="-1" data-tab="changes" data-i18n="views.tab.changes">Partial Staging</button>
+              <button type="button" class="tab-btn" role="tab" id="tab-view-search" aria-selected="false" tabindex="-1" data-tab="search" data-i18n="views.tab.search">Search &amp; Filters</button>
+            </div>
+          </div>
+
+          <div role="tabpanel" aria-labelledby="tab-view-graph" data-panel="graph">
+            <div class="tabpanel-inner">
+              <figure class="showcase-figure">
+                <div class="showcase-frame">
+                  <button type="button" class="shot-trigger" data-lightbox-key="graph" aria-label="Enlarge view" data-i18n-aria="views.enlarge">
+                    <picture>
+                      <source srcset="assets/screenshots/graph-main.webp" type="image/webp">
+                      <img src="assets/screenshots/graph-main.png" alt="Oxtree commit graph view showing colored lanes, branch pills, merge commits, and v0.2.0 and v0.3.0 tags" data-i18n-alt="views.alt.graph" width="1728" height="1080" loading="lazy" decoding="async">
+                    </picture>
+                  </button>
+                </div>
+                <div class="showcase-caption-bar">
+                  <figcaption class="showcase-caption" data-i18n="views.caption.graph">
+                    Clear multi-lane DAG graph with cubic bezier routing, current branch badge, ahead/behind status, tags, and instant virtualized scrolling.
+                  </figcaption>
+                  <button type="button" class="btn btn-secondary btn-compact" data-lightbox-key="graph" data-i18n="views.enlarge">Enlarge view</button>
+                </div>
+              </figure>
+            </div>
+          </div>
+
+          <div role="tabpanel" aria-labelledby="tab-view-detail" data-panel="detail" hidden="until-found">
+            <div class="tabpanel-inner">
+              <figure class="showcase-figure">
+                <div class="showcase-frame">
+                  <button type="button" class="shot-trigger" data-lightbox-key="detail" aria-label="Enlarge view" data-i18n-aria="views.enlarge">
+                    <picture>
+                      <source srcset="assets/screenshots/commit-detail.webp" type="image/webp">
+                      <img src="assets/screenshots/commit-detail.png" alt="Oxtree commit detail side panel showing changed files and an inline syntax diff preview" data-i18n-alt="views.alt.detail" width="1728" height="1080" loading="lazy" fetchpriority="low" decoding="async">
+                    </picture>
+                  </button>
+                </div>
+                <div class="showcase-caption-bar">
+                  <figcaption class="showcase-caption" data-i18n="views.caption.detail">
+                    Select any commit to inspect metadata, clickable parents, changed files, one-click hash copy, and an inline diff preview resizable by dragging.
+                  </figcaption>
+                  <button type="button" class="btn btn-secondary btn-compact" data-lightbox-key="detail" data-i18n="views.enlarge">Enlarge view</button>
+                </div>
+              </figure>
+            </div>
+          </div>
+
+          <div role="tabpanel" aria-labelledby="tab-view-branches" data-panel="branches" hidden="until-found">
+            <div class="tabpanel-inner">
+              <figure class="showcase-figure">
+                <div class="showcase-frame">
+                  <button type="button" class="shot-trigger" data-lightbox-key="branches" aria-label="Enlarge view" data-i18n-aria="views.enlarge">
+                    <picture>
+                      <source srcset="assets/screenshots/branches-sidebar.webp" type="image/webp">
+                      <img src="assets/screenshots/branches-sidebar.png" alt="Oxtree Branches and Tags sidebar open on the left highlighting a feature branch lane in the graph" data-i18n-alt="views.alt.branches" width="1728" height="1080" loading="lazy" fetchpriority="low" decoding="async">
+                    </picture>
+                  </button>
+                </div>
+                <div class="showcase-caption-bar">
+                  <figcaption class="showcase-caption" data-i18n="views.caption.branches">
+                    Toggle the Branches &amp; Tags sidebar (Ctrl+B) to filter refs, inspect upstream ahead/behind counts, browse stashes, and highlight any branch lane.
+                  </figcaption>
+                  <button type="button" class="btn btn-secondary btn-compact" data-lightbox-key="branches" data-i18n="views.enlarge">Enlarge view</button>
+                </div>
+              </figure>
+            </div>
+          </div>
+
+          <div role="tabpanel" aria-labelledby="tab-view-changes" data-panel="changes" hidden="until-found">
+            <div class="tabpanel-inner">
+              <figure class="showcase-figure">
+                <div class="showcase-frame">
+                  <button type="button" class="shot-trigger" data-lightbox-key="changes" aria-label="Enlarge view" data-i18n-aria="views.enlarge">
+                    <picture>
+                      <source srcset="assets/screenshots/changes-staging.webp" type="image/webp">
+                      <img src="assets/screenshots/changes-staging.png" alt="Oxtree Modifications screen showing the folder tree of staged and unstaged files alongside line-level diff staging" data-i18n-alt="views.alt.changes" width="1728" height="1080" loading="lazy" fetchpriority="low" decoding="async">
+                    </picture>
+                  </button>
+                </div>
+                <div class="showcase-caption-bar">
+                  <figcaption class="showcase-caption" data-i18n="views.caption.changes">
+                    Stage by file, folder, hunk, or individual checked lines in the Modifications screen — plus commit message editor and amend support.
+                  </figcaption>
+                  <button type="button" class="btn btn-secondary btn-compact" data-lightbox-key="changes" data-i18n="views.enlarge">Enlarge view</button>
+                </div>
+              </figure>
+            </div>
+          </div>
+
+          <div role="tabpanel" aria-labelledby="tab-view-search" data-panel="search" hidden="until-found">
+            <div class="tabpanel-inner">
+              <figure class="showcase-figure">
+                <div class="showcase-frame">
+                  <button type="button" class="shot-trigger" data-lightbox-key="search" aria-label="Enlarge view" data-i18n-aria="views.enlarge">
+                    <picture>
+                      <source srcset="assets/screenshots/search-filters.webp" type="image/webp">
+                      <img src="assets/screenshots/search-filters.png" alt="Oxtree search and filter bar open above the commit graph with matching commits highlighted" data-i18n-alt="views.alt.search" width="1728" height="1080" loading="lazy" fetchpriority="low" decoding="async">
+                    </picture>
+                  </button>
+                </div>
+                <div class="showcase-caption-bar">
+                  <figcaption class="showcase-caption" data-i18n="views.caption.search">
+                    Search instantly across commit messages, authors, and hashes (Ctrl+F), combine path and period filters, or hide non-matching commits.
+                  </figcaption>
+                  <button type="button" class="btn btn-secondary btn-compact" data-lightbox-key="search" data-i18n="views.enlarge">Enlarge view</button>
+                </div>
+              </figure>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. Interactive Theme Previewer -->
+    <section id="themes" class="section">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow" data-i18n="themes.eyebrow">Live palette switcher</p>
+          <h2 class="section-title" data-i18n="themes.title">15 handcrafted themes, 4 families</h2>
+          <p class="section-subtitle" data-i18n="themes.subtitle">
+            Every colour below comes directly from src/theme.rs. Click any theme to preview Oxtree’s graph, pills, and diff surface live.
+          </p>
+        </div>
+
+        <div class="themes-layout">
+          <div id="theme-picker" class="theme-picker" role="group" aria-label="Oxtree theme selector" data-i18n-aria="themes.selector_aria">
+            <!-- Populated by app.js from themes.js -->
+          </div>
+
+          <div class="theme-stage">
+            <div class="theme-stage-meta">
+              <div class="theme-stage-name">
+                <span class="theme-stage-badge" data-i18n="themes.active_badge">Active theme</span>
+                <span id="active-theme-name">Classic</span>
+              </div>
+              <p id="active-theme-desc" class="theme-stage-desc">
+                Original dark terminal-inspired palette with warm orange accent.
+              </p>
+            </div>
+
+            <div
+              id="ox-preview"
+              class="ox-preview"
+              data-scheme="dark"
+              role="img"
+              aria-label="Live Oxtree interface theme preview"
+              data-i18n-aria="themes.preview_aria"
+            >
+              <div class="ox-topbar">
+                <div class="ox-topbar-left">
+                  <img src="assets/logo.svg" alt="" width="20" height="20">
+                  <span class="ox-repo-name">northstar</span>
+                  <span class="ox-branch-pill">main</span>
+                </div>
+                <div class="ox-topbar-right">
+                  <span class="ox-btn" data-i18n="themes.mock.changes">Changes (3)</span>
+                  <span class="ox-btn" data-i18n="themes.mock.search">Search</span>
+                  <span class="ox-btn">Fetch</span>
+                  <span class="ox-btn">Pull</span>
+                  <span class="ox-btn ox-btn--primary">Push ↑2</span>
+                </div>
+              </div>
+
+              <div class="ox-col-header">
+                <span data-i18n="themes.mock.col_graph">GRAPH</span>
+                <span data-i18n="themes.mock.col_desc">DESCRIPTION</span>
+                <span class="ox-col-author" data-i18n="themes.mock.col_author">AUTHOR</span>
+                <span data-i18n="themes.mock.col_commit">COMMIT</span>
+              </div>
+
+              <div class="ox-graph-body">
+                <svg class="ox-graph-svg" viewBox="0 0 74 170" fill="none" aria-hidden="true">
+                  <!-- Main lane 0 -->
+                  <path d="M16 17 V153" stroke="var(--pv-lane-0)" stroke-width="2.4" stroke-linecap="round"/>
+                  <!-- Branch lane 1 (exp/virtual-scroll) -->
+                  <path d="M34 51 C34 72 16 70 16 85" stroke="var(--pv-lane-1)" stroke-width="2" stroke-linecap="round"/>
+                  <!-- Branch lane 2 (feat/diff-minimap merge) -->
+                  <path d="M16 85 C34 94 52 96 52 119 C52 138 34 142 16 153" stroke="var(--pv-lane-2)" stroke-width="2" stroke-linecap="round"/>
+                  <!-- HEAD halo + node -->
+                  <circle cx="16" cy="17" r="8" stroke="var(--pv-lane-0)" stroke-width="1.5" opacity="0.45"/>
+                  <circle cx="16" cy="17" r="4.8" fill="var(--pv-lane-0)"/>
+                  <!-- Row 2 node (lane 1) -->
+                  <circle cx="34" cy="51" r="4.8" fill="var(--pv-lane-1)"/>
+                  <!-- Row 3 merge node (lane 0) -->
+                  <circle cx="16" cy="85" r="4.8" fill="var(--pv-app-bg)" stroke="var(--pv-lane-0)" stroke-width="2.4"/>
+                  <!-- Row 4 node (lane 2) -->
+                  <circle cx="52" cy="119" r="4.8" fill="var(--pv-lane-2)"/>
+                  <!-- Row 5 node (lane 0) -->
+                  <circle cx="16" cy="153" r="4.8" fill="var(--pv-lane-0)"/>
+                </svg>
+
+                <div class="ox-rows">
+                  <div class="ox-row">
+                    <div class="ox-row-desc">
+                      <span class="ox-ref ox-ref--head">HEAD → main</span>
+                      <span class="ox-msg">graph: highlight active branch chain</span>
+                    </div>
+                    <span class="ox-author">Devon Park</span>
+                    <span class="ox-hash">87296a0</span>
+                  </div>
+                  <div class="ox-row ox-row--selected">
+                    <div class="ox-row-desc">
+                      <span class="ox-ref ox-ref--branch-1">exp/virtual-scroll</span>
+                      <span class="ox-msg">perf: virtualize commit list rows</span>
+                    </div>
+                    <span class="ox-author">Claire Moreau</span>
+                    <span class="ox-hash">2792bff</span>
+                  </div>
+                  <div class="ox-row">
+                    <div class="ox-row-desc">
+                      <span class="ox-ref ox-ref--tag">v0.3.0</span>
+                      <span class="ox-msg ox-msg--merge">Merge branch 'feat/diff-minimap'</span>
+                    </div>
+                    <span class="ox-author">Maya Lin</span>
+                    <span class="ox-hash">c1d3843</span>
+                  </div>
+                  <div class="ox-row">
+                    <div class="ox-row-desc">
+                      <span class="ox-ref ox-ref--branch-2">feat/diff-minimap</span>
+                      <span class="ox-msg">ui: render scrollable viewport band</span>
+                    </div>
+                    <span class="ox-author">Tomás Rivera</span>
+                    <span class="ox-hash">72527af</span>
+                  </div>
+                  <div class="ox-row">
+                    <div class="ox-row-desc">
+                      <span class="ox-ref ox-ref--tag">v0.2.0</span>
+                      <span class="ox-msg">ui: define row height and lane spacing</span>
+                    </div>
+                    <span class="ox-author">Maya Lin</span>
+                    <span class="ox-hash">19f89ef</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="ox-diff">
+                <div class="ox-diff-head">
+                  <span data-i18n="themes.mock.diff_title">Inline diff preview · src/engine/parser.rs</span>
+                  <span class="ox-diff-stats">
+                    <span class="ox-diff-add-stat">+3</span>
+                    <span class="ox-diff-del-stat">-1</span>
+                  </span>
+                </div>
+                <div class="ox-diff-lines">
+                  <div class="ox-diff-line ox-diff-line--ctx"><span class="ox-diff-ln">24</span><span class="ox-diff-sign"> </span><span>    for line in &amp;hunk.lines {</span></div>
+                  <div class="ox-diff-line ox-diff-line--del"><span class="ox-diff-ln">25</span><span class="ox-diff-sign">-</span><span>        if line.starts_with('+') {</span></div>
+                  <div class="ox-diff-line ox-diff-line--add"><span class="ox-diff-ln">25</span><span class="ox-diff-sign">+</span><span>        if line.starts_with('+') &amp;&amp; !line.starts_with("+++") {</span></div>
+                  <div class="ox-diff-line ox-diff-line--add"><span class="ox-diff-ln">26</span><span class="ox-diff-sign">+</span><span>            added += 1;</span></div>
+                </div>
+              </div>
+
+              <div class="ox-statusbar">
+                <span>↑2 ↓0 origin/main · 17 commits · 5 branches · 2 tags</span>
+                <span>
+                  <span data-i18n="themes.mock.status_only">Current branch only</span>
+                  &nbsp;·&nbsp;
+                  <span id="preview-status-theme" class="ox-status-theme">Classic</span>
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. Installation & Prerequisites -->
+    <section id="install" class="section">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow" data-i18n="install.eyebrow">Get started in seconds</p>
+          <h2 class="section-title" data-i18n="install.title">Installation &amp; prerequisites</h2>
+          <p class="section-subtitle" data-i18n="install.subtitle">
+            Download a prebuilt release from GitHub or build natively from source with Rust 1.99.1 (pinned via rust-toolchain.toml).
+          </p>
+        </div>
+
+        <div class="tabs-widget" data-tabs="install">
+          <div class="tablist-wrap">
+            <div class="tablist" role="tablist" aria-label="Operating system installation guides" data-i18n-aria="install.tablist_aria">
+              <button type="button" class="tab-btn" role="tab" id="tab-os-windows" aria-selected="true" tabindex="0" data-tab="windows" data-i18n="install.tab.windows">Windows</button>
+              <button type="button" class="tab-btn" role="tab" id="tab-os-linux" aria-selected="false" tabindex="-1" data-tab="linux" data-i18n="install.tab.linux">Linux</button>
+            </div>
+          </div>
+
+          <div role="tabpanel" aria-labelledby="tab-os-windows" data-panel="windows">
+            <div class="tabpanel-inner">
+              <div class="install-grid">
+                <div class="install-card">
+                  <h3 data-i18n="install.win.installer_title">Windows x64 Installer (Inno Setup 6)</h3>
+                  <p data-i18n="install.win.installer_desc">
+                    Download the latest oxtree-x.y.z-x64-setup.exe from GitHub Releases (a portable .zip archive is also available). Installs per-user by default without administrator privileges (system-wide install is also offered).
+                  </p>
+                  <ul class="install-list">
+                    <li data-i18n="install.win.feature_1">Start Menu entry and clean uninstaller</li>
+                    <li data-i18n="install.win.feature_2">Optional “Open in Oxtree” folder right-click menu</li>
+                    <li data-i18n="install.win.feature_3">Optional oxtree CLI command added to your PATH</li>
+                  </ul>
+                  <div class="download-actions">
+                    <a
+                      href="https://github.com/cauchma/Oxtree/releases/latest"
+                      class="btn btn-primary"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 20h16"/>
+                      </svg>
+                      <span data-i18n="install.win.download_btn">Installer</span>
+                      <span class="btn-ext">.exe</span>
+                    </a>
+                    <a
+                      href="https://github.com/cauchma/Oxtree/releases/latest"
+                      class="btn btn-secondary"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 20h16"/>
+                      </svg>
+                      <span data-i18n="install.win.portable_btn">Portable archive</span>
+                      <span class="btn-ext">.zip</span>
+                    </a>
+                  </div>
+                  <p class="checksum-note">
+                    <a href="https://github.com/cauchma/Oxtree/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="install.checksums_link">Verify downloads with SHA256SUMS.txt on GitHub Releases</a>
+                  </p>
+                  <div class="callout">
+                    <svg class="callout-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M12 9v4m0 4h.01M10.3 3.8 1.8 18.5A2 2 0 0 0 3.5 21.5h17a2 2 0 0 0 1.7-3L13.7 3.8a2 2 0 0 0-3.4 0Z"/>
+                    </svg>
+                    <div>
+                      <strong data-i18n="install.win.smartscreen_title">About Windows SmartScreen</strong>
+                      <p data-i18n="install.win.smartscreen_body">
+                        The installer is currently unsigned, so Windows SmartScreen displays “Unknown publisher” on first launch. Click “More info” → “Run anyway” to proceed safely — or verify the build directly from this open-source repository.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="install-card">
+                  <h3 data-i18n="install.win.source_title">Build from source on Windows</h3>
+                  <p data-i18n="install.win.source_desc">
+                    Requires Visual Studio Build Tools (“Desktop development with C++” workload for MSVC + Windows SDK) and rustup (x86_64-pc-windows-msvc).
+                  </p>
+                  <div class="code-block">
+                    <div class="code-block-header">
+                      <span id="cmd-win-label" class="code-block-label">PowerShell</span>
+                      <button
+                        type="button"
+                        class="copy-btn"
+                        data-copy-target="cmd-win-code"
+                        aria-label="Copy Windows PowerShell build commands"
+                        data-i18n-aria="copy.aria_win_source"
+                      >
+                        <span data-copy-text data-i18n="copy.label">Copy</span>
+                      </button>
+                    </div>
+                    <pre role="region" aria-labelledby="cmd-win-label" tabindex="0"><code id="cmd-win-code">git clone https://github.com/cauchma/Oxtree.git
+cd Oxtree
+cargo build --release
+.\target\release\oxtree.exe C:\path\to\repo</code></pre>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div role="tabpanel" aria-labelledby="tab-os-linux" data-panel="linux" hidden="until-found">
+            <div class="tabpanel-inner">
+              <div class="install-grid">
+                <div class="install-card">
+                  <h3 data-i18n="install.linux.prebuilt_title">Prebuilt packages (.deb, AppImage &amp; tar.gz)</h3>
+                  <p data-i18n="install.linux.prebuilt_desc">
+                    Install natively on Debian / Ubuntu / Mint with the .deb package (menu icon &amp; CLI included), use the universal AppImage (.zsync updates supported), or grab the standalone .tar.gz binary.
+                  </p>
+                  <div class="download-actions">
+                    <a
+                      href="https://github.com/cauchma/Oxtree/releases/latest"
+                      class="btn btn-primary"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 20h16"/>
+                      </svg>
+                      <span data-i18n="install.linux.deb_btn">Debian / Ubuntu</span>
+                      <span class="btn-ext">.deb</span>
+                    </a>
+                    <a
+                      href="https://github.com/cauchma/Oxtree/releases/latest"
+                      class="btn btn-secondary"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 20h16"/>
+                      </svg>
+                      <span data-i18n="install.linux.download_btn">AppImage</span>
+                      <span class="btn-ext">.AppImage</span>
+                    </a>
+                    <a
+                      href="https://github.com/cauchma/Oxtree/releases/latest"
+                      class="btn btn-secondary"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 20h16"/>
+                      </svg>
+                      <span data-i18n="install.linux.targz_btn">CLI binary</span>
+                      <span class="btn-ext">.tar.gz</span>
+                    </a>
+                  </div>
+                  <p class="checksum-note">
+                    <a href="https://github.com/cauchma/Oxtree/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="install.checksums_link">Verify downloads with SHA256SUMS.txt on GitHub Releases</a>
+                  </p>
+
+                  <div class="code-block">
+                    <div class="code-block-header">
+                      <span id="cmd-debpkg-label" class="code-block-label" data-i18n="install.linux.debpkg_label">Install the .deb (Debian / Ubuntu / Mint)</span>
+                      <button
+                        type="button"
+                        class="copy-btn"
+                        data-copy-target="cmd-debpkg-code"
+                        aria-label="Copy .deb install command"
+                        data-i18n-aria="copy.aria_debpkg"
+                      >
+                        <span data-copy-text data-i18n="copy.label">Copy</span>
+                      </button>
+                    </div>
+                    <pre role="region" aria-labelledby="cmd-debpkg-label" tabindex="0"><code id="cmd-debpkg-code">sudo apt install ./oxtree_*_amd64.deb</code></pre>
+                  </div>
+
+                  <div class="code-block">
+                    <div class="code-block-header">
+                      <span id="cmd-appimage-label" class="code-block-label" data-i18n="install.linux.appimage_label">Or run the AppImage</span>
+                      <button
+                        type="button"
+                        class="copy-btn"
+                        data-copy-target="cmd-appimage-code"
+                        aria-label="Copy AppImage launch command"
+                        data-i18n-aria="copy.aria_appimage"
+                      >
+                        <span data-copy-text data-i18n="copy.label">Copy</span>
+                      </button>
+                    </div>
+                    <pre role="region" aria-labelledby="cmd-appimage-label" tabindex="0"><code id="cmd-appimage-code">chmod +x Oxtree-*-x86_64.AppImage
+./Oxtree-*-x86_64.AppImage ~/code/project</code></pre>
+                  </div>
+
+                  <p class="note-tip" data-i18n="install.linux.fuse_tip">
+                    AppImage includes .zsync update info (Gear Lever / AppImageUpdate). Without libfuse2 on Ubuntu 22.04+, pass --appimage-extract-and-run, or use the .tar.gz binary.
+                  </p>
+
+                  <p class="note-tip" data-i18n="install.linux.vm_tip">
+                    Running on a VM or without a GPU? Force software rendering with ICED_BACKEND=tiny-skia oxtree.
+                  </p>
+                </div>
+
+                <div class="install-card">
+                  <h3 data-i18n="install.linux.deps_title">Build from source on Linux</h3>
+                  <p data-i18n="install.linux.deps_note">
+                    Both X11 and Wayland are supported. rustup automatically installs Rust 1.99.1 from rust-toolchain.toml and libgit2 is statically linked.
+                  </p>
+
+                  <div class="code-block">
+                    <div class="code-block-header">
+                      <span id="cmd-deb-label" class="code-block-label" data-i18n="install.linux.debian_label">Debian / Ubuntu</span>
+                      <button
+                        type="button"
+                        class="copy-btn"
+                        data-copy-target="cmd-deb-code"
+                        aria-label="Copy Debian and Ubuntu install command"
+                        data-i18n-aria="copy.aria_debian"
+                      >
+                        <span data-copy-text data-i18n="copy.label">Copy</span>
+                      </button>
+                    </div>
+                    <pre role="region" aria-labelledby="cmd-deb-label" tabindex="0"><code id="cmd-deb-code">sudo apt install build-essential pkg-config \
+  libxkbcommon-dev libxkbcommon-x11-0 \
+  libwayland-dev mesa-vulkan-drivers</code></pre>
+                  </div>
+
+                  <div class="code-block">
+                    <div class="code-block-header">
+                      <span id="cmd-fed-label" class="code-block-label" data-i18n="install.linux.fedora_label">Fedora</span>
+                      <button
+                        type="button"
+                        class="copy-btn"
+                        data-copy-target="cmd-fed-code"
+                        aria-label="Copy Fedora install command"
+                        data-i18n-aria="copy.aria_fedora"
+                      >
+                        <span data-copy-text data-i18n="copy.label">Copy</span>
+                      </button>
+                    </div>
+                    <pre role="region" aria-labelledby="cmd-fed-label" tabindex="0"><code id="cmd-fed-code">sudo dnf install gcc pkgconf-pkg-config \
+  libxkbcommon-devel libxkbcommon-x11 \
+  wayland-devel mesa-vulkan-drivers</code></pre>
+                  </div>
+
+                  <div class="code-block">
+                    <div class="code-block-header">
+                      <span id="cmd-cargo-label" class="code-block-label">Cargo</span>
+                      <button
+                        type="button"
+                        class="copy-btn"
+                        data-copy-target="cmd-cargo-code"
+                        aria-label="Copy Cargo build and run commands"
+                        data-i18n-aria="copy.aria_cargo"
+                      >
+                        <span data-copy-text data-i18n="copy.label">Copy</span>
+                      </button>
+                    </div>
+                    <pre role="region" aria-labelledby="cmd-cargo-label" tabindex="0"><code id="cmd-cargo-code">git clone https://github.com/cauchma/Oxtree.git
+cd Oxtree
+cargo build --release
+./target/release/oxtree ~/code/project</code></pre>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. Keyboard Shortcuts -->
+    <section id="shortcuts" class="section">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow" data-i18n="shortcuts.eyebrow">Keyboard-first navigation</p>
+          <h2 class="section-title" data-i18n="shortcuts.title">Essential keyboard shortcuts</h2>
+          <p class="section-subtitle" data-i18n="shortcuts.subtitle">
+            Move through history, diffs, search matches, and projects without leaving the keyboard.
+          </p>
+        </div>
+
+        <div class="table-wrap">
+          <table class="shortcuts-table">
+            <caption data-i18n="shortcuts.caption">Oxtree keyboard shortcuts</caption>
+            <thead>
+              <tr>
+                <th scope="col" data-i18n="shortcuts.col.keys">Shortcut</th>
+                <th scope="col" data-i18n="shortcuts.col.action">Action</th>
+                <th scope="col" data-i18n="shortcuts.col.context">Context</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><span class="key-combo"><kbd>Ctrl</kbd>+<kbd>O</kbd></span></td>
+                <td data-i18n="shortcuts.row.projects">Open Projects &amp; Worktrees switcher</td>
+                <td><span class="ctx-badge" data-i18n="shortcuts.ctx.global">Global</span></td>
+              </tr>
+              <tr>
+                <td><span class="key-combo"><kbd>Ctrl</kbd>+<kbd>B</kbd></span></td>
+                <td data-i18n="shortcuts.row.sidebar">Toggle Branches &amp; Tags sidebar</td>
+                <td><span class="ctx-badge" data-i18n="shortcuts.ctx.global">Global</span></td>
+              </tr>
+              <tr>
+                <td><span class="key-combo"><kbd>Ctrl</kbd>+<kbd>F</kbd></span></td>
+                <td data-i18n="shortcuts.row.search">Open or close Search &amp; Filters bar</td>
+                <td><span class="ctx-badge" data-i18n="shortcuts.ctx.global">Global</span></td>
+              </tr>
+              <tr>
+                <td><span class="key-combo"><kbd>Ctrl</kbd>+<kbd>H</kbd></span></td>
+                <td data-i18n="shortcuts.row.only_current">Toggle “Current branch only” view</td>
+                <td><span class="ctx-badge" data-i18n="shortcuts.ctx.graph">Graph</span></td>
+              </tr>
+              <tr>
+                <td><span class="key-combo"><kbd>Ctrl</kbd>+<kbd>R</kbd> / <kbd>F5</kbd></span></td>
+                <td data-i18n="shortcuts.row.reload">Reload repository and working tree</td>
+                <td><span class="ctx-badge" data-i18n="shortcuts.ctx.global">Global</span></td>
+              </tr>
+              <tr>
+                <td><span class="key-combo"><kbd>Enter</kbd></span></td>
+                <td data-i18n="shortcuts.row.open_diff">Open full-screen diff for selected commit</td>
+                <td><span class="ctx-badge" data-i18n="shortcuts.ctx.graph">Graph</span></td>
+              </tr>
+              <tr>
+                <td><span class="key-combo"><kbd>↑</kbd> / <kbd>↓</kbd></span></td>
+                <td data-i18n="shortcuts.row.nav">Move commit selection or switch files in diff</td>
+                <td><span class="ctx-badge" data-i18n="shortcuts.ctx.diff">Full-screen diff</span></td>
+              </tr>
+              <tr>
+                <td><span class="key-combo"><kbd>PgUp</kbd> / <kbd>PgDn</kbd> · <kbd>Home</kbd> / <kbd>End</kbd></span></td>
+                <td data-i18n="shortcuts.row.page">Scroll by page or jump to start / end</td>
+                <td><span class="ctx-badge" data-i18n="shortcuts.ctx.graph">Graph</span></td>
+              </tr>
+              <tr>
+                <td><span class="key-combo"><kbd>F3</kbd> / <kbd>Shift</kbd>+<kbd>F3</kbd></span></td>
+                <td data-i18n="shortcuts.row.next_match">Jump to next / previous search match</td>
+                <td><span class="ctx-badge" data-i18n="shortcuts.ctx.search">Search</span></td>
+              </tr>
+              <tr>
+                <td><span class="key-combo"><kbd>Ctrl</kbd>+<kbd>Enter</kbd></span></td>
+                <td data-i18n="shortcuts.row.commit">Submit commit from the Changes screen</td>
+                <td><span class="ctx-badge" data-i18n="shortcuts.ctx.changes">Changes</span></td>
+              </tr>
+              <tr>
+                <td><span class="key-combo"><kbd>Esc</kbd></span></td>
+                <td data-i18n="shortcuts.row.escape">Clear search, close panel, or return to graph</td>
+                <td><span class="ctx-badge" data-i18n="shortcuts.ctx.global">Global</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 7. Open-source Footer -->
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-inner">
+        <div class="footer-brand">
+          <a href="#top" class="brand">
+            <img src="assets/logo.svg" alt="" width="24" height="24" class="brand-logo">
+            <span>Oxtree</span>
+          </a>
+          <p data-i18n="footer.tagline">Free &amp; open-source native Rust Git client for Linux and Windows.</p>
+        </div>
+
+        <ul class="footer-links">
+          <li><a href="https://github.com/cauchma/Oxtree" target="_blank" rel="noopener noreferrer" data-i18n="footer.repo">Repository</a></li>
+          <li><a href="https://github.com/cauchma/Oxtree/releases" target="_blank" rel="noopener noreferrer" data-i18n="footer.releases">Releases</a></li>
+          <li><a href="https://github.com/cauchma/Oxtree/issues" target="_blank" rel="noopener noreferrer" data-i18n="footer.issues">Issues</a></li>
+          <li><a href="https://github.com/cauchma/Oxtree/blob/main/LICENSE" target="_blank" rel="noopener noreferrer" data-i18n="footer.license_link">GPLv3 License</a></li>
+        </ul>
+      </div>
+
+      <div class="footer-legal">
+        <span>
+          <span data-i18n="footer.license_note">Free &amp; Open Source under</span>
+          <a href="https://github.com/cauchma/Oxtree/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">GNU GPLv3</a> ·
+          <span data-i18n="footer.fonts_prefix">Bundled fonts:</span>
+          <a href="assets/fonts/Inter-LICENSE.txt" target="_blank" rel="noopener noreferrer">Inter</a> &amp;
+          <a href="assets/fonts/JetBrainsMono-OFL.txt" target="_blank" rel="noopener noreferrer">JetBrains Mono</a>
+          (<span data-i18n="footer.fonts_license">licensed under SIL OFL 1.1</span>).
+        </span>
+        <span>Rust · iced · git2</span>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Native Modal Lightbox (<dialog>) — frameless image zoom with prev/next buttons -->
+  <dialog id="lightbox" class="lightbox" closedby="any" aria-labelledby="lightbox-title">
+    <h1 id="lightbox-title" class="visually-hidden">Commit Graph</h1>
+    <form method="dialog" class="lightbox-close-form">
+      <button type="submit" class="lightbox-close" aria-label="Close preview" data-i18n-aria="lightbox.close" autofocus>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+          <path d="M18 6 6 18M6 6l12 12"/>
+        </svg>
+      </button>
+    </form>
+    <div id="lightbox-body" class="lightbox-body">
+      <button
+        type="button"
+        id="lightbox-prev"
+        class="lightbox-nav lightbox-nav--prev"
+        aria-label="Previous view"
+        data-i18n-aria="lightbox.prev"
+      >
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m15 18-6-6 6-6"/>
+        </svg>
+      </button>
+      <div class="lightbox-stage">
+        <picture>
+          <source id="lightbox-source-webp" srcset="assets/screenshots/graph-main.webp" type="image/webp">
+          <img id="lightbox-img" src="assets/screenshots/graph-main.png" alt="" width="1728" height="1080">
+        </picture>
+      </div>
+      <button
+        type="button"
+        id="lightbox-next"
+        class="lightbox-nav lightbox-nav--next"
+        aria-label="Next view"
+        data-i18n-aria="lightbox.next"
+      >
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m9 18 6-6-6-6"/>
+        </svg>
+      </button>
+    </div>
+    <span id="lightbox-counter" class="visually-hidden">1 / 5</span>
+    <span id="lightbox-caption" class="visually-hidden"></span>
+    <div id="lightbox-live" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+  </dialog>
+
+  <!-- Centralized polite live region for screen reader feedback -->
+  <div id="live-region" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+</body>
+</html>

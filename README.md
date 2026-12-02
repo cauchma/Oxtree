@@ -1,0 +1,89 @@
+# Oxtree
+
+Application desktop **Linux et Windows** en Rust qui affiche l'historique d'un dépôt Git sous forme de graphe, avec **commit, staging partiel, résolution de conflits, worktrees, fetch, pull, push et pull request** — sans aucune écriture ni requête réseau en arrière-plan (tout s'exécute uniquement sur clic).
+
+Interface : [iced](https://iced.rs) 0.14 · Lecture Git : [git2](https://crates.io/crates/git2) 0.21 · Licence : **GNU GPLv3** ([LICENSE](LICENSE)) · Site : [cauchma.github.io/Oxtree](https://cauchma.github.io/Oxtree/)
+
+![Graphe des commits](site/assets/screenshots/graph-main.png)
+
+| Détail du commit | Branches & tags | Staging partiel | Recherche & filtres |
+|---|---|---|---|
+| ![](site/assets/screenshots/commit-detail.png) | ![](site/assets/screenshots/branches-sidebar.png) | ![](site/assets/screenshots/changes-staging.png) | ![](site/assets/screenshots/search-filters.png) |
+
+## Téléchargement
+
+Les binaires précompilés sont disponibles sur [GitHub Releases](https://github.com/cauchma/Oxtree/releases/latest) :
+- **Windows** : installeur `oxtree-<version>-x64-setup.exe` (sans droits administrateur par défaut) ou archive portable `.zip`.
+- **Linux** : paquet Debian / Ubuntu `oxtree_<version>_amd64.deb`, `Oxtree-<version>-x86_64.AppImage` (avec support `.zsync`) ou archive `.tar.gz`.
+
+> L'installeur Windows n'est pas signé : au premier lancement, Windows SmartScreen affiche « éditeur inconnu » (*« Informations complémentaires » → « Exécuter quand même »*).
+
+## Compiler depuis les sources
+
+### Prérequis
+- Rust **1.99.1** (épinglé dans `rust-toolchain.toml` ; `rustup` l'installe automatiquement). Détails : [docs/STACK.md](docs/STACK.md).
+- `libgit2` est compilée et embarquée par `libgit2-sys` : un compilateur C est requis.
+
+#### Linux (Debian / Ubuntu)
+```bash
+sudo apt install build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-0 \
+                 libwayland-dev mesa-vulkan-drivers   # ou le pilote Vulkan de votre carte
+```
+Fedora :
+```bash
+sudo dnf install gcc pkgconf-pkg-config libxkbcommon-devel libxkbcommon-x11 \
+                 wayland-devel mesa-vulkan-drivers
+```
+X11 et Wayland sont pris en charge (`libxkbcommon-x11` est chargée à l'exécution sous X11).
+
+#### Windows
+1. Installer **Visual Studio Build Tools** (charge « Développement Desktop en C++ » : compilateur MSVC + SDK Windows).
+2. Installer Rust avec [rustup](https://rustup.rs) (toolchain `x86_64-pc-windows-msvc`).
+
+### Build et lancement
+```bash
+cargo build --release
+./target/release/oxtree                # dépôt du dossier courant
+./target/release/oxtree ~/code/projet  # ou un chemin (un sous-dossier suffit)
+```
+Windows (PowerShell) : `cargo build --release` puis `.\target\release\oxtree.exe C:\chemin\du\depot`.
+
+Sans chemin, Oxtree ouvre le dépôt du dossier courant, sinon le dernier projet ouvert, sinon l'écran **Projets**.
+
+### Installeur Windows
+Prérequis : [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`). Fermer Oxtree, puis dans Git Bash :
+```bash
+./scripts/installer.sh   # → target/installer/oxtree-<version>-x64-setup.exe
+```
+
+## Fonctionnalités & raccourcis
+
+- **Graphe & détail** : clic sur un commit pour ouvrir le panneau de détail (fichiers modifiés, parents cliquables, copie du hash, aperçu du diff). **Double-clic** ou **Entrée** : diff plein écran (**unifié** ou **côte à côte**, avec minimap). **↑ / ↓**, Page préc./suiv., Début/Fin pour naviguer ; **Échap** pour revenir.
+- **Branches & tags (`Ctrl+B`)** : barre latérale filtrable, avance/retard sur l'upstream, stashes, case « Sur origin seulement », mise en avant d'une lane au clic.
+- **Recherche & filtres (`Ctrl+F`)** : message, hash, auteur, filtres chemin et période, case « Masquer les non-correspondants », **F3 / Maj+F3** pour parcourir les résultats.
+- **Branche courante seule (`Ctrl+H`)** : isole l'historique de la branche courante et de son upstream dans un sous-graphe dédié.
+- **Modifications & staging partiel** : liste ou arbre de dossiers, indexation par fichier, dossier, bloc (`Indexer la section`) ou lignes cochées sans jamais toucher au fichier sur disque, commit (`Ctrl+Entrée`) et amend.
+- **Conflits de fusion** : résolution par **blocs** ou en **trois colonnes**, avec vérification des marqueurs restants.
+- **Projets & worktrees (`Ctrl+O`)** : dépôts récents, liste/ouverture/création/suppression sécurisée des worktrees.
+- **Synchronisation** : Fetch (`--all --prune`), Pull (`--ff-only`), Push (publie aussi une branche sans upstream) et Pull Request (via le CLI `gh`), toujours sur clic uniquement.
+- **15 thèmes intégrés** : 4 familles (Classiques, Haut contraste, Doux, Originaux) avec aperçu dans le menu ; préférences, tailles de volets et géométrie de fenêtre conservées entre sessions (`%APPDATA%\Oxtree\settings.ini` / `~/.config/oxtree/settings.ini`).
+
+## Développement
+
+```bash
+cargo test
+cargo clippy --all-targets -- -D warnings
+cargo fmt --check
+```
+
+Architecture et choix techniques : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/DECISIONS.md](docs/DECISIONS.md) · [docs/STACK.md](docs/STACK.md).
+
+## Dépannage
+
+- Fenêtre vide ou graphe absent sur une machine sans GPU / en VM : forcer le rendu logiciel avec `ICED_BACKEND=tiny-skia oxtree`, ou Vulkan avec `WGPU_BACKEND=vulkan`.
+- `OXTREE_TIMING=1 oxtree` affiche les temps de chargement (~0,7 s pour 50 000 commits en release).
+
+## Licences
+
+- **Oxtree** : [GNU General Public License v3.0](LICENSE) (`GPL-3.0-only`).
+- **Polices embarquées** : JetBrains Mono et Inter, licence SIL OFL 1.1 (`assets/fonts/`).
