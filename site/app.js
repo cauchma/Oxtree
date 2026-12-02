@@ -92,15 +92,21 @@ function saveLang(lang) {
   }
 }
 
+const RELEASE_BASE = 'https://github.com/cauchma/Oxtree/releases/latest';
+
 function updateHeroDownloadLabel() {
+  const btn = document.getElementById('hero-download-btn');
   const label = document.getElementById('hero-download-label');
   if (!label) return;
   if (detectedOs === 'windows') {
     label.textContent = t('hero.cta.download_windows');
+    if (btn) btn.href = `${RELEASE_BASE}/download/oxtree-x64-setup.exe`;
   } else if (detectedOs === 'linux') {
     label.textContent = t('hero.cta.download_linux');
+    if (btn) btn.href = `${RELEASE_BASE}/download/Oxtree-x86_64.AppImage`;
   } else {
     label.textContent = t('hero.cta.download');
+    if (btn) btn.href = RELEASE_BASE;
   }
 }
 

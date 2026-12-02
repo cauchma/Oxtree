@@ -48,14 +48,15 @@ jobs:
       - name: Package portable Windows ZIP
         shell: pwsh
         run: |
-          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
-          $stage = "target\portable\oxtree-$version-x64-windows"
+          $iscc_out = Get-ChildItem "target\installer\oxtree-*-x64-setup.exe" | Select-Object -First 1
+          Copy-Item $iscc_out.FullName "target\installer\oxtree-x64-setup.exe" -Force
+          $stage = "target\portable\oxtree-x64-windows"
           New-Item -ItemType Directory -Force -Path "$stage\licences" | Out-Null
           Copy-Item "target\release\oxtree.exe" "$stage\oxtree.exe"
           Copy-Item "LICENSE" "$stage\licences\Oxtree-GPLv3.txt"
           Copy-Item "assets\fonts\Inter-LICENSE.txt" "$stage\licences\Inter-LICENSE.txt"
           Copy-Item "assets\fonts\JetBrainsMono-OFL.txt" "$stage\licences\JetBrainsMono-OFL.txt"
-          Compress-Archive -Path "$stage\*" -DestinationPath "target\installer\oxtree-$version-x64-windows.zip" -Force
+          Compress-Archive -Path "$stage\*" -DestinationPath "target\installer\oxtree-x64-windows.zip" -Force
           Get-ChildItem target\installer
 
       - name: Upload Windows artifacts
@@ -63,8 +64,8 @@ jobs:
         with:
           name: oxtree-windows-x64
           path: |
-            target/installer/oxtree-*-x64-setup.exe
-            target/installer/oxtree-*-x64-windows.zip
+            target/installer/oxtree-x64-setup.exe
+            target/installer/oxtree-x64-windows.zip
           if-no-files-found: error
 
   build-linux:
@@ -102,7 +103,7 @@ jobs:
           DEB_VERSION=$(printf '%s' "$VERSION" | tr '-' '~')
 
           # 1. Portable CLI tar.gz archive
-          TAR_STAGE="target/tar/oxtree-${VERSION}-x86_64-linux"
+          TAR_STAGE="target/tar/oxtree-x86_64-linux"
           rm -rf "$TAR_STAGE"
           mkdir -p "${TAR_STAGE}/licences"
           cp target/release/oxtree "${TAR_STAGE}/oxtree"
@@ -110,7 +111,7 @@ jobs:
           cp LICENSE "${TAR_STAGE}/licences/Oxtree-GPLv3.txt"
           cp assets/fonts/Inter-LICENSE.txt "${TAR_STAGE}/licences/"
           cp assets/fonts/JetBrainsMono-OFL.txt "${TAR_STAGE}/licences/"
-          tar -C target/tar -czf "dist/oxtree-${VERSION}-x86_64-linux.tar.gz" "oxtree-${VERSION}-x86_64-linux"
+          tar -C target/tar -czf "dist/oxtree-x86_64-linux.tar.gz" "oxtree-x86_64-linux"
 
           # Render crisp 256x256 PNG icon from assets/logo.svg for AppImage (.DirIcon) & .deb
           rsvg-convert -w 256 -h 256 assets/logo.svg -o target/oxtree-256.png
@@ -181,7 +182,7 @@ jobs:
            Features a multi-lane commit graph, hunk/line staging, side-by-side diffs,
            three-column conflict resolution, worktree management, and 15 built-in themes.
           EOF
-          dpkg-deb --root-owner-group --build "$DEB_STAGE" "dist/oxtree_${VERSION}_amd64.deb"
+          dpkg-deb --root-owner-group --build "$DEB_STAGE" "dist/oxtree-amd64.deb"
 
           # 3. AppImage with embedded .zsync update info (keep GPU/glibc/Wayland/X11 on host)
           APPDIR="target/AppDir"
@@ -232,11 +233,11 @@ jobs:
           (
             cd dist
             ARCH=x86_64 ../target/appimagetool --appimage-extract-and-run \
-              -u "gh-releases-zsync|cauchma|Oxtree|latest|Oxtree-*-x86_64.AppImage.zsync" \
-              "../${APPDIR}" "Oxtree-${VERSION}-x86_64.AppImage"
+              -u "gh-releases-zsync|cauchma|Oxtree|latest|Oxtree-x86_64.AppImage.zsync" \
+              "../${APPDIR}" "Oxtree-x86_64.AppImage"
           )
-          chmod +x "dist/Oxtree-${VERSION}-x86_64.AppImage"
-          test -f "dist/Oxtree-${VERSION}-x86_64.AppImage.zsync"
+          chmod +x "dist/Oxtree-x86_64.AppImage"
+          test -f "dist/Oxtree-x86_64.AppImage.zsync"
           ls -lh dist/
 
       - name: Upload Linux artifacts
@@ -244,10 +245,10 @@ jobs:
         with:
           name: oxtree-linux-x86_64
           path: |
-            dist/oxtree_*_amd64.deb
-            dist/Oxtree-*-x86_64.AppImage
-            dist/Oxtree-*-x86_64.AppImage.zsync
-            dist/oxtree-*-x86_64-linux.tar.gz
+            dist/oxtree-amd64.deb
+            dist/Oxtree-x86_64.AppImage
+            dist/Oxtree-x86_64.AppImage.zsync
+            dist/oxtree-x86_64-linux.tar.gz
           if-no-files-found: error
 
   release:
@@ -275,12 +276,12 @@ jobs:
         with:
           generate_release_notes: true
           files: |
-            release-files/oxtree-*-x64-setup.exe
-            release-files/oxtree-*-x64-windows.zip
-            release-files/oxtree_*_amd64.deb
-            release-files/Oxtree-*-x86_64.AppImage
-            release-files/Oxtree-*-x86_64.AppImage.zsync
-            release-files/oxtree-*-x86_64-linux.tar.gz
+            release-files/oxtree-x64-setup.exe
+            release-files/oxtree-x64-windows.zip
+            release-files/oxtree-amd64.deb
+            release-files/Oxtree-x86_64.AppImage
+            release-files/Oxtree-x86_64.AppImage.zsync
+            release-files/oxtree-x86_64-linux.tar.gz
             release-files/SHA256SUMS.txt
 
   publish-winget:
