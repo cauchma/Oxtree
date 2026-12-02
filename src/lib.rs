@@ -4,6 +4,7 @@ pub mod app;
 pub mod changes;
 mod format;
 pub mod graph;
+pub mod i18n;
 pub mod logo;
 pub mod merge;
 mod picker;

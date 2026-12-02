@@ -9,6 +9,7 @@ use git2::{
     RepositoryState, Status, StatusOptions,
 };
 
+use crate::i18n;
 use crate::repo::{self, FileDiff, RepoError, diff_lines, lossy};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,13 +141,20 @@ pub fn diff(workdir: &Path, path: &str, staged: bool) -> Result<FileDiff, RepoEr
     })
 }
 
+fn no_workdir() -> RepoError {
+    RepoError::Git(
+        i18n::tr(
+            "repository has no working directory",
+            "dépôt sans dossier de travail",
+        )
+        .into(),
+    )
+}
+
 /// Adds the paths to the index (a deleted file is recorded as deleted).
 pub fn stage(workdir: &Path, paths: &[String]) -> Result<(), RepoError> {
     let repo = open(workdir)?;
-    let root = repo
-        .workdir()
-        .ok_or_else(|| RepoError::Git("dépôt sans dossier de travail".into()))?
-        .to_path_buf();
+    let root = repo.workdir().ok_or_else(no_workdir)?.to_path_buf();
     let mut index = repo.index()?;
     for p in paths {
         // `symlink_metadata`: a link to a missing target is still a file.
@@ -166,9 +174,7 @@ pub fn stage(workdir: &Path, paths: &[String]) -> Result<(), RepoError> {
 /// folder (submodule, file / folder conflict): staging says what goes wrong.
 pub fn has_conflict_markers(workdir: &Path, path: &str) -> Result<bool, RepoError> {
     let repo = open(workdir)?;
-    let root = repo
-        .workdir()
-        .ok_or_else(|| RepoError::Git("dépôt sans dossier de travail".into()))?;
+    let root = repo.workdir().ok_or_else(no_workdir)?;
     let file = root.join(path);
     if file.is_dir() {
         return Ok(false);
@@ -176,7 +182,11 @@ pub fn has_conflict_markers(workdir: &Path, path: &str) -> Result<bool, RepoErro
     match std::fs::read(file) {
         Ok(bytes) => Ok(markers_in(&bytes)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(RepoError::Git(format!("lecture de « {path} » : {e}"))),
+        Err(e) => Err(RepoError::Git(if i18n::is_fr() {
+            format!("lecture de « {path} » : {e}")
+        } else {
+            format!("reading \"{path}\": {e}")
+        })),
     }
 }
 
@@ -229,9 +239,7 @@ pub fn unstage(workdir: &Path, paths: &[String]) -> Result<(), RepoError> {
 /// is on disk, with the system's separators.
 pub fn file_on_disk(workdir: &Path, path: &str) -> Result<std::path::PathBuf, RepoError> {
     let repo = open(workdir)?;
-    let root = repo
-        .workdir()
-        .ok_or_else(|| RepoError::Git("dépôt sans dossier de travail".into()))?;
+    let root = repo.workdir().ok_or_else(no_workdir)?;
     Ok(path
         .split('/')
         .fold(root.to_path_buf(), |dir, part| dir.join(part)))
@@ -242,10 +250,7 @@ pub fn file_on_disk(workdir: &Path, path: &str) -> Result<std::path::PathBuf, Re
 /// file it does not know (untracked) is deleted. Staged changes are kept.
 pub fn discard(workdir: &Path, paths: &[String]) -> Result<(), RepoError> {
     let repo = open(workdir)?;
-    let root = repo
-        .workdir()
-        .ok_or_else(|| RepoError::Git("dépôt sans dossier de travail".into()))?
-        .to_path_buf();
+    let root = repo.workdir().ok_or_else(no_workdir)?.to_path_buf();
     let index = repo.index()?;
     let mut checkout = git2::build::CheckoutBuilder::new();
     // Exact paths, not patterns (as `unstage`).
@@ -266,12 +271,20 @@ pub fn discard(workdir: &Path, paths: &[String]) -> Result<(), RepoError> {
         let file = root.join(p);
         if file.is_dir() {
             // A nested repository, reported as a folder: left alone.
-            failed.push(format!("« {p} » : dossier non supprimé"));
+            failed.push(if i18n::is_fr() {
+                format!("« {p} » : dossier non supprimé")
+            } else {
+                format!("\"{p}\": folder not deleted")
+            });
             continue;
         }
         match std::fs::remove_file(&file) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                failed.push(format!("« {p} » : {e}"));
+                failed.push(if i18n::is_fr() {
+                    format!("« {p} » : {e}")
+                } else {
+                    format!("\"{p}\": {e}")
+                });
             }
             _ => {}
         }
@@ -280,7 +293,8 @@ pub fn discard(workdir: &Path, paths: &[String]) -> Result<(), RepoError> {
         Ok(())
     } else {
         Err(RepoError::Git(format!(
-            "suppression impossible\n{}",
+            "{}\n{}",
+            i18n::tr("could not delete", "suppression impossible"),
             failed.join("\n")
         )))
     }
@@ -349,7 +363,11 @@ pub fn apply_lines(
     let file = Path::new(path);
     if (1..=3).any(|stage| index.get_path(file, stage).is_some()) {
         return Err(RepoError::Git(
-            "fichier en conflit : résolvez-le dans l'écran de fusion".into(),
+            i18n::tr(
+                "file is in conflict: resolve it in the merge screen",
+                "fichier en conflit : résolvez-le dans l'écran de fusion",
+            )
+            .into(),
         ));
     }
     let head_tree = match repo.head() {
@@ -370,8 +388,15 @@ pub fn apply_lines(
     if diff.deltas().len() != 1 {
         return Err(stale());
     }
-    let whole =
-        || RepoError::Git("fichier binaire, lien ou sous-module : indexez-le en entier".into());
+    let whole = || {
+        RepoError::Git(
+            i18n::tr(
+                "binary file, symlink or submodule: stage the whole file",
+                "fichier binaire, lien ou sous-module : indexez-le en entier",
+            )
+            .into(),
+        )
+    };
     let patch = Patch::from_diff(&diff, 0)?.ok_or_else(whole)?;
     let delta = patch.delta();
     let text_mode = |m: FileMode| {
@@ -441,7 +466,13 @@ pub fn apply_lines(
 }
 
 fn stale() -> RepoError {
-    RepoError::Git("le fichier a changé depuis l'affichage du diff : rechargez (F5)".into())
+    RepoError::Git(
+        i18n::tr(
+            "the file changed since the diff was loaded: reload (F5)",
+            "le fichier a changé depuis l'affichage du diff : rechargez (F5)",
+        )
+        .into(),
+    )
 }
 
 /// The old content with the changes `take` keeps: context and changes not
@@ -501,12 +532,18 @@ fn rebuild(
 pub fn commit(workdir: &Path, message: &str, amend: bool) -> Result<Oid, RepoError> {
     let message = message.trim();
     if message.is_empty() {
-        return Err(RepoError::Git("le message de commit est vide".into()));
+        return Err(RepoError::Git(
+            i18n::tr("commit message is empty", "le message de commit est vide").into(),
+        ));
     }
     let repo = open(workdir)?;
     if repo.state() != RepositoryState::Clean {
         return Err(RepoError::Git(
-            "une fusion ou un rebase est en cours : terminez-le d'abord".into(),
+            i18n::tr(
+                "a merge or rebase is in progress: finish it first",
+                "une fusion ou un rebase est en cours : terminez-le d'abord",
+            )
+            .into(),
         ));
     }
     let mut index = repo.index()?;
@@ -519,7 +556,9 @@ pub fn commit(workdir: &Path, message: &str, amend: bool) -> Result<Oid, RepoErr
     let message = format!("{message}\n");
     if amend {
         let Some(head) = parent else {
-            return Err(RepoError::Git("aucun commit à modifier".into()));
+            return Err(RepoError::Git(
+                i18n::tr("no commit to amend", "aucun commit à modifier").into(),
+            ));
         };
         return Ok(head.amend(Some("HEAD"), None, None, None, Some(&message), Some(&tree))?);
     }
@@ -527,11 +566,21 @@ pub fn commit(workdir: &Path, message: &str, amend: bool) -> Result<Oid, RepoErr
         || (parent.is_none() && tree.is_empty())
     {
         return Err(RepoError::Git(
-            "rien n'est indexé : indexez des fichiers".into(),
+            i18n::tr(
+                "nothing is staged: stage files first",
+                "rien n'est indexé : indexez des fichiers",
+            )
+            .into(),
         ));
     }
     let sig = repo.signature().map_err(|_| {
-        RepoError::Git("identité inconnue : définissez user.name et user.email dans git".into())
+        RepoError::Git(
+            i18n::tr(
+                "unknown identity: set user.name and user.email in Git",
+                "identité inconnue : définissez user.name et user.email dans git",
+            )
+            .into(),
+        )
     })?;
     let parents: Vec<&git2::Commit<'_>> = parent.iter().collect();
     Ok(repo.commit(Some("HEAD"), &sig, &sig, &message, &tree, &parents)?)

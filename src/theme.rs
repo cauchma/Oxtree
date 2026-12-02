@@ -11,6 +11,8 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use iced::{Background, Border, Color, Font, Shadow, Theme, Vector};
 
+use crate::i18n;
+
 pub const fn rgb(hex: u32) -> Color {
     Color {
         r: ((hex >> 16) & 0xFF) as f32 / 255.0,
@@ -126,13 +128,15 @@ impl ThemeName {
         ThemeName::Creative,
     ];
 
-    /// The menu: groups with a title, a separator between groups.
-    pub const GROUPS: [(&'static str, &'static [ThemeName]); 4] = [
+    /// The menu: groups with (English, French) titles, a separator between groups.
+    pub const GROUPS: [(&'static str, &'static str, &'static [ThemeName]); 4] = [
         (
+            "Classics",
             "Classiques",
             &[ThemeName::Classic, ThemeName::Light, ThemeName::Minimal],
         ),
         (
+            "High contrast",
             "Haut contraste",
             &[
                 ThemeName::HighContrast,
@@ -142,6 +146,7 @@ impl ThemeName {
             ],
         ),
         (
+            "Soft",
             "Doux",
             &[
                 ThemeName::Sand,
@@ -151,6 +156,7 @@ impl ThemeName {
             ],
         ),
         (
+            "Originals",
             "Originaux",
             &[
                 ThemeName::Forest,
@@ -232,21 +238,21 @@ impl ThemeName {
 impl std::fmt::Display for ThemeName {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            ThemeName::Classic => "Classique",
-            ThemeName::Light => "Clair",
+            ThemeName::Classic => i18n::tr("Classic", "Classique"),
+            ThemeName::Light => i18n::tr("Light", "Clair"),
             ThemeName::Minimal => "Minimal",
-            ThemeName::HighContrast => "Haut contraste",
-            ThemeName::HcMonokai => "Monokai contrasté",
-            ThemeName::HcOneDark => "One Dark contrasté",
-            ThemeName::HcAyu => "Ayu contrasté",
-            ThemeName::Sand => "Sable",
-            ThemeName::Lavender => "Lavande",
-            ThemeName::Slate => "Ardoise",
+            ThemeName::HighContrast => i18n::tr("High Contrast", "Haut contraste"),
+            ThemeName::HcMonokai => i18n::tr("HC Monokai", "Monokai contrasté"),
+            ThemeName::HcOneDark => i18n::tr("HC One Dark", "One Dark contrasté"),
+            ThemeName::HcAyu => i18n::tr("HC Ayu", "Ayu contrasté"),
+            ThemeName::Sand => i18n::tr("Sand", "Sable"),
+            ThemeName::Lavender => i18n::tr("Lavender", "Lavande"),
+            ThemeName::Slate => i18n::tr("Slate", "Ardoise"),
             ThemeName::Nord => "Nord",
-            ThemeName::Forest => "Forêt",
+            ThemeName::Forest => i18n::tr("Forest", "Forêt"),
             ThemeName::Gruvbox => "Gruvbox",
             ThemeName::Monokai => "Monokai",
-            ThemeName::Creative => "Créatif",
+            ThemeName::Creative => i18n::tr("Creative", "Créatif"),
         })
     }
 }
@@ -1690,7 +1696,7 @@ mod tests {
     fn menu_groups_list_every_theme_once_in_order() {
         let flat: Vec<ThemeName> = ThemeName::GROUPS
             .iter()
-            .flat_map(|(_, g)| g.iter().copied())
+            .flat_map(|(_, _, g)| g.iter().copied())
             .collect();
         assert_eq!(flat, ThemeName::ALL);
     }

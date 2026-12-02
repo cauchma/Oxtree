@@ -6,9 +6,23 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use oxtree::app;
+use oxtree::{app, i18n, settings};
 
-const USAGE: &str = "\
+fn usage() -> &'static str {
+    i18n::tr(
+        "\
+oxtree — Git client with history graph: commit, fetch, pull, push, pull request
+
+Usage: oxtree [PATH]
+
+  PATH            repository folder or any subfolder (default: current folder,
+                  or the last opened repository)
+  -h, --help      show this help
+  -V, --version   show version
+
+Shortcuts: ↑/↓ select, Ctrl+F search, Ctrl+B branches & tags,
+Enter / Shift+Enter next / previous result, Esc clear or go back.",
+        "\
 oxtree — client git avec historique en graphe : commit, fetch, pull, push, pull request
 
 Usage : oxtree [CHEMIN]
@@ -19,7 +33,9 @@ Usage : oxtree [CHEMIN]
   -V, --version   affiche la version
 
 Raccourcis : ↑/↓ sélection, Ctrl+F recherche, Ctrl+B branches & tags,
-Entrée / Maj+Entrée résultat suivant / précédent, Échap effacer ou revenir.";
+Entrée / Maj+Entrée résultat suivant / précédent, Échap effacer ou revenir.",
+    )
+}
 
 enum Cli {
     /// `None`: no folder given (shortcut, menu).
@@ -36,11 +52,17 @@ fn parse_args(args: impl IntoIterator<Item = std::ffi::OsString>) -> Cli {
             Some("-h" | "--help") => return Cli::Help,
             Some("-V" | "--version") => return Cli::Version,
             Some(s) if s.starts_with('-') && s.len() > 1 => {
-                return Cli::Invalid(format!("option inconnue : {s}"));
+                return Cli::Invalid(format!(
+                    "{}: {s}",
+                    i18n::tr("unknown option", "option inconnue")
+                ));
             }
             _ => {
                 if path.is_some() {
-                    return Cli::Invalid("un seul chemin est accepté".to_string());
+                    return Cli::Invalid(
+                        i18n::tr("only one path is accepted", "un seul chemin est accepté")
+                            .to_string(),
+                    );
                 }
                 path = Some(PathBuf::from(arg));
             }
@@ -50,9 +72,10 @@ fn parse_args(args: impl IntoIterator<Item = std::ffi::OsString>) -> Cli {
 }
 
 fn main() -> ExitCode {
+    i18n::set_lang(settings::load().lang);
     match parse_args(std::env::args_os().skip(1)) {
         Cli::Help => {
-            println!("{USAGE}");
+            println!("{}", usage());
             ExitCode::SUCCESS
         }
         Cli::Version => {
@@ -60,13 +83,16 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Cli::Invalid(msg) => {
-            eprintln!("oxtree : {msg}\n\n{USAGE}");
+            eprintln!("oxtree: {msg}\n\n{}", usage());
             ExitCode::from(2)
         }
         Cli::Run(path) => match app::run(path) {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {
-                eprintln!("oxtree : impossible d'ouvrir la fenêtre : {err}");
+                eprintln!(
+                    "oxtree: {}: {err}",
+                    i18n::tr("could not open window", "impossible d'ouvrir la fenêtre")
+                );
                 ExitCode::FAILURE
             }
         },

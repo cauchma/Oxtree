@@ -16,6 +16,7 @@ use iced::{
 
 use crate::app::{App, CONFLICT_ID, Choice, Confirm, ConflictsView, Loaded, Message};
 use crate::format;
+use crate::i18n;
 use crate::merge::{Block, ConflictFile, MergeState, Segment, Side};
 use crate::theme::{self, alpha};
 
@@ -110,12 +111,12 @@ fn bare(line: &str) -> &str {
     line.trim_end_matches(['\r', '\n'])
 }
 
-/// "1 conflit", "3 conflits".
-fn plural(n: usize, word: &str) -> String {
-    if n > 1 {
-        format!("{n} {word}s")
+/// Pluralized count in active language.
+fn plural(n: usize, en_s: &str, en_p: &str, fr_s: &str, fr_p: &str) -> String {
+    if i18n::is_fr() {
+        format!("{n} {}", if n > 1 { fr_p } else { fr_s })
     } else {
-        format!("{n} {word}")
+        format!("{n} {}", if n == 1 { en_s } else { en_p })
     }
 }
 
@@ -127,10 +128,10 @@ fn vline<'a>() -> Element<'a, Message> {
         .into()
 }
 
-/// "FUSION EN COURS" label (top bar and main screen banner).
+/// "MERGE IN PROGRESS" / "FUSION EN COURS" label (top bar and main screen banner).
 fn merge_badge<'a>() -> Element<'a, Message> {
     container(
-        text("FUSION EN COURS")
+        text(i18n::tr("MERGE IN PROGRESS", "FUSION EN COURS"))
             .size(11)
             .font(theme::MONO_BOLD)
             .color(colors::pending_text()),
@@ -203,16 +204,23 @@ pub fn merge_banner(app: &App) -> Option<Element<'_, Message>> {
         merge_badge(),
         branches_line(m, 12.0),
         text(format!(
-            "· {} / {} résolus",
+            "· {} / {} {}",
             m.resolved_blocks(),
-            plural(m.total_blocks(), "conflit")
+            plural(
+                m.total_blocks(),
+                "conflict",
+                "conflicts",
+                "conflit",
+                "conflits"
+            ),
+            i18n::tr("resolved", "résolus"),
         ))
         .size(12)
         .color(theme::p().text_muted)
         .wrapping(Wrapping::None),
         Space::new().width(Fill),
         text_button(
-            "Résoudre les conflits",
+            i18n::tr("Resolve conflicts", "Résoudre les conflits"),
             theme::CONTROL_S,
             Some(Message::OpenConflicts)
         ),
@@ -239,9 +247,9 @@ pub fn merge_banner(app: &App) -> Option<Element<'_, Message>> {
 /// Modifications screen it was opened from), repository, merge, abort.
 pub fn top_bar<'a>(loaded: &'a Loaded, from_changes: bool) -> Element<'a, Message> {
     let back = if from_changes {
-        "Modifications"
+        i18n::tr("Changes", "Modifications")
     } else {
-        "Graphe"
+        i18n::tr("Graph", "Graphe")
     };
     let bar = row![
         back_button(back, Message::CloseConflicts),
@@ -251,11 +259,14 @@ pub fn top_bar<'a>(loaded: &'a Loaded, from_changes: bool) -> Element<'a, Messag
         Space::new().width(Fill),
         tip(
             text_button(
-                "Annuler la fusion",
+                i18n::tr("Abort merge", "Annuler la fusion"),
                 theme::CONTROL_M,
                 Some(Message::AskAbort)
             ),
-            "Revenir à HEAD (demande confirmation)"
+            i18n::tr(
+                "Reset to HEAD (asks for confirmation)",
+                "Revenir à HEAD (demande confirmation)",
+            )
         ),
     ]
     .spacing(12)
@@ -328,25 +339,34 @@ fn summary<'a>(app: &'a App, m: &'a MergeState) -> Element<'a, Message> {
     let total = m.total_blocks();
     let done = m.resolved_blocks();
     let title: [Span<'a, std::convert::Infallible, Font>; 4] = [
-        span("Fusion de "),
+        span(i18n::tr("Merging ", "Fusion de ")),
         span(m.theirs_name.as_str())
             .font(theme::MONO)
             .color(colors::theirs()),
-        span(" dans "),
+        span(i18n::tr(" into ", " dans ")),
         span(m.ours_name.as_str())
             .font(theme::MONO)
             .color(colors::ours()),
     ];
-    let sub = format!(
-        "{} dans {} · {} automatiquement",
-        plural(total, "conflit"),
-        plural(m.files.len(), "fichier"),
-        if m.auto_merged > 1 {
-            format!("{} fichiers fusionnés", m.auto_merged)
-        } else {
-            format!("{} fichier fusionné", m.auto_merged)
-        }
-    );
+    let sub = if i18n::is_fr() {
+        format!(
+            "{} dans {} · {} automatiquement",
+            plural(total, "conflict", "conflicts", "conflit", "conflits"),
+            plural(m.files.len(), "file", "files", "fichier", "fichiers"),
+            if m.auto_merged > 1 {
+                format!("{} fichiers fusionnés", m.auto_merged)
+            } else {
+                format!("{} fichier fusionné", m.auto_merged)
+            }
+        )
+    } else {
+        format!(
+            "{} in {} · {} auto-merged",
+            plural(total, "conflict", "conflicts", "conflit", "conflits"),
+            plural(m.files.len(), "file", "files", "fichier", "fichiers"),
+            plural(m.auto_merged, "file", "files", "fichier", "fichiers"),
+        )
+    };
     let progress = row![
         container(
             progress_bar(0.0..=total.max(1) as f32, done as f32)
@@ -358,11 +378,14 @@ fn summary<'a>(app: &'a App, m: &'a MergeState) -> Element<'a, Message> {
                 })
         )
         .width(120),
-        text(format!("{done} / {total} résolus"))
-            .size(12)
-            .font(theme::MONO)
-            .color(theme::p().text_2)
-            .wrapping(Wrapping::None),
+        text(format!(
+            "{done} / {total} {}",
+            i18n::tr("resolved", "résolus")
+        ))
+        .size(12)
+        .font(theme::MONO)
+        .color(theme::p().text_2)
+        .wrapping(Wrapping::None),
     ]
     .spacing(10)
     .align_y(Alignment::Center);
@@ -389,10 +412,17 @@ fn summary<'a>(app: &'a App, m: &'a MergeState) -> Element<'a, Message> {
         .width(Fill),
         progress,
         row![
-            segment("Blocs", "Un bloc par conflit", ConflictsView::Stacked),
             segment(
-                "Trois colonnes",
-                "Fichier entier : ma version, résultat, leur version",
+                i18n::tr("Blocks", "Blocs"),
+                i18n::tr("One card per conflict", "Un bloc par conflit"),
+                ConflictsView::Stacked
+            ),
+            segment(
+                i18n::tr("Three columns", "Trois colonnes"),
+                i18n::tr(
+                    "Whole file: ours, result, theirs",
+                    "Fichier entier : ma version, résultat, leur version",
+                ),
                 ConflictsView::Columns
             ),
         ]
@@ -428,7 +458,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
                         .width(Fill),
                     tip(
                         flat_icon_button("✕", theme::CONTROL_S, Some(Message::DismissError)),
-                        "Fermer (Échap)"
+                        i18n::tr("Close (Esc)", "Fermer (Échap)")
                     ),
                 ]
                 .align_y(Alignment::Center),
@@ -451,32 +481,60 @@ pub fn confirmation_overlay(app: &App) -> Option<Element<'_, Message>> {
 fn confirmation(m: &MergeState, confirm: Confirm) -> Element<'_, Message> {
     let (title, lines, yes, color) = match confirm {
         Confirm::Commit => (
-            "Valider la fusion ?",
-            vec![
-                format!(
-                    "Un commit de fusion sera créé avec deux parents : {} ({}) et {} ({}).",
-                    m.ours_name, m.ours_short, m.theirs_name, m.theirs_short
-                ),
-                format!(
-                    "{} déjà écrits dans le répertoire de travail et l'index.",
-                    if m.files.len() > 1 {
-                        format!("{} fichiers résolus", m.files.len())
-                    } else {
-                        format!("{} fichier résolu", m.files.len())
-                    }
-                ),
-                format!("Message : {}", m.message.lines().next().unwrap_or("")),
-            ],
-            "Valider la fusion",
+            i18n::tr("Commit merge?", "Valider la fusion ?"),
+            if i18n::is_fr() {
+                vec![
+                    format!(
+                        "Un commit de fusion sera créé avec deux parents : {} ({}) et {} ({}).",
+                        m.ours_name, m.ours_short, m.theirs_name, m.theirs_short
+                    ),
+                    format!(
+                        "{} déjà écrits dans le répertoire de travail et l'index.",
+                        if m.files.len() > 1 {
+                            format!("{} fichiers résolus", m.files.len())
+                        } else {
+                            format!("{} fichier résolu", m.files.len())
+                        }
+                    ),
+                    format!("Message : {}", m.message.lines().next().unwrap_or("")),
+                ]
+            } else {
+                vec![
+                    format!(
+                        "A merge commit will be created with two parents: {} ({}) and {} ({}).",
+                        m.ours_name, m.ours_short, m.theirs_name, m.theirs_short
+                    ),
+                    format!(
+                        "{} already written to the working tree and index.",
+                        plural(
+                            m.files.len(),
+                            "resolved file",
+                            "resolved files",
+                            "fichier résolu",
+                            "fichiers résolus"
+                        )
+                    ),
+                    format!("Message: {}", m.message.lines().next().unwrap_or("")),
+                ]
+            },
+            i18n::tr("Commit merge", "Valider la fusion"),
             colors::green(),
         ),
         Confirm::Abort => (
-            "Annuler la fusion ?",
+            i18n::tr("Abort merge?", "Annuler la fusion ?"),
             vec![
-                "Retour à HEAD par un reset dur : les modifications du répertoire de travail et de l'index sont perdues, y compris les fichiers déjà résolus.".to_string(),
-                "Cette action est irréversible.".to_string(),
+                i18n::tr(
+                    "Hard reset back to HEAD: working tree and index changes will be lost, including already resolved files.",
+                    "Retour à HEAD par un reset dur : les modifications du répertoire de travail et de l'index sont perdues, y compris les fichiers déjà résolus.",
+                )
+                .to_string(),
+                i18n::tr(
+                    "This action is irreversible.",
+                    "Cette action est irréversible.",
+                )
+                .to_string(),
             ],
-            "Annuler la fusion",
+            i18n::tr("Abort merge", "Annuler la fusion"),
             theme::p().del,
         ),
     };
@@ -487,7 +545,11 @@ fn confirmation(m: &MergeState, confirm: Confirm) -> Element<'_, Message> {
     card = card.push(
         row![
             Space::new().width(Fill),
-            text_button("Retour", theme::CONTROL_L, Some(Message::CancelConfirm)),
+            text_button(
+                i18n::tr("Back", "Retour"),
+                theme::CONTROL_L,
+                Some(Message::CancelConfirm)
+            ),
             action_button(
                 yes,
                 color,
@@ -523,23 +585,39 @@ fn bottom_bar<'a>(app: &'a App, m: &'a MergeState) -> Element<'a, Message> {
         ConflictsView::Stacked => {
             let remaining = m.total_blocks() - m.resolved_blocks();
             let status = if remaining > 0 {
-                format!(
-                    "Encore {} à résoudre avant de valider la fusion.",
-                    plural(remaining, "conflit")
-                )
+                if i18n::is_fr() {
+                    format!(
+                        "Encore {} à résoudre avant de valider la fusion.",
+                        plural(remaining, "conflict", "conflicts", "conflit", "conflits")
+                    )
+                } else {
+                    format!(
+                        "{} left to resolve before committing the merge.",
+                        plural(remaining, "conflict", "conflicts", "conflit", "conflits")
+                    )
+                }
             } else if m.ready() {
-                "Tous les conflits sont résolus : la fusion peut être validée.".to_string()
+                i18n::tr(
+                    "All conflicts resolved: ready to commit the merge.",
+                    "Tous les conflits sont résolus : la fusion peut être validée.",
+                )
+                .to_string()
             } else {
-                "Tous les conflits sont résolus : il reste des fichiers à écrire.".to_string()
+                i18n::tr(
+                    "All conflicts resolved: some files still need to be written.",
+                    "Tous les conflits sont résolus : il reste des fichiers à écrire.",
+                )
+                .to_string()
             };
             text(status).size(13).color(theme::p().text_2).into()
         }
-        ConflictsView::Columns => {
-            text("→ et ← envoient un côté dans le résultat · les deux : dans l'ordre des clics")
-                .size(12)
-                .color(theme::p().text_muted)
-                .into()
-        }
+        ConflictsView::Columns => text(i18n::tr(
+            "→ and ← send a side into the result · both: in click order",
+            "→ et ← envoient un côté dans le résultat · les deux : dans l'ordre des clics",
+        ))
+        .size(12)
+        .color(theme::p().text_muted)
+        .into(),
     };
     let mut bar = row![container(left).width(Fill).clip(true)]
         .spacing(12)
@@ -548,9 +626,9 @@ fn bottom_bar<'a>(app: &'a App, m: &'a MergeState) -> Element<'a, Message> {
     // not written yet (resolved in the other view, or a failed write).
     if app.conflicts_view == ConflictsView::Columns || can_mark {
         let label = if file.is_some_and(|f| f.written) {
-            "Fichier écrit ✓"
+            i18n::tr("File written ✓", "Fichier écrit ✓")
         } else {
-            "Marquer le fichier comme résolu"
+            i18n::tr("Mark file as resolved", "Marquer le fichier comme résolu")
         };
         bar = bar.push(action_button(
             label,
@@ -560,7 +638,7 @@ fn bottom_bar<'a>(app: &'a App, m: &'a MergeState) -> Element<'a, Message> {
         ));
     }
     bar = bar.push(action_button(
-        "Valider la fusion",
+        i18n::tr("Commit merge", "Valider la fusion"),
         colors::green(),
         colors::green_text(),
         m.ready().then_some(Message::AskCommit),
@@ -613,7 +691,7 @@ fn file_sidebar<'a>(app: &'a App, m: &'a MergeState) -> Element<'a, Message> {
     // Path room: item padding, dot, counter (JetBrains Mono is fixed pitch).
     let path_chars = ((width - 24.0 - 16.0 - 16.0 - 56.0) / theme::mono_width(1, 12.0)).max(8.0);
     let mut list = column![section_title(
-        "FICHIERS EN CONFLIT",
+        i18n::tr("CONFLICTED FILES", "FICHIERS EN CONFLIT"),
         format!("{done} / {}", m.files.len())
     )]
     .spacing(2);
@@ -657,15 +735,21 @@ fn file_sidebar<'a>(app: &'a App, m: &'a MergeState) -> Element<'a, Message> {
         .align_y(Alignment::Center)
     };
     let legend = column![
-        section_title("LÉGENDE", String::new()),
+        section_title(i18n::tr("LEGEND", "LÉGENDE"), String::new()),
         container(
             column![
-                legend_item(colors::ours(), format!("Ma version ({})", m.ours_name)),
+                legend_item(
+                    colors::ours(),
+                    format!("{} ({})", i18n::tr("Ours", "Ma version"), m.ours_name)
+                ),
                 legend_item(
                     colors::theirs(),
-                    format!("Leur version ({})", m.theirs_name)
+                    format!("{} ({})", i18n::tr("Theirs", "Leur version"), m.theirs_name)
                 ),
-                legend_item(colors::green(), "Résultat retenu".to_string()),
+                legend_item(
+                    colors::green(),
+                    i18n::tr("Selected result", "Résultat retenu").to_string()
+                ),
             ]
             .spacing(4)
         )
@@ -689,9 +773,12 @@ fn file_sidebar<'a>(app: &'a App, m: &'a MergeState) -> Element<'a, Message> {
 fn stacked<'a>(app: &'a App, m: &'a MergeState) -> Element<'a, Message> {
     let content: Element<'a, Message> = match m.files.get(app.conflict_file) {
         None => container(
-            text("Aucun fichier en conflit : la fusion peut être validée.")
-                .size(13)
-                .color(theme::p().text_2),
+            text(i18n::tr(
+                "No conflicted files: ready to commit the merge.",
+                "Aucun fichier en conflit : la fusion peut être validée.",
+            ))
+            .size(13)
+            .color(theme::p().text_2),
         )
         .center(Fill)
         .into(),
@@ -806,10 +893,14 @@ fn card<'a>(
     let fi = app.conflict_file;
     let resolved = block.is_resolved();
     let (badge, badge_bg, badge_fg) = if resolved {
-        ("Résolu", colors::result_bg(), colors::resolved_badge_text())
+        (
+            i18n::tr("Resolved", "Résolu"),
+            colors::result_bg(),
+            colors::resolved_badge_text(),
+        )
     } else {
         (
-            "À résoudre",
+            i18n::tr("Unresolved", "À résoudre"),
             colors::pending_badge_bg(),
             colors::pending_text(),
         )
@@ -820,16 +911,20 @@ fn card<'a>(
     };
     let head = container(
         row![
-            text(format!("Conflit {number}"))
+            text(format!("{} {number}", i18n::tr("Conflict", "Conflit")))
                 .size(12)
                 .font(theme::MONO_BOLD)
                 .wrapping(Wrapping::None),
             container(
-                text(format!("{} · lignes {lines}", file.path))
-                    .size(12)
-                    .font(theme::MONO)
-                    .color(theme::p().text_2)
-                    .wrapping(Wrapping::None),
+                text(format!(
+                    "{} · {} {lines}",
+                    file.path,
+                    i18n::tr("lines", "lignes")
+                ))
+                .size(12)
+                .font(theme::MONO)
+                .color(theme::p().text_2)
+                .wrapping(Wrapping::None),
             )
             .width(Fill)
             .clip(true),
@@ -873,7 +968,7 @@ fn card<'a>(
     let side = |side: Side| {
         let (label, name, short, color, fg, bg, lines) = match side {
             Side::Ours => (
-                "MA VERSION",
+                i18n::tr("OURS", "MA VERSION"),
                 &m.ours_name,
                 &m.ours_short,
                 colors::ours(),
@@ -882,7 +977,7 @@ fn card<'a>(
                 &block.ours,
             ),
             Side::Theirs => (
-                "LEUR VERSION",
+                i18n::tr("THEIRS", "LEUR VERSION"),
                 &m.theirs_name,
                 &m.theirs_short,
                 colors::theirs(),
@@ -920,7 +1015,7 @@ fn card<'a>(
                 alpha(fg, o),
                 alpha(bg, o),
                 alpha(color, o),
-                "(aucune ligne)"
+                i18n::tr("(no lines)", "(aucune ligne)")
             ),
         ]
         .width(Fill)
@@ -930,21 +1025,24 @@ fn card<'a>(
     let c = &block.choice;
     let buttons = row![
         choice_button(
-            "Garder ma version",
+            i18n::tr("Keep ours", "Garder ma version"),
             c == &[Side::Ours],
             colors::ours(),
             theme::p().primary_text,
             Some(Message::ConflictChoose(fi, n, Choice::Ours))
         ),
         choice_button(
-            "Garder leur version",
+            i18n::tr("Keep theirs", "Garder leur version"),
             c == &[Side::Theirs],
             colors::theirs(),
             colors::theirs_fg(),
             Some(Message::ConflictChoose(fi, n, Choice::Theirs))
         ),
         choice_button(
-            "Les deux (ma version puis la leur)",
+            i18n::tr(
+                "Keep both (ours then theirs)",
+                "Les deux (ma version puis la leur)",
+            ),
             c == &[Side::Ours, Side::Theirs],
             theme::p().text_muted,
             theme::p().app_bg,
@@ -952,7 +1050,7 @@ fn card<'a>(
         ),
         Space::new().width(Fill),
         choice_button(
-            "Réinitialiser",
+            i18n::tr("Reset", "Réinitialiser"),
             false,
             theme::p().text_2,
             theme::p().app_bg,
@@ -967,7 +1065,10 @@ fn card<'a>(
         let kept = block.result();
         if kept.is_empty() {
             col = col.push(code_line(
-                "(aucune ligne : le bloc est supprimé)",
+                i18n::tr(
+                    "(no lines: block removed)",
+                    "(aucune ligne : le bloc est supprimé)",
+                ),
                 alpha(colors::result_text(), 0.6),
                 colors::result_bg(),
             ));
@@ -981,9 +1082,12 @@ fn card<'a>(
             .into()
     } else {
         container(
-            text("Choisis une version : le résultat s'affichera ici avant d'être écrit.")
-                .size(12)
-                .color(theme::p().text_muted),
+            text(i18n::tr(
+                "Choose a version: the result will appear here before being written.",
+                "Choisis une version : le résultat s'affichera ici avant d'être écrit.",
+            ))
+            .size(12)
+            .color(theme::p().text_muted),
         )
         .padding(Padding::from([8.0, 12.0]))
         .width(Fill)
@@ -999,7 +1103,7 @@ fn card<'a>(
     };
     let result = column![
         container(
-            text("RÉSULTAT DANS LE FICHIER")
+            text(i18n::tr("RESULT IN FILE", "RÉSULTAT DANS LE FICHIER"))
                 .size(11)
                 .font(theme::SANS_SEMIBOLD)
                 .color(theme::p().text_muted),
@@ -1176,17 +1280,20 @@ fn columns_toolbar<'a>(app: &'a App, m: &'a MergeState) -> Element<'a, Message> 
     }
     let count = m.files.get(fi).map_or(0, ConflictFile::block_count);
     let nav = row![
-        text("Conflit précédent / suivant")
-            .size(12)
-            .color(theme::p().text_muted)
-            .wrapping(Wrapping::None),
+        text(i18n::tr(
+            "Previous / next conflict",
+            "Conflit précédent / suivant",
+        ))
+        .size(12)
+        .color(theme::p().text_muted)
+        .wrapping(Wrapping::None),
         tip(
             flat_icon_button(
                 "↑",
                 theme::CONTROL_M,
                 (app.conflict_cursor > 0).then_some(Message::ConflictNav(-1))
             ),
-            "Conflit précédent"
+            i18n::tr("Previous conflict", "Conflit précédent")
         ),
         tip(
             flat_icon_button(
@@ -1194,7 +1301,7 @@ fn columns_toolbar<'a>(app: &'a App, m: &'a MergeState) -> Element<'a, Message> 
                 theme::CONTROL_M,
                 (app.conflict_cursor + 1 < count).then_some(Message::ConflictNav(1))
             ),
-            "Conflit suivant"
+            i18n::tr("Next conflict", "Conflit suivant")
         ),
     ]
     .spacing(4)
@@ -1217,9 +1324,12 @@ fn columns<'a>(app: &'a App, m: &'a MergeState) -> Element<'a, Message> {
             toolbar,
             hline(),
             container(
-                text("Aucun fichier en conflit.")
-                    .size(13)
-                    .color(theme::p().text_2)
+                text(i18n::tr(
+                    "No conflicted files.",
+                    "Aucun fichier en conflit."
+                ))
+                .size(13)
+                .color(theme::p().text_2)
             )
             .center(Fill)
         ]
@@ -1294,7 +1404,10 @@ fn columns<'a>(app: &'a App, m: &'a MergeState) -> Element<'a, Message> {
                                         theme::p().primary_text,
                                         Message::ConflictSend(fi, block_no, Side::Ours),
                                     ),
-                                    "Envoyer ma version dans le résultat",
+                                    i18n::tr(
+                                        "Send ours to result",
+                                        "Envoyer ma version dans le résultat",
+                                    ),
                                 )
                             }),
                             ..Cell::plain(
@@ -1333,7 +1446,10 @@ fn columns<'a>(app: &'a App, m: &'a MergeState) -> Element<'a, Message> {
                                         colors::theirs_fg(),
                                         Message::ConflictSend(fi, block_no, Side::Theirs),
                                     ),
-                                    "Envoyer leur version dans le résultat",
+                                    i18n::tr(
+                                        "Send theirs to result",
+                                        "Envoyer leur version dans le résultat",
+                                    ),
                                 )
                             }),
                             ..Cell::plain(
@@ -1352,12 +1468,18 @@ fn columns<'a>(app: &'a App, m: &'a MergeState) -> Element<'a, Message> {
                     let cell = if b.is_resolved() {
                         let reset = first.then(|| {
                             tip(
-                                button(container(text("Réinitialiser").size(11)).center_y(Fill))
-                                    .height(18)
-                                    .padding(Padding::from([0.0, 8.0]))
-                                    .style(theme::button_secondary)
-                                    .on_press(Message::ConflictChoose(fi, block_no, Choice::Reset)),
-                                "Vider le résultat de ce bloc",
+                                button(
+                                    container(text(i18n::tr("Reset", "Réinitialiser")).size(11))
+                                        .center_y(Fill),
+                                )
+                                .height(18)
+                                .padding(Padding::from([0.0, 8.0]))
+                                .style(theme::button_secondary)
+                                .on_press(Message::ConflictChoose(fi, block_no, Choice::Reset)),
+                                i18n::tr(
+                                    "Clear result for this block",
+                                    "Vider le résultat de ce bloc",
+                                ),
                             )
                         });
                         match result.get(i) {
@@ -1373,7 +1495,7 @@ fn columns<'a>(app: &'a App, m: &'a MergeState) -> Element<'a, Message> {
                                 ..Cell::plain(
                                     None,
                                     if result.is_empty() && first {
-                                        "(aucune ligne)"
+                                        i18n::tr("(no lines)", "(aucune ligne)")
                                     } else {
                                         ""
                                     },
@@ -1388,7 +1510,10 @@ fn columns<'a>(app: &'a App, m: &'a MergeState) -> Element<'a, Message> {
                             ..Cell::plain(
                                 None,
                                 if first {
-                                    "⟨ à résoudre : choisis → ou ← ⟩"
+                                    i18n::tr(
+                                        "⟨ unresolved: choose → or ← ⟩",
+                                        "⟨ à résoudre : choisis → ou ← ⟩",
+                                    )
                                 } else {
                                     ""
                                 },
@@ -1438,7 +1563,7 @@ fn columns<'a>(app: &'a App, m: &'a MergeState) -> Element<'a, Message> {
     let heads = row![
         with_right_border(
             head(
-                format!("MA VERSION · {}", m.ours_name),
+                format!("{} · {}", i18n::tr("OURS", "MA VERSION"), m.ours_name),
                 colors::ours(),
                 m.ours_short.clone(),
                 theme::MONO
@@ -1447,15 +1572,24 @@ fn columns<'a>(app: &'a App, m: &'a MergeState) -> Element<'a, Message> {
         ),
         with_right_border(
             head(
-                "RÉSULTAT · CE QUI SERA ÉCRIT".to_string(),
+                i18n::tr(
+                    "RESULT · WHAT WILL BE WRITTEN",
+                    "RÉSULTAT · CE QUI SERA ÉCRIT",
+                )
+                .to_string(),
                 colors::green(),
-                format!("{} / {} résolus", file.resolved_count(), file.block_count()),
+                format!(
+                    "{} / {} {}",
+                    file.resolved_count(),
+                    file.block_count(),
+                    i18n::tr("resolved", "résolus")
+                ),
                 theme::SANS
             ),
             theme::p().block_header_bg
         ),
         container(head(
-            format!("LEUR VERSION · {}", m.theirs_name),
+            format!("{} · {}", i18n::tr("THEIRS", "LEUR VERSION"), m.theirs_name),
             colors::theirs(),
             m.theirs_short.clone(),
             theme::MONO

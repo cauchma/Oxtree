@@ -10,6 +10,7 @@ use iced::{Alignment, Element, Fill, Padding};
 
 use crate::app::{App, Message, PR_TITLE_ID};
 use crate::format;
+use crate::i18n;
 use crate::remote::RemoteOp;
 use crate::repo::{HeadState, RefKind};
 use crate::theme;
@@ -36,13 +37,22 @@ pub fn view(app: &App) -> Element<'_, Message> {
 
     // Why the button is disabled, if it is.
     let blocked: Option<&str> = if branch.is_empty() {
-        Some("HEAD est détachée : placez-vous sur une branche.")
+        Some(i18n::tr(
+            "HEAD is detached: switch to a branch first.",
+            "HEAD est détachée : placez-vous sur une branche.",
+        ))
     } else if app.pr_title.trim().is_empty() {
-        Some("Saisissez un titre.")
+        Some(i18n::tr("Enter a title.", "Saisissez un titre."))
     } else if base.is_empty() {
-        Some("Indiquez la branche de base.")
+        Some(i18n::tr(
+            "Select a base branch.",
+            "Indiquez la branche de base.",
+        ))
     } else if base == branch {
-        Some("La branche de base doit être différente de la branche courante.")
+        Some(i18n::tr(
+            "The base branch must be different from the current branch.",
+            "La branche de base doit être différente de la branche courante.",
+        ))
     } else {
         None
     };
@@ -57,13 +67,18 @@ pub fn view(app: &App) -> Element<'_, Message> {
             .padding(Padding::from([6.0, 8.0]))
             .style(theme::input(theme::p().link))
     };
-    let mut title = plain("Titre", &app.pr_title, Message::PrTitleChanged).id(PR_TITLE_ID);
+    let mut title = plain(
+        i18n::tr("Title", "Titre"),
+        &app.pr_title,
+        Message::PrTitleChanged,
+    )
+    .id(PR_TITLE_ID);
     if ready {
         title = title.on_submit(Message::RemoteRun(RemoteOp::PullRequest));
     }
 
     let mut card = column![
-        text("Nouvelle pull request")
+        text(i18n::tr("New pull request", "Nouvelle pull request"))
             .size(18)
             .font(theme::SANS_SEMIBOLD),
         text(if branch.is_empty() {
@@ -85,16 +100,26 @@ pub fn view(app: &App) -> Element<'_, Message> {
     match sync {
         Some((false, _)) => {
             card = card.push(
-                text("Cette branche n'est pas encore sur le remote : cliquez d'abord sur « Publier ».")
-                    .size(12)
-                    .color(theme::p().tag),
+                text(i18n::tr(
+                    "This branch is not on the remote yet: click \"Publish\" first.",
+                    "Cette branche n'est pas encore sur le remote : cliquez d'abord sur « Publier ».",
+                ))
+                .size(12)
+                .color(theme::p().tag),
             );
         }
         Some((true, ahead)) if ahead > 0 => {
             card = card.push(
-                text(format!(
-                    "{ahead} commit(s) ne sont pas encore poussés : cliquez d'abord sur « Push »."
-                ))
+                text(if i18n::is_fr() {
+                    format!(
+                        "{ahead} commit(s) ne sont pas encore poussés : cliquez d'abord sur « Push »."
+                    )
+                } else {
+                    format!(
+                        "{ahead} commit{} not pushed yet: click \"Push\" first.",
+                        if ahead == 1 { " is" } else { "s are" }
+                    )
+                })
                 .size(12)
                 .color(theme::p().tag),
             );
@@ -102,9 +127,12 @@ pub fn view(app: &App) -> Element<'_, Message> {
         _ => {}
     }
     card = card
-        .push(label("Titre"))
+        .push(label(i18n::tr("Title", "Titre")))
         .push(title)
-        .push(label("Description (optionnelle)"))
+        .push(label(i18n::tr(
+            "Description (optional)",
+            "Description (optionnelle)",
+        )))
         .push(
             text_editor(&app.pr_body)
                 .placeholder("Description")
@@ -115,25 +143,28 @@ pub fn view(app: &App) -> Element<'_, Message> {
                 .padding(Padding::from([6.0, 8.0]))
                 .style(theme::editor_style),
         )
-        .push(label("Branche de base"))
+        .push(label(i18n::tr("Base branch", "Branche de base")))
         .push(base_field(app, &branch))
         .push(
-            text("Utilise le CLI GitHub : installez-le puis `gh auth login` (une seule fois).")
-                .size(12)
-                .color(theme::p().text_muted),
+            text(i18n::tr(
+                "Uses the GitHub CLI: install it and run `gh auth login` (once).",
+                "Utilise le CLI GitHub : installez-le puis `gh auth login` (une seule fois).",
+            ))
+            .size(12)
+            .color(theme::p().text_muted),
         );
 
     let create = primary_button(
         if running {
-            "Création…"
+            i18n::tr("Creating…", "Création…")
         } else {
-            "Créer la pull request"
+            i18n::tr("Create pull request", "Créer la pull request")
         },
         theme::CONTROL_L,
         ready.then_some(Message::RemoteRun(RemoteOp::PullRequest)),
     );
     let cancel = text_button(
-        "Annuler",
+        i18n::tr("Cancel", "Annuler"),
         theme::CONTROL_L,
         (!running).then_some(Message::ClosePr),
     );
@@ -196,7 +227,7 @@ fn base_field<'a>(app: &'a App, branch: &str) -> Element<'a, Message> {
     }
     let selected = options.iter().find(|n| **n == app.pr_base.trim()).cloned();
     pick_list(options, selected, Message::PrBaseChanged)
-        .placeholder("Choisir une branche")
+        .placeholder(i18n::tr("Choose a branch", "Choisir une branche"))
         .text_size(13)
         .text_line_height(theme::lh(16.0))
         .padding(Padding::from([6.0, 8.0]))

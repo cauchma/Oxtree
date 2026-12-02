@@ -7,6 +7,7 @@ use std::path::Path;
 
 use git2::{MergeFileInput, MergeFileOptions, ObjectType, Oid, RepositoryState, ResetType};
 
+use crate::i18n;
 use crate::repo::{self, lossy};
 
 #[derive(Debug, Clone)]
@@ -19,8 +20,8 @@ pub enum MergeError {
 impl fmt::Display for MergeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            MergeError::Git(m) => write!(f, "erreur git : {m}"),
-            MergeError::Io(m) => write!(f, "erreur d'écriture : {m}"),
+            MergeError::Git(m) => write!(f, "{}: {m}", i18n::tr("Git error", "erreur git")),
+            MergeError::Io(m) => write!(f, "{}: {m}", i18n::tr("write error", "erreur d'écriture")),
             MergeError::Invalid(m) => f.write_str(m),
         }
     }
@@ -213,17 +214,28 @@ impl MergeState {
 
     /// Writes a resolved file to the working tree and stages it.
     pub fn write_file(&mut self, workdir: &Path, file: usize) -> Result<(), MergeError> {
-        let f = self
-            .files
-            .get_mut(file)
-            .ok_or_else(|| MergeError::Invalid("fichier inconnu".into()))?;
-        let content = f
-            .render()
-            .ok_or_else(|| MergeError::Invalid("il reste des conflits dans ce fichier".into()))?;
+        let f = self.files.get_mut(file).ok_or_else(|| {
+            MergeError::Invalid(i18n::tr("unknown file", "fichier inconnu").into())
+        })?;
+        let content = f.render().ok_or_else(|| {
+            MergeError::Invalid(
+                i18n::tr(
+                    "conflicts remain in this file",
+                    "il reste des conflits dans ce fichier",
+                )
+                .into(),
+            )
+        })?;
         let repo = repo::discover(workdir)?;
-        let root = repo
-            .workdir()
-            .ok_or_else(|| MergeError::Invalid("dépôt sans répertoire de travail".into()))?;
+        let root = repo.workdir().ok_or_else(|| {
+            MergeError::Invalid(
+                i18n::tr(
+                    "repository has no working directory",
+                    "dépôt sans répertoire de travail",
+                )
+                .into(),
+            )
+        })?;
         std::fs::write(root.join(&f.path), content)?;
         let mut index = repo.index()?;
         index.add_path(Path::new(&f.path))?;
@@ -315,7 +327,9 @@ fn read_conflict(
         .as_ref()
         .or(conflict.their.as_ref())
         .or(conflict.ancestor.as_ref())
-        .ok_or_else(|| MergeError::Invalid("conflit sans entrée".into()))?;
+        .ok_or_else(|| {
+            MergeError::Invalid(i18n::tr("conflict without entry", "conflit sans entrée").into())
+        })?;
     let path = lossy(&entry.path);
     let base = blob_text(repo, conflict.ancestor.as_ref())?;
     let ours = blob_text(repo, conflict.our.as_ref())?;
@@ -323,9 +337,21 @@ fn read_conflict(
 
     let unsupported = [&base, &ours, &theirs].iter().find_map(|b| {
         if b.contains(&0) {
-            Some("fichier binaire : à résoudre avec git en ligne de commande".to_string())
+            Some(
+                i18n::tr(
+                    "binary file: resolve with Git from the command line",
+                    "fichier binaire : à résoudre avec git en ligne de commande",
+                )
+                .to_string(),
+            )
         } else if std::str::from_utf8(b).is_err() {
-            Some("fichier non UTF-8 : à résoudre avec git en ligne de commande".to_string())
+            Some(
+                i18n::tr(
+                    "non-UTF-8 file: resolve with Git from the command line",
+                    "fichier non UTF-8 : à résoudre avec git en ligne de commande",
+                )
+                .to_string(),
+            )
         } else {
             None
         }
@@ -425,7 +451,9 @@ pub fn load(workdir: &Path) -> Result<Option<MergeState>, MergeError> {
 pub fn commit(workdir: &Path) -> Result<Oid, MergeError> {
     let mut repo = repo::discover(workdir)?;
     if repo.state() != RepositoryState::Merge {
-        return Err(MergeError::Invalid("aucune fusion en cours".into()));
+        return Err(MergeError::Invalid(
+            i18n::tr("no merge in progress", "aucune fusion en cours").into(),
+        ));
     }
     let mut heads = Vec::new();
     repo.mergehead_foreach(|oid| {
@@ -435,7 +463,11 @@ pub fn commit(workdir: &Path) -> Result<Oid, MergeError> {
     let mut index = repo.index()?;
     if index.has_conflicts() {
         return Err(MergeError::Invalid(
-            "il reste des conflits non résolus".into(),
+            i18n::tr(
+                "unresolved conflicts remain",
+                "il reste des conflits non résolus",
+            )
+            .into(),
         ));
     }
     let tree = repo.find_tree(index.write_tree()?)?;

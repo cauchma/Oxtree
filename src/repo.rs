@@ -8,6 +8,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crate::format;
+use crate::i18n;
 
 use git2::{BranchType, Delta, DiffFindOptions, DiffOptions, Oid, Repository, Sort};
 
@@ -22,12 +23,21 @@ impl fmt::Display for RepoError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             RepoError::NotARepo(path) => {
-                write!(
-                    f,
-                    "« {path} » n'est pas un dépôt git (ni un de ses sous-dossiers)."
-                )
+                if i18n::is_fr() {
+                    write!(
+                        f,
+                        "« {path} » n'est pas un dépôt git (ni un de ses sous-dossiers)."
+                    )
+                } else {
+                    write!(
+                        f,
+                        "\"{path}\" is not a Git repository (or any of its subdirectories)."
+                    )
+                }
             }
-            RepoError::Git(msg) => write!(f, "Erreur git : {msg}"),
+            RepoError::Git(msg) => {
+                write!(f, "{}: {msg}", i18n::tr("Git error", "Erreur git"))
+            }
         }
     }
 }

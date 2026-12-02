@@ -10,6 +10,7 @@ use git2::{
 };
 
 use crate::format;
+use crate::i18n;
 use crate::repo::{self, RepoError};
 
 /// A working tree of the repository.
@@ -48,7 +49,11 @@ fn head_label(repo: &Repository) -> String {
         Ok(head) if head.is_branch() => head.shorthand().unwrap_or_default().to_string(),
         Ok(head) => head.target().map_or_else(String::new, |oid| {
             let id = oid.to_string();
-            format!("détachée {}", &id[..id.len().min(7)])
+            format!(
+                "{} {}",
+                i18n::tr("detached", "détachée"),
+                &id[..id.len().min(7)]
+            )
         }),
         // No commit yet: the branch HEAD points to.
         Err(e) if e.code() == ErrorCode::UnbornBranch => repo
@@ -143,28 +148,41 @@ fn sanitize(s: &str) -> String {
 pub fn create(workdir: &Path, path: &Path, branch: &str) -> Result<PathBuf, RepoError> {
     let branch = branch.trim();
     if branch.is_empty() {
-        return Err(err("indiquez une branche"));
+        return Err(err(i18n::tr("enter a branch name", "indiquez une branche")));
     }
     if !git2::Branch::name_is_valid(branch)? {
-        return Err(err(format!(
-            "« {branch} » n'est pas un nom de branche valide"
-        )));
+        return Err(err(if i18n::is_fr() {
+            format!("« {branch} » n'est pas un nom de branche valide")
+        } else {
+            format!("\"{branch}\" is not a valid branch name")
+        }));
     }
     if path.as_os_str().is_empty() {
-        return Err(err("indiquez le dossier du worktree"));
+        return Err(err(i18n::tr(
+            "enter the worktree folder",
+            "indiquez le dossier du worktree",
+        )));
     }
     // A relative path would depend on where Oxtree was started.
     if !path.is_absolute() {
-        return Err(err(format!(
-            "indiquez le chemin complet du dossier (pas « {} »)",
-            path.display()
-        )));
+        return Err(err(if i18n::is_fr() {
+            format!(
+                "indiquez le chemin complet du dossier (pas « {} »)",
+                path.display()
+            )
+        } else {
+            format!("enter the full folder path (not \"{}\")", path.display())
+        }));
     }
     if path.exists() {
-        return Err(err(format!(
-            "le dossier {} existe déjà : choisissez-en un nouveau",
-            path.display()
-        )));
+        return Err(err(if i18n::is_fr() {
+            format!(
+                "le dossier {} existe déjà : choisissez-en un nouveau",
+                path.display()
+            )
+        } else {
+            format!("folder {} already exists: choose a new one", path.display())
+        }));
     }
     let open = repo::discover(workdir)?;
     let main = main_repo(workdir)?;
@@ -189,10 +207,12 @@ pub fn create(workdir: &Path, path: &Path, branch: &str) -> Result<PathBuf, Repo
             let remote = remote_branch(&open, branch)?;
             let start = match &remote {
                 Some(r) => open.find_reference(r)?.peel_to_commit()?,
-                None => open
-                    .head()
-                    .and_then(|h| h.peel_to_commit())
-                    .map_err(|_| err("aucun commit à partir duquel créer la branche"))?,
+                None => open.head().and_then(|h| h.peel_to_commit()).map_err(|_| {
+                    err(i18n::tr(
+                        "no commit to create the branch from",
+                        "aucun commit à partir duquel créer la branche",
+                    ))
+                })?,
             };
             let mut b = open.branch(branch, &start, false)?;
             if let Some(r) = &remote {
@@ -222,9 +242,11 @@ pub fn create(workdir: &Path, path: &Path, branch: &str) -> Result<PathBuf, Repo
                 let _ = b.delete();
             }
             if e.message().contains("already checked out") {
-                Err(err(format!(
-                    "la branche {branch} est déjà utilisée par un autre worktree"
-                )))
+                Err(err(if i18n::is_fr() {
+                    format!("la branche {branch} est déjà utilisée par un autre worktree")
+                } else {
+                    format!("branch {branch} is already checked out by another worktree")
+                }))
             } else {
                 Err(e.into())
             }
@@ -248,19 +270,27 @@ pub fn remove(workdir: &Path, name: &str) -> Result<(), RepoError> {
     if let Some(dir) = open.workdir() {
         let dir = real(dir);
         if format::same_path(&dir, &target) || dir.starts_with(&target) {
-            return Err(err("c'est le worktree ouvert : ouvrez-en un autre d'abord"));
+            return Err(err(i18n::tr(
+                "this is the open worktree: open another one first",
+                "c'est le worktree ouvert : ouvrez-en un autre d'abord",
+            )));
         }
     }
     if main
         .workdir()
         .is_some_and(|m| format::same_path(&real(m), &target) || real(m).starts_with(&target))
     {
-        return Err(err("le dossier contient le dépôt principal"));
+        return Err(err(i18n::tr(
+            "this folder contains the main repository",
+            "le dossier contient le dépôt principal",
+        )));
     }
     if matches!(wt.is_locked()?, WorktreeLockStatus::Locked(_)) {
-        return Err(err(format!(
-            "le worktree {name} est verrouillé (git worktree unlock)"
-        )));
+        return Err(err(if i18n::is_fr() {
+            format!("le worktree {name} est verrouillé (git worktree unlock)")
+        } else {
+            format!("worktree {name} is locked (git worktree unlock)")
+        }));
     }
     let mut opts = WorktreePruneOptions::new();
     if wt.validate().is_ok() {
@@ -268,20 +298,34 @@ pub fn remove(workdir: &Path, name: &str) -> Result<(), RepoError> {
         let mut status = StatusOptions::new();
         status.include_untracked(true).include_ignored(false);
         if !repo.statuses(Some(&mut status))?.is_empty() {
-            return Err(err(format!(
-                "le worktree {name} a des modifications non commitées : \
-                 commitez-les ou annulez-les d'abord"
-            )));
+            return Err(err(if i18n::is_fr() {
+                format!(
+                    "le worktree {name} a des modifications non commitées : \
+                     commitez-les ou annulez-les d'abord"
+                )
+            } else {
+                format!(
+                    "worktree {name} has uncommitted changes: \
+                     commit or discard them first"
+                )
+            }));
         }
         // A detached HEAD may hold commits no branch has: they would be lost.
         if repo.head_detached()?
             && let Some(head) = repo.head()?.target()
             && !reachable_from_refs(&repo, head)?
         {
-            return Err(err(format!(
-                "le worktree {name} est sur une HEAD détachée dont les commits ne sont \
-                 dans aucune branche : créez une branche d'abord"
-            )));
+            return Err(err(if i18n::is_fr() {
+                format!(
+                    "le worktree {name} est sur une HEAD détachée dont les commits ne sont \
+                     dans aucune branche : créez une branche d'abord"
+                )
+            } else {
+                format!(
+                    "worktree {name} is on a detached HEAD whose commits are not \
+                     on any branch: create a branch first"
+                )
+            }));
         }
         opts.valid(true).working_tree(true);
     }

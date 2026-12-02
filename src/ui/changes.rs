@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use crate::app::{App, CHANGE_DIFF_ID, COMMIT_ID, DiffLayout, DiffScroll, Message, ScrollView};
 use crate::changes::{Change, ChangeKind};
 use crate::format;
+use crate::i18n;
 use crate::repo::RefKind;
 use crate::theme;
 use crate::ui::conflicts;
@@ -60,12 +61,12 @@ fn kind_color(kind: ChangeKind) -> Color {
 
 fn kind_name(kind: ChangeKind) -> &'static str {
     match kind {
-        ChangeKind::Added => "Ajouté",
-        ChangeKind::Modified => "Modifié",
-        ChangeKind::Deleted => "Supprimé",
-        ChangeKind::Renamed => "Renommé",
-        ChangeKind::Untracked => "Nouveau fichier (non suivi)",
-        ChangeKind::Conflicted => "En conflit",
+        ChangeKind::Added => i18n::tr("Added", "Ajouté"),
+        ChangeKind::Modified => i18n::tr("Modified", "Modifié"),
+        ChangeKind::Deleted => i18n::tr("Deleted", "Supprimé"),
+        ChangeKind::Renamed => i18n::tr("Renamed", "Renommé"),
+        ChangeKind::Untracked => i18n::tr("New file (untracked)", "Nouveau fichier (non suivi)"),
+        ChangeKind::Conflicted => i18n::tr("Conflicted", "En conflit"),
     }
 }
 
@@ -251,13 +252,19 @@ type Action = (Icon, &'static str, Option<Message>);
 fn file_actions(c: &Change, staged: bool) -> Vec<Action> {
     let one = || vec![c.path.clone()];
     // A deleted file has nothing left to open.
-    let open = (Icon::OpenFile, "Ouvrir le fichier", {
-        (c.kind != ChangeKind::Deleted).then(|| Message::OpenChangedFile(c.path.clone()))
-    });
+    let open = (
+        Icon::OpenFile,
+        i18n::tr("Open file", "Ouvrir le fichier"),
+        (c.kind != ChangeKind::Deleted).then(|| Message::OpenChangedFile(c.path.clone())),
+    );
     if staged {
         return vec![
             open,
-            (Icon::Minus, "Désindexer", Some(Message::Unstage(one()))),
+            (
+                Icon::Minus,
+                i18n::tr("Unstage", "Désindexer"),
+                Some(Message::Unstage(one())),
+            ),
         ];
     }
     if c.kind == ChangeKind::Conflicted {
@@ -265,15 +272,21 @@ fn file_actions(c: &Change, staged: bool) -> Vec<Action> {
             open,
             (
                 Icon::Plus,
-                "Marquer comme résolu (indexer le fichier tel qu'il est)",
+                i18n::tr(
+                    "Mark as resolved (stage file as is)",
+                    "Marquer comme résolu (indexer le fichier tel qu'il est)",
+                ),
                 Some(Message::MarkResolved(c.path.clone())),
             ),
         ];
     }
     let discard = if c.kind == ChangeKind::Untracked {
-        "Supprimer le fichier (non suivi)"
+        i18n::tr(
+            "Delete file (untracked)",
+            "Supprimer le fichier (non suivi)",
+        )
     } else {
-        "Abandonner les modifications"
+        i18n::tr("Discard changes", "Abandonner les modifications")
     };
     vec![
         open,
@@ -284,7 +297,10 @@ fn file_actions(c: &Change, staged: bool) -> Vec<Action> {
         ),
         (
             Icon::Plus,
-            "Indexer (inclure dans le prochain commit)",
+            i18n::tr(
+                "Stage (include in next commit)",
+                "Indexer (inclure dans le prochain commit)",
+            ),
             Some(Message::Stage(one())),
         ),
     ]
@@ -326,26 +342,43 @@ fn with_confirm<'a>(
     else {
         return row;
     };
-    let what = if paths.len() == 1 && paths[0] == path {
-        format!("« {} »", file_name(path))
+    let prompt = if i18n::is_fr() {
+        let what = if paths.len() == 1 && paths[0] == path {
+            format!("« {} »", file_name(path))
+        } else {
+            format!("{} fichier(s) de « {} »", paths.len(), file_name(path))
+        };
+        format!("Abandonner les modifications de {what} ?")
+    } else if paths.len() == 1 && paths[0] == path {
+        format!("Discard changes in \"{}\"?", file_name(path))
     } else {
-        format!("{} fichier(s) de « {} »", paths.len(), file_name(path))
+        format!(
+            "Discard changes in {} file{} of \"{}\"?",
+            paths.len(),
+            if paths.len() == 1 { "" } else { "s" },
+            file_name(path)
+        )
     };
     let question = column![
-        text(format!("Abandonner les modifications de {what} ?"))
-            .size(12)
-            .color(theme::p().text),
-        text("Irréversible : les fichiers non suivis sont supprimés.")
-            .size(11)
-            .color(theme::p().text_muted),
+        text(prompt).size(12).color(theme::p().text),
+        text(i18n::tr(
+            "Irreversible: untracked files will be deleted.",
+            "Irréversible : les fichiers non suivis sont supprimés.",
+        ))
+        .size(11)
+        .color(theme::p().text_muted),
     ]
     .spacing(2)
     .width(Fill);
     let bar = row![
         question,
-        text_button("Annuler", theme::CONTROL_S, Some(Message::CancelDiscard)),
         text_button(
-            "Abandonner",
+            i18n::tr("Cancel", "Annuler"),
+            theme::CONTROL_S,
+            Some(Message::CancelDiscard)
+        ),
+        text_button(
+            i18n::tr("Discard", "Abandonner"),
             theme::CONTROL_S,
             Some(Message::ConfirmDiscard)
         )
@@ -496,19 +529,22 @@ fn folder_row<'a>(
     } else if staged {
         vec![(
             Icon::Minus,
-            "Désindexer le dossier",
+            i18n::tr("Unstage folder", "Désindexer le dossier"),
             Some(Message::Unstage(paths)),
         )]
     } else {
         vec![
             (
                 Icon::Discard,
-                "Abandonner les modifications du dossier",
+                i18n::tr(
+                    "Discard folder changes",
+                    "Abandonner les modifications du dossier",
+                ),
                 Some(Message::AskDiscard(path.clone(), paths.clone())),
             ),
             (
                 Icon::Plus,
-                "Indexer le dossier",
+                i18n::tr("Stage folder", "Indexer le dossier"),
                 Some(Message::Stage(paths)),
             ),
         ]
@@ -632,17 +668,23 @@ fn view_switch(app: &App) -> Element<'_, Message> {
     };
     container(
         row![
-            text("FICHIERS")
+            text(i18n::tr("FILES", "FICHIERS"))
                 .size(11)
                 .font(theme::SANS_SEMIBOLD)
                 .color(theme::p().text_2)
                 .wrapping(Wrapping::None)
                 .width(Fill),
             tip(
-                choice("Liste", false),
-                "Chemins complets, l'un sous l'autre"
+                choice(i18n::tr("List", "Liste"), false),
+                i18n::tr(
+                    "Full paths, one under another",
+                    "Chemins complets, l'un sous l'autre"
+                ),
             ),
-            tip(choice("Arbre", true), "Fichiers rangés par dossier"),
+            tip(
+                choice(i18n::tr("Tree", "Arbre"), true),
+                i18n::tr("Files grouped by folder", "Fichiers rangés par dossier"),
+            ),
         ]
         .spacing(4)
         .align_y(Alignment::Center),
@@ -656,7 +698,7 @@ fn view_switch(app: &App) -> Element<'_, Message> {
 
 fn file_lists(app: &App) -> Element<'_, Message> {
     let Some(ch) = app.changes.as_ref() else {
-        return container(text("Chargement…").color(theme::p().text_muted))
+        return container(text(i18n::tr("Loading…", "Chargement…")).color(theme::p().text_muted))
             .padding(Padding::from([LIST_PAD, 20.0]))
             .height(Fill)
             .into();
@@ -667,14 +709,20 @@ fn file_lists(app: &App) -> Element<'_, Message> {
     if ch.staged.is_empty() && ch.unstaged.is_empty() {
         col = col.push(
             column![
-                text("Aucune modification")
+                text(i18n::tr("No changes", "Aucune modification"))
                     .size(14)
                     .font(theme::SANS_SEMIBOLD),
-                text("L'arbre de travail est propre : rien à committer.")
-                    .size(12)
-                    .color(theme::p().text_muted),
+                text(i18n::tr(
+                    "Working tree is clean: nothing to commit.",
+                    "L'arbre de travail est propre : rien à committer.",
+                ))
+                .size(12)
+                .color(theme::p().text_muted),
                 Space::new().height(8),
-                back_button("Retour au graphe", Message::CloseChanges),
+                back_button(
+                    i18n::tr("Back to graph", "Retour au graphe"),
+                    Message::CloseChanges
+                ),
             ]
             .spacing(4)
             .padding(Padding::from([4.0, 8.0])),
@@ -682,10 +730,13 @@ fn file_lists(app: &App) -> Element<'_, Message> {
         return container(col).height(Fill).into();
     }
     col = col.push(section_header(
-        "INDEXÉS · dans le prochain commit",
+        i18n::tr(
+            "STAGED · in next commit",
+            "INDEXÉS · dans le prochain commit",
+        ),
         ch.staged.len(),
         small_action(
-            "Tout désindexer".to_string(),
+            i18n::tr("Unstage all", "Tout désindexer").to_string(),
             (!ch.staged.is_empty())
                 .then(|| Message::Unstage(ch.staged.iter().map(|c| c.path.clone()).collect())),
         ),
@@ -693,9 +744,12 @@ fn file_lists(app: &App) -> Element<'_, Message> {
     if ch.staged.is_empty() {
         col = col.push(
             container(
-                text("Rien d'indexé : utilisez « + » sur un fichier ci-dessous.")
-                    .size(12)
-                    .color(theme::p().text_muted),
+                text(i18n::tr(
+                    "Nothing staged: use \"+\" on a file below.",
+                    "Rien d'indexé : utilisez « + » sur un fichier ci-dessous.",
+                ))
+                .size(12)
+                .color(theme::p().text_muted),
             )
             .padding(Padding::from([4.0, 8.0])),
         );
@@ -711,10 +765,14 @@ fn file_lists(app: &App) -> Element<'_, Message> {
         .map(|c| c.path.clone())
         .collect();
     col = col.push(section_header(
-        "NON INDEXÉS",
+        i18n::tr("UNSTAGED", "NON INDEXÉS"),
         ch.unstaged.len(),
         small_action(
-            format!("Tout indexer ({})", stageable.len()),
+            format!(
+                "{} ({})",
+                i18n::tr("Stage all", "Tout indexer"),
+                stageable.len()
+            ),
             (!stageable.is_empty()).then(|| Message::Stage(stageable)),
         ),
     ));
@@ -752,13 +810,22 @@ fn commit_form(app: &App) -> Element<'_, Message> {
     let subject_len = app.commit_subject.chars().count();
     let ready = app.can_commit();
     let hint: &str = if busy {
-        "Fusion ou rebase en cours : terminez-le d'abord."
+        i18n::tr(
+            "Merge or rebase in progress: finish it first.",
+            "Fusion ou rebase en cours : terminez-le d'abord.",
+        )
     } else if app.commit_subject.trim().is_empty() {
-        "Saisissez un message pour pouvoir valider."
+        i18n::tr(
+            "Enter a commit message to continue.",
+            "Saisissez un message pour pouvoir valider.",
+        )
     } else if staged == 0 && !app.amend {
-        "Indexez au moins un fichier (bouton « + »)."
+        i18n::tr(
+            "Stage at least one file (\"+\" button).",
+            "Indexez au moins un fichier (bouton « + »).",
+        )
     } else {
-        "Ctrl+Entrée pour valider"
+        i18n::tr("Ctrl+Enter to commit", "Ctrl+Entrée pour valider")
     };
     // Short window: a 3-line description instead of 4.
     let body_lines = if app.window.height < 640.0 { 3.0 } else { 4.0 };
@@ -780,13 +847,16 @@ fn commit_form(app: &App) -> Element<'_, Message> {
         );
     }
     // 13 px text, 16 px line, 6 px padding: a 28 px field.
-    let mut subject = text_input("Message du commit", &app.commit_subject)
-        .id(COMMIT_ID)
-        .on_input(Message::SubjectChanged)
-        .size(13)
-        .line_height(theme::lh(16.0))
-        .padding(Padding::from([6.0, 8.0]))
-        .style(theme::input(theme::p().link));
+    let mut subject = text_input(
+        i18n::tr("Commit message", "Message du commit"),
+        &app.commit_subject,
+    )
+    .id(COMMIT_ID)
+    .on_input(Message::SubjectChanged)
+    .size(13)
+    .line_height(theme::lh(16.0))
+    .padding(Padding::from([6.0, 8.0]))
+    .style(theme::input(theme::p().link));
     // Enter commits, except when amending: rewriting a commit asks for a click.
     if ready && !app.amend {
         subject = subject.on_submit(Message::DoCommit);
@@ -814,7 +884,10 @@ fn commit_form(app: &App) -> Element<'_, Message> {
     );
     col = col.push(
         text_editor(&app.commit_body)
-            .placeholder("Description (optionnelle)")
+            .placeholder(i18n::tr(
+                "Description (optional)",
+                "Description (optionnelle)",
+            ))
             .on_action(Message::BodyAction)
             .key_binding(move |kp| {
                 if kp.modifiers.command() && matches!(kp.key.as_ref(), Key::Named(Named::Enter)) {
@@ -831,7 +904,7 @@ fn commit_form(app: &App) -> Element<'_, Message> {
     );
     col = col.push(
         checkbox(app.amend)
-            .label("Modifier le dernier commit")
+            .label(i18n::tr("Amend last commit", "Modifier le dernier commit"))
             .on_toggle(|_| Message::ToggleAmend)
             .size(14)
             .spacing(8)
@@ -842,16 +915,22 @@ fn commit_form(app: &App) -> Element<'_, Message> {
     if app.amend {
         col = col.push(
             text(if head_is_published(app) {
-                "Ce commit est déjà sur le remote : le modifier obligera à un push --force."
+                i18n::tr(
+                    "This commit is already on the remote: amending it will require a push --force.",
+                    "Ce commit est déjà sur le remote : le modifier obligera à un push --force.",
+                )
             } else {
-                "Réécrit le dernier commit (indexez des fichiers pour les y ajouter)."
+                i18n::tr(
+                    "Rewrites the last commit (stage files to add them to it).",
+                    "Réécrit le dernier commit (indexez des fichiers pour les y ajouter).",
+                )
             })
             .size(12)
             .color(theme::p().tag),
         );
     }
     let label = if app.amend {
-        "Modifier le commit".to_string()
+        i18n::tr("Amend commit", "Modifier le commit").to_string()
     } else {
         format!("Commit ({staged})")
     };
@@ -870,7 +949,11 @@ fn commit_form(app: &App) -> Element<'_, Message> {
 fn diff_pane(app: &App) -> Element<'_, Message> {
     let Some((path, staged)) = app.change_sel.as_ref() else {
         return container(
-            text("Sélectionnez un fichier pour voir ses changements.").color(theme::p().text_muted),
+            text(i18n::tr(
+                "Select a file to view its changes.",
+                "Sélectionnez un fichier pour voir ses changements.",
+            ))
+            .color(theme::p().text_muted),
         )
         .padding(16)
         .into();
@@ -879,9 +962,12 @@ fn diff_pane(app: &App) -> Element<'_, Message> {
     // cut on the left first, so the file name always shows and the state
     // label on the right is never covered.
     let state = if *staged {
-        "Indexé · dans le prochain commit"
+        i18n::tr(
+            "Staged · in next commit",
+            "Indexé · dans le prochain commit",
+        )
     } else {
-        "Non indexé"
+        i18n::tr("Unstaged", "Non indexé")
     };
     // Minus the state label and the "Unifié | Côte à côte" switch.
     let path_w = app.window.width
@@ -942,17 +1028,24 @@ fn diff_pane(app: &App) -> Element<'_, Message> {
                 .any(|x| x.path == *path && x.kind == ChangeKind::Conflicted)
         });
     let body: Element<'_, Message> = match &app.change_diff {
-        None => message("Calcul du diff…", theme::p().text_muted),
+        None => message(
+            i18n::tr("Computing diff…", "Calcul du diff…"),
+            theme::p().text_muted,
+        ),
         Some(Err(e)) => container(text(e.to_string()).color(theme::p().del))
             .padding(16)
             .into(),
         Some(Ok(fd)) if fd.binary => message(
-            "Fichier binaire : pas de diff texte.",
+            i18n::tr(
+                "Binary file: no text diff.",
+                "Fichier binaire : pas de diff texte.",
+            ),
             theme::p().text_muted,
         ),
-        Some(Ok(fd)) if fd.lines.is_empty() => {
-            message("Aucune modification de contenu.", theme::p().text_muted)
-        }
+        Some(Ok(fd)) if fd.lines.is_empty() => message(
+            i18n::tr("No content changes.", "Aucune modification de contenu."),
+            theme::p().text_muted,
+        ),
         Some(Ok(fd)) => {
             let pick = Pick {
                 picked: &app.line_pick,
@@ -1002,17 +1095,26 @@ fn conflict_bar<'a>(app: &'a App, path: &str) -> Element<'a, Message> {
         .is_some_and(|m| m.files.iter().any(|f| f.path == path));
     let (message, color) = if confirm {
         (
-            "Ce fichier contient encore des marqueurs de conflit (<<<<<<< ou >>>>>>>). L'indexer quand même ?",
+            i18n::tr(
+                "This file still contains conflict markers (<<<<<<< or >>>>>>>). Stage anyway?",
+                "Ce fichier contient encore des marqueurs de conflit (<<<<<<< ou >>>>>>>). L'indexer quand même ?",
+            ),
             theme::p().del,
         )
     } else if in_merge {
         (
-            "Fichier en conflit : résolvez-le bloc par bloc, ou corrigez-le dans votre éditeur puis marquez-le comme résolu.",
+            i18n::tr(
+                "Conflicted file: resolve it block by block, or fix it in your editor then mark as resolved.",
+                "Fichier en conflit : résolvez-le bloc par bloc, ou corrigez-le dans votre éditeur puis marquez-le comme résolu.",
+            ),
             theme::p().text_2,
         )
     } else {
         (
-            "Fichier en conflit : corrigez-le dans votre éditeur (marqueurs <<<<<<< et >>>>>>>), puis marquez-le comme résolu.",
+            i18n::tr(
+                "Conflicted file: fix it in your editor (<<<<<<< and >>>>>>> markers), then mark as resolved.",
+                "Fichier en conflit : corrigez-le dans votre éditeur (marqueurs <<<<<<< et >>>>>>>), puis marquez-le comme résolu.",
+            ),
             theme::p().text_2,
         )
     };
@@ -1022,27 +1124,27 @@ fn conflict_bar<'a>(app: &'a App, path: &str) -> Element<'a, Message> {
     if confirm {
         bar = bar
             .push(text_button(
-                "Annuler",
+                i18n::tr("Cancel", "Annuler"),
                 theme::CONTROL_S,
                 Some(Message::CancelMarkResolved),
             ))
             .push(primary_button(
-                "Indexer quand même",
+                i18n::tr("Stage anyway", "Indexer quand même"),
                 theme::CONTROL_S,
                 Some(Message::MarkResolvedAnyway(path.to_string())),
             ));
     } else {
         bar = bar.push(tip(
             text_button(
-                "Marquer comme résolu",
+                i18n::tr("Mark as resolved", "Marquer comme résolu"),
                 theme::CONTROL_S,
                 Some(Message::MarkResolved(path.to_string())),
             ),
-            "Indexer le fichier tel qu'il est",
+            i18n::tr("Stage file as is", "Indexer le fichier tel qu'il est"),
         ));
         if in_merge {
             bar = bar.push(primary_button(
-                "Résoudre les conflits",
+                i18n::tr("Resolve conflicts", "Résoudre les conflits"),
                 theme::CONTROL_S,
                 Some(Message::ResolveConflict(path.to_string())),
             ));
@@ -1058,15 +1160,19 @@ fn conflict_bar<'a>(app: &'a App, path: &str) -> Element<'a, Message> {
 /// the picked lines (issue #2).
 fn pick_bar(app: &App, staged: bool) -> Element<'_, Message> {
     let n = app.line_pick.len();
-    let verb = if staged { "Désindexer" } else { "Indexer" };
-    let lines = if n > 1 { "lignes" } else { "ligne" };
     let mut bar = row![].spacing(8).align_y(Alignment::Center);
     if n == 0 {
         bar = bar.push(
             text(if staged {
-                "Survolez un bloc pour le désindexer d'un clic, ou cliquez les numéros des lignes (Maj+clic : une plage)"
+                i18n::tr(
+                    "Hover a block to unstage it in one click, or click line numbers (Shift+click: range)",
+                    "Survolez un bloc pour le désindexer d'un clic, ou cliquez les numéros des lignes (Maj+clic : une plage)",
+                )
             } else {
-                "Survolez un bloc pour l'indexer d'un clic, ou cliquez les numéros des lignes (Maj+clic : une plage)"
+                i18n::tr(
+                    "Hover a block to stage it in one click, or click line numbers (Shift+click: range)",
+                    "Survolez un bloc pour l'indexer d'un clic, ou cliquez les numéros des lignes (Maj+clic : une plage)",
+                )
             })
             .size(12)
             .color(theme::p().text_muted)
@@ -1074,23 +1180,38 @@ fn pick_bar(app: &App, staged: bool) -> Element<'_, Message> {
             .wrapping(Wrapping::None),
         );
     } else {
+        let (selected_label, apply_label) = if i18n::is_fr() {
+            let verb = if staged { "Désindexer" } else { "Indexer" };
+            let lines = if n > 1 { "lignes" } else { "ligne" };
+            (
+                format!("{n} {lines} sélectionnée{}", if n > 1 { "s" } else { "" }),
+                format!("{verb} {n} {lines}"),
+            )
+        } else {
+            let verb = if staged { "Unstage" } else { "Stage" };
+            let lines = if n == 1 { "line" } else { "lines" };
+            (
+                format!("{n} {lines} selected"),
+                format!("{verb} {n} {lines}"),
+            )
+        };
         bar = bar
             .push(
-                text(format!(
-                    "{n} {lines} sélectionnée{}",
-                    if n > 1 { "s" } else { "" }
-                ))
-                .size(12)
-                .color(theme::p().text_2)
-                .wrapping(Wrapping::None),
+                text(selected_label)
+                    .size(12)
+                    .color(theme::p().text_2)
+                    .wrapping(Wrapping::None),
             )
             .push(tip(
-                small_action("Tout désélectionner".to_string(), Some(Message::ClearPick)),
-                "Échap",
+                small_action(
+                    i18n::tr("Deselect all", "Tout désélectionner").to_string(),
+                    Some(Message::ClearPick),
+                ),
+                i18n::tr("Esc", "Échap"),
             ))
             .push(Space::new().width(Fill))
             .push(primary_button(
-                format!("{verb} {n} {lines}"),
+                apply_label,
                 theme::CONTROL_S,
                 Some(Message::ApplyPicked),
             ));
@@ -1117,7 +1238,10 @@ pub fn view(app: &App) -> Element<'_, Message> {
         container(diff_pane(app)).width(Fill).height(Fill),
     ]
     .height(Fill);
-    let mut screen = column![back_bar("Modifications", Message::CloseChanges), hline()];
+    let mut screen = column![
+        back_bar(i18n::tr("Changes", "Modifications"), Message::CloseChanges),
+        hline()
+    ];
     // During a merge, the same banner as on the graph: the way to the
     // conflict screen (and to the merge commit, which is made there).
     if let Some(banner) = conflicts::merge_banner(app) {

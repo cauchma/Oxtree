@@ -13,6 +13,7 @@ use iced::{Element, Point, Size, Subscription, Task, event, mouse, window};
 use crate::changes::{self, Changes};
 use crate::format;
 use crate::graph::{self, Graph};
+use crate::i18n::{self, Lang};
 use crate::merge::{self, MergeState, Side};
 use crate::picker;
 use crate::remote::{self, RemoteOp};
@@ -33,8 +34,12 @@ pub const CONFLICT_ID: &str = "conflict-body";
 pub const COMMIT_ID: &str = "commit-subject";
 pub const PR_TITLE_ID: &str = "pr-title";
 pub const OPEN_ID: &str = "open-repo";
-const BUSY_SWITCH: &str =
-    "Une opération réseau est en cours : attendez sa fin pour changer de projet.";
+fn busy_switch() -> &'static str {
+    i18n::tr(
+        "A network operation is in progress: wait for it to finish before switching projects.",
+        "Une opération réseau est en cours : attendez sa fin pour changer de projet.",
+    )
+}
 /// Two clicks on the same commit row within this delay: a double-click.
 const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 
@@ -157,11 +162,11 @@ impl Period {
 impl std::fmt::Display for Period {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Period::All => "depuis : toujours",
-            Period::Week => "depuis : 7 jours",
-            Period::Month => "depuis : 30 jours",
-            Period::Quarter => "depuis : 90 jours",
-            Period::Year => "depuis : 1 an",
+            Period::All => i18n::tr("since: anytime", "depuis : toujours"),
+            Period::Week => i18n::tr("since: 7 days", "depuis : 7 jours"),
+            Period::Month => i18n::tr("since: 30 days", "depuis : 30 jours"),
+            Period::Quarter => i18n::tr("since: 90 days", "depuis : 90 jours"),
+            Period::Year => i18n::tr("since: 1 year", "depuis : 1 an"),
         })
     }
 }
@@ -390,6 +395,8 @@ pub struct App {
     pub pick_anchor: Option<usize>,
     /// Changed files as a folder tree (saved in the settings).
     pub changes_tree: bool,
+    /// Interface language (saved in the settings; `i18n::lang()` reads it).
+    pub lang: Lang,
     /// Colour theme (saved in the settings; `theme::p()` reads it).
     pub theme_name: theme::ThemeName,
     /// The theme menu of the status bar is open.
@@ -517,6 +524,7 @@ pub enum Message {
     Unstage(Vec<String>),
     /// Changed files as a tree (true) or a list.
     SetChangesTree(bool),
+    SetLang(Lang),
     SetTheme(theme::ThemeName),
     /// Theme menu of the status bar.
     ToggleThemeMenu,
@@ -618,7 +626,11 @@ fn load_task(path: PathBuf) -> Task<Message> {
     Task::perform(background(move || load_all(path)), move |r| {
         Message::Loaded(
             asked.clone(),
-            Arc::new(r.unwrap_or_else(|| Err(RepoError::Git("chargement interrompu".into())))),
+            Arc::new(r.unwrap_or_else(|| {
+                Err(RepoError::Git(
+                    i18n::tr("loading interrupted", "chargement interrompu").into(),
+                ))
+            })),
         )
     })
 }
@@ -715,6 +727,7 @@ fn containing_branches(loaded: &Loaded, commit: usize) -> Vec<String> {
 
 impl App {
     pub fn boot(path: Option<PathBuf>, saved: Settings) -> (App, Task<Message>) {
+        i18n::set_lang(saved.lang);
         theme::set_theme(saved.theme);
         let implicit = path.is_none();
         let path = path.unwrap_or_else(|| PathBuf::from("."));
@@ -791,6 +804,7 @@ impl App {
             pick_hover: None,
             pick_anchor: None,
             changes_tree: saved.changes_tree,
+            lang: saved.lang,
             theme_name: saved.theme,
             theme_menu: false,
             worktrees: None,
@@ -826,10 +840,10 @@ impl App {
         };
         let branch = match &l.data.head {
             HeadState::Branch { name, .. } | HeadState::Unborn { name } => name.as_str(),
-            HeadState::Detached { .. } => "HEAD détachée",
+            HeadState::Detached { .. } => i18n::tr("detached HEAD", "HEAD détachée"),
         };
         let merging = if self.merge.is_some() {
-            " · fusion en cours"
+            i18n::tr(" · merge in progress", " · fusion en cours")
         } else {
             ""
         };
@@ -1004,9 +1018,11 @@ impl App {
         let load = Task::perform(
             background(move || repo::commit_detail(&workdir, oid)),
             |r| {
-                Message::DetailLoaded(Arc::new(
-                    r.unwrap_or_else(|| Err(RepoError::Git("calcul interrompu".into()))),
-                ))
+                Message::DetailLoaded(Arc::new(r.unwrap_or_else(|| {
+                    Err(RepoError::Git(
+                        i18n::tr("computation interrupted", "calcul interrompu").into(),
+                    ))
+                })))
             },
         );
         Task::batch([scroll, load])
@@ -1043,9 +1059,11 @@ impl App {
         Task::perform(
             background(move || repo::file_diff(&workdir, oid, &path)),
             |r| {
-                Message::FileDiffLoaded(Arc::new(
-                    r.unwrap_or_else(|| Err(RepoError::Git("calcul interrompu".into()))),
-                ))
+                Message::FileDiffLoaded(Arc::new(r.unwrap_or_else(|| {
+                    Err(RepoError::Git(
+                        i18n::tr("computation interrupted", "calcul interrompu").into(),
+                    ))
+                })))
             },
         )
     }
@@ -1280,7 +1298,11 @@ impl App {
                             operation::focus(Id::new(OPEN_ID)),
                         ]);
                     }
-                    Err(_) => self.state = LoadState::Failed("état de chargement partagé".into()),
+                    Err(_) => {
+                        self.state = LoadState::Failed(
+                            i18n::tr("shared loading state", "état de chargement partagé").into(),
+                        )
+                    }
                 }
                 Task::none()
             }
@@ -1407,7 +1429,13 @@ impl App {
                 })
             }
             Message::UrlFailed(e) => {
-                self.remote_notice = Some((false, format!("Impossible d'ouvrir le lien\n{e}")));
+                self.remote_notice = Some((
+                    false,
+                    format!(
+                        "{}\n{e}",
+                        i18n::tr("Could not open link", "Impossible d'ouvrir le lien")
+                    ),
+                ));
                 self.notice_action = None;
                 self.arm_notice()
             }
@@ -1526,7 +1554,8 @@ impl App {
                     |r| {
                         Message::MergeDone(match r {
                             Some(r) => r.map_err(|e| e.to_string()),
-                            None => Err("opération interrompue".to_string()),
+                            None => Err(i18n::tr("operation interrupted", "opération interrompue")
+                                .to_string()),
                         })
                     },
                 )
@@ -1575,7 +1604,10 @@ impl App {
                     move |r| {
                         Message::RemoteDone(
                             op,
-                            r.unwrap_or_else(|| Err("opération interrompue".to_string())),
+                            r.unwrap_or_else(|| {
+                                Err(i18n::tr("operation interrupted", "opération interrompue")
+                                    .to_string())
+                            }),
                         )
                     },
                 )
@@ -1590,25 +1622,27 @@ impl App {
                                 self.pr_title.clear();
                                 self.pr_body = text_editor::Content::new();
                                 self.notice_action = remote::find_url(&text).map(NoticeAction::Url);
-                                "Pull request créée".to_string()
+                                i18n::tr("Pull request created", "Pull request créée").to_string()
                             }
                             RemoteOp::Pull | RemoteOp::Fetch
                                 if text.contains("Already up to date") =>
                             {
-                                "Déjà à jour".to_string()
+                                i18n::tr("Already up to date", "Déjà à jour").to_string()
                             }
                             RemoteOp::Push | RemoteOp::PushNew => {
                                 self.notice_action = Some(NoticeAction::CreatePr);
-                                "Push terminé".to_string()
+                                i18n::tr("Push finished", "Push terminé").to_string()
                             }
-                            _ => format!("{} terminé", op.label()),
+                            _ => format!("{} {}", op.label(), i18n::tr("finished", "terminé")),
                         };
                         self.remote_notice = Some((true, format!("{headline}\n{text}")));
                         Task::batch([self.reload(), self.arm_notice()])
                     }
                     Err(e) => {
-                        let headline = remote::explain(&e)
-                            .map_or_else(|| format!("{} a échoué", op.label()), str::to_string);
+                        let headline = remote::explain(&e).map_or_else(
+                            || format!("{} {}", op.label(), i18n::tr("failed", "a échoué")),
+                            str::to_string,
+                        );
                         self.remote_notice = Some((false, format!("{headline}\n{e}")));
                         self.arm_notice()
                     }
@@ -1802,7 +1836,10 @@ impl App {
                     move |r| {
                         Message::WorktreeCreated(
                             asked.clone(),
-                            r.unwrap_or_else(|| Err("opération interrompue".to_string())),
+                            r.unwrap_or_else(|| {
+                                Err(i18n::tr("operation interrupted", "opération interrompue")
+                                    .to_string())
+                            }),
                         )
                     },
                 )
@@ -1818,10 +1855,14 @@ impl App {
                     Ok(path) => {
                         self.wt_notice = Some((
                             true,
-                            format!(
-                                "Worktree créé dans {} : cliquez-le pour l'ouvrir.",
-                                path.display()
-                            ),
+                            if i18n::is_fr() {
+                                format!(
+                                    "Worktree créé dans {} : cliquez-le pour l'ouvrir.",
+                                    path.display()
+                                )
+                            } else {
+                                format!("Worktree created in {}: click it to open.", path.display())
+                            },
                         ));
                         self.wt_branch.clear();
                         self.wt_path.clear();
@@ -1858,7 +1899,10 @@ impl App {
                     move |r| {
                         Message::WorktreeRemoved(
                             asked.clone(),
-                            r.unwrap_or_else(|| Err("opération interrompue".to_string())),
+                            r.unwrap_or_else(|| {
+                                Err(i18n::tr("operation interrupted", "opération interrompue")
+                                    .to_string())
+                            }),
                         )
                     },
                 )
@@ -1868,7 +1912,11 @@ impl App {
                 self.wt_notice = Some(match result {
                     Ok(()) => (
                         true,
-                        "Worktree supprimé (sa branche est conservée).".to_string(),
+                        i18n::tr(
+                            "Worktree removed (its branch is kept).",
+                            "Worktree supprimé (sa branche est conservée).",
+                        )
+                        .to_string(),
                     ),
                     Err(e) => (false, e),
                 });
@@ -1898,6 +1946,14 @@ impl App {
                 // A failure cannot be shown any more; the window closes anyway.
                 let _ = settings::save(&self.settings(), settings::ticket());
                 iced::exit()
+            }
+            Message::SetLang(lang) => {
+                if self.lang == lang {
+                    return Task::none();
+                }
+                self.lang = lang;
+                i18n::set_lang(lang);
+                self.save_settings()
             }
             Message::SetTheme(name) => {
                 self.theme_menu = false;
@@ -2001,7 +2057,7 @@ impl App {
                         Some((path, r)) => Message::MarkChecked(path, r),
                         None => Message::MarkChecked(
                             String::new(),
-                            Err("vérification interrompue".into()),
+                            Err(i18n::tr("check interrupted", "vérification interrompue").into()),
                         ),
                     },
                 );
@@ -2149,9 +2205,9 @@ impl App {
             Message::ChangesOpDone(is_commit, result) => match result {
                 Ok(()) if is_commit => {
                     let what = if self.amend {
-                        "Commit modifié"
+                        i18n::tr("Commit amended", "Commit modifié")
                     } else {
-                        "Commit créé"
+                        i18n::tr("Commit created", "Commit créé")
                     };
                     self.remote_notice =
                         Some((true, format!("{what}\n{}", self.commit_subject.trim())));
@@ -2231,10 +2287,12 @@ impl App {
                     .loaded()
                     .and_then(|l| l.data.workdir.parent().map(Path::to_path_buf))
                     .or_else(|| self.home.as_ref().map(PathBuf::from));
+                let title = i18n::tr(
+                    "Choose a Git repository folder",
+                    "Choisir le dossier d'un dépôt git",
+                );
                 Task::perform(
-                    background(move || {
-                        picker::pick_folder("Choisir le dossier d'un dépôt git", start.as_deref())
-                    }),
+                    background(move || picker::pick_folder(title, start.as_deref())),
                     |r| Message::FolderPicked(r.unwrap_or(Ok(None))),
                 )
             }
@@ -2263,7 +2321,7 @@ impl App {
                     }
                     // A fetch started meanwhile would end on the new repository.
                     Ok(_) if self.remote_busy.is_some() => {
-                        self.projects_error = Some(BUSY_SWITCH.into());
+                        self.projects_error = Some(busy_switch().into());
                         Task::none()
                     }
                     Ok(workdir) => self.switch_to(workdir),
@@ -2279,7 +2337,13 @@ impl App {
                 self.save_settings()
             }
             Message::SettingsSaved(Err(e)) => {
-                self.remote_notice = Some((false, format!("Réglage non enregistré\n{e}")));
+                self.remote_notice = Some((
+                    false,
+                    format!(
+                        "{}\n{e}",
+                        i18n::tr("Settings not saved", "Réglage non enregistré")
+                    ),
+                ));
                 self.notice_action = None;
                 self.arm_notice()
             }
@@ -2556,7 +2620,11 @@ impl App {
             move |r| {
                 Message::PathFilterDone(
                     path.clone(),
-                    Arc::new(r.unwrap_or_else(|| Err(RepoError::Git("calcul interrompu".into())))),
+                    Arc::new(r.unwrap_or_else(|| {
+                        Err(RepoError::Git(
+                            i18n::tr("computation interrupted", "calcul interrompu").into(),
+                        ))
+                    })),
                 )
             },
         )
@@ -2565,6 +2633,7 @@ impl App {
     /// The settings kept between sessions, as they are now.
     fn settings(&self) -> Settings {
         Settings {
+            lang: self.lang,
             only_current: self.only_current,
             changes_tree: self.changes_tree,
             theme: self.theme_name,
@@ -2584,7 +2653,9 @@ impl App {
         let s = self.settings();
         let ticket = settings::ticket();
         Task::perform(background(move || settings::save(&s, ticket)), |r| {
-            Message::SettingsSaved(r.unwrap_or_else(|| Err("écriture interrompue".to_string())))
+            Message::SettingsSaved(r.unwrap_or_else(|| {
+                Err(i18n::tr("write interrupted", "écriture interrompue").to_string())
+            }))
         })
     }
 
@@ -2692,9 +2763,11 @@ impl App {
     fn refresh_changes(&self) -> Task<Message> {
         let path = self.path.clone();
         Task::perform(background(move || changes::status(&path)), |r| {
-            Message::ChangesLoaded(Arc::new(
-                r.unwrap_or_else(|| Err(RepoError::Git("opération interrompue".into()))),
-            ))
+            Message::ChangesLoaded(Arc::new(r.unwrap_or_else(|| {
+                Err(RepoError::Git(
+                    i18n::tr("operation interrupted", "opération interrompue").into(),
+                ))
+            })))
         })
     }
 
@@ -2707,9 +2780,11 @@ impl App {
                 Message::ChangeDiffLoaded(
                     path.clone(),
                     staged,
-                    Arc::new(
-                        r.unwrap_or_else(|| Err(RepoError::Git("opération interrompue".into()))),
-                    ),
+                    Arc::new(r.unwrap_or_else(|| {
+                        Err(RepoError::Git(
+                            i18n::tr("operation interrupted", "opération interrompue").into(),
+                        ))
+                    })),
                 )
             },
         )
@@ -2724,7 +2799,9 @@ impl App {
             move |r| {
                 Message::WorktreesLoaded(
                     asked.clone(),
-                    r.unwrap_or_else(|| Err("lecture interrompue".to_string())),
+                    r.unwrap_or_else(|| {
+                        Err(i18n::tr("read interrupted", "lecture interrompue").to_string())
+                    }),
                 )
             },
         )
@@ -2793,7 +2870,9 @@ impl App {
                 is_commit,
                 match r {
                     Some(r) => r.map_err(|e| e.to_string()),
-                    None => Err("opération interrompue".to_string()),
+                    None => {
+                        Err(i18n::tr("operation interrupted", "opération interrompue").to_string())
+                    }
                 },
             )
         })
@@ -2807,7 +2886,7 @@ impl App {
     /// Checks `path` is in a repository, then opens it (`ProjectChecked`).
     fn open_project(&mut self, path: PathBuf) -> Task<Message> {
         if self.remote_busy.is_some() {
-            self.projects_error = Some(BUSY_SWITCH.into());
+            self.projects_error = Some(busy_switch().into());
             return Task::none();
         }
         if self.opening {
@@ -2818,7 +2897,9 @@ impl App {
         Task::perform(
             background(move || repo::workdir_of(&path).map_err(|e| e.to_string())),
             |r| {
-                Message::ProjectChecked(r.unwrap_or_else(|| Err("vérification interrompue".into())))
+                Message::ProjectChecked(r.unwrap_or_else(|| {
+                    Err(i18n::tr("check interrupted", "vérification interrompue").into())
+                }))
             },
         )
     }

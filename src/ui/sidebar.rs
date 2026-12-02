@@ -6,6 +6,7 @@ use iced::{Alignment, Element, Fill, Padding};
 
 use crate::app::{App, Loaded, Message};
 use crate::format;
+use crate::i18n;
 use crate::repo::{RefInfo, RefKind};
 use crate::theme;
 use crate::ui::icons::{Icon, icon};
@@ -111,9 +112,10 @@ fn ref_item<'a>(
                 }
             }
             _ if !r.is_head && loaded.head_ancestors.contains(&r.target) => {
-                badges_w += badge_w("fusionnée");
+                let merged = i18n::tr("merged", "fusionnée");
+                badges_w += badge_w(merged);
                 badges.push(
-                    text("fusionnée")
+                    text(merged)
                         .size(11)
                         .font(theme::MONO)
                         .color(theme::p().text_muted)
@@ -166,19 +168,22 @@ pub fn panel<'a>(app: &'a App, loaded: &'a Loaded, width: f32) -> Element<'a, Me
     let mut sections = column![].spacing(16);
     // 12 px text, 16 px line, 6 px padding: a 28 px field.
     sections = sections.push(
-        text_input("Filtrer les branches…", &app.ref_filter)
-            .on_input(Message::RefFilterChanged)
-            .font(theme::MONO)
-            .size(12)
-            .line_height(theme::lh(16.0))
-            .padding(Padding::from([6.0, 8.0]))
-            .style(theme::input(theme::p().link)),
+        text_input(
+            i18n::tr("Filter branches…", "Filtrer les branches…"),
+            &app.ref_filter,
+        )
+        .on_input(Message::RefFilterChanged)
+        .font(theme::MONO)
+        .size(12)
+        .line_height(theme::lh(16.0))
+        .padding(Padding::from([6.0, 8.0]))
+        .style(theme::input(theme::p().link)),
     );
 
     sections = sections.push(tip(
         container(
             checkbox(app.only_origin)
-                .label("Sur origin seulement")
+                .label(i18n::tr("On origin only", "Sur origin seulement"))
                 .on_toggle(|_| Message::ToggleOnlyOrigin)
                 .size(14)
                 .spacing(8)
@@ -189,7 +194,10 @@ pub fn panel<'a>(app: &'a App, loaded: &'a Loaded, width: f32) -> Element<'a, Me
         .height(theme::ITEM_H)
         .center_y(theme::ITEM_H)
         .padding(Padding::from([0.0, 8.0])),
-        "Masquer les branches locales absentes du remote (à jour après un Fetch)",
+        i18n::tr(
+            "Hide local branches not on remote (updated after Fetch)",
+            "Masquer les branches locales absentes du remote (à jour après un Fetch)",
+        ),
     ));
 
     let groups = [
@@ -241,7 +249,13 @@ pub fn panel<'a>(app: &'a App, loaded: &'a Loaded, width: f32) -> Element<'a, Me
             .height(theme::ITEM_H)
             .align_y(Alignment::Center)
             .padding(Padding::from([0.0, 8.0])),
-            format!("{label}\nAperçu non disponible (stash hors du graphe)"),
+            format!(
+                "{label}\n{}",
+                i18n::tr(
+                    "Preview unavailable (stash outside graph)",
+                    "Aperçu non disponible (stash hors du graphe)",
+                )
+            ),
         ));
     }
     sections = sections.push(col).push(Space::new().height(8));
@@ -268,7 +282,7 @@ fn remote_title(loaded: &Loaded) -> String {
         .filter_map(|r| r.name.split('/').next());
     match remotes.next() {
         Some(first) if remotes.all(|r| r == first) => first.to_uppercase(),
-        _ => "DISTANTES".to_string(),
+        _ => i18n::tr("REMOTES", "DISTANTES").to_string(),
     }
 }
 

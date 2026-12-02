@@ -8,6 +8,8 @@
 use std::path::Path;
 use std::process::Command;
 
+use crate::i18n;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemoteOp {
     Fetch,
@@ -80,10 +82,20 @@ pub fn open_url(url: &str) -> Result<(), String> {
             .chars()
             .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '<' | '>'));
     if !plain {
-        return Err(format!("lien refusé : {url}"));
+        return Err(format!(
+            "{}: {url}",
+            i18n::tr("link rejected", "lien refusé")
+        ));
     }
-    launch(std::ffi::OsStr::new(url))
-        .map_err(|e| format!("impossible d'ouvrir le navigateur : {e}"))
+    launch(std::ffi::OsStr::new(url)).map_err(|e| {
+        format!(
+            "{}: {e}",
+            i18n::tr(
+                "could not open browser",
+                "impossible d'ouvrir le navigateur"
+            )
+        )
+    })
 }
 
 /// Opens a file of the working tree in the user's editor (`editor`: git's
@@ -92,7 +104,11 @@ pub fn open_url(url: &str) -> Result<(), String> {
 /// the launcher.
 pub fn open_file(file: &std::path::Path, editor: Option<&str>) -> Result<(), String> {
     if !file.is_file() {
-        return Err(format!("fichier introuvable : {}", file.display()));
+        return Err(format!(
+            "{}: {}",
+            i18n::tr("file not found", "fichier introuvable"),
+            file.display()
+        ));
     }
     if let Some(program) = editor.and_then(editor_program)
         && spawn_editor(&program, file).is_ok()
@@ -103,15 +119,31 @@ pub fn open_file(file: &std::path::Path, editor: Option<&str>) -> Result<(), Str
     // editor (Notepad on Windows), or are refused.
     if runs_when_opened(file) {
         if cfg!(windows) {
-            return spawn_editor("notepad.exe", file)
-                .map_err(|e| format!("impossible d'ouvrir le fichier : {e}"));
+            return spawn_editor("notepad.exe", file).map_err(|e| {
+                format!(
+                    "{}: {e}",
+                    i18n::tr("could not open file", "impossible d'ouvrir le fichier")
+                )
+            });
         }
-        return Err(format!(
-            "« {} » est un programme : réglez l'éditeur de git (core.editor) pour l'ouvrir ici",
-            file.display()
-        ));
+        return Err(if i18n::is_fr() {
+            format!(
+                "« {} » est un programme : réglez l'éditeur de git (core.editor) pour l'ouvrir ici",
+                file.display()
+            )
+        } else {
+            format!(
+                "\"{}\" is a program: set Git's editor (core.editor) to open it here",
+                file.display()
+            )
+        });
     }
-    launch(file.as_os_str()).map_err(|e| format!("impossible d'ouvrir le fichier : {e}"))
+    launch(file.as_os_str()).map_err(|e| {
+        format!(
+            "{}: {e}",
+            i18n::tr("could not open file", "impossible d'ouvrir le fichier")
+        )
+    })
 }
 
 /// Extensions Windows runs on a double click (or hands to a script host).
@@ -233,36 +265,61 @@ fn launch(target: &std::ffi::OsStr) -> std::io::Result<()> {
     cmd.spawn().map(|_| ())
 }
 
-/// A readable French sentence for the usual git failures.
+/// A readable sentence for the usual git failures.
 pub fn explain(raw: &str) -> Option<&'static str> {
     let has = |s: &str| raw.contains(s);
     if has("non-fast-forward") || has("fetch first") || has("tip of your current branch is behind")
     {
-        Some("Push refusé : le remote a des commits que vous n'avez pas. Faites d'abord un Pull.")
+        Some(i18n::tr(
+            "Push rejected: the remote has commits you don't have. Pull first.",
+            "Push refusé : le remote a des commits que vous n'avez pas. Faites d'abord un Pull.",
+        ))
     } else if has("Not possible to fast-forward") || has("diverging branches") {
-        Some("Pull impossible : les branches ont divergé (une fusion manuelle est nécessaire).")
+        Some(i18n::tr(
+            "Cannot pull: branches have diverged (a manual merge is required).",
+            "Pull impossible : les branches ont divergé (une fusion manuelle est nécessaire).",
+        ))
     } else if has("would be overwritten") {
-        Some("Annulé : vos modifications locales seraient écrasées. Committez-les d'abord.")
+        Some(i18n::tr(
+            "Cancelled: your local changes would be overwritten. Commit them first.",
+            "Annulé : vos modifications locales seraient écrasées. Committez-les d'abord.",
+        ))
     } else if has("Authentication failed")
         || has("could not read Username")
         || has("Permission denied (publickey)")
     {
-        Some(
+        Some(i18n::tr(
+            "Authentication failed: check your Git credential manager or SSH key.",
             "Identifiants refusés : vérifiez votre gestionnaire d'identifiants git ou votre clé SSH.",
-        )
+        ))
     } else if has("No configured push destination")
         || has("does not appear to be a git repository")
         || has("No such remote")
     {
-        Some("Aucun remote « origin » configuré pour ce dépôt.")
+        Some(i18n::tr(
+            "No \"origin\" remote configured for this repository.",
+            "Aucun remote « origin » configuré pour ce dépôt.",
+        ))
     } else if has("has no upstream branch") {
-        Some("Cette branche n'a pas encore de branche distante : utilisez Push pour la publier.")
+        Some(i18n::tr(
+            "This branch has no upstream branch yet: use Push to publish it.",
+            "Cette branche n'a pas encore de branche distante : utilisez Push pour la publier.",
+        ))
     } else if has("Could not resolve host") || has("unable to access") {
-        Some("Réseau injoignable : vérifiez votre connexion.")
+        Some(i18n::tr(
+            "Network unreachable: check your connection.",
+            "Réseau injoignable : vérifiez votre connexion.",
+        ))
     } else if has("already exists") && has("pull request") {
-        Some("Une pull request existe déjà pour cette branche.")
+        Some(i18n::tr(
+            "A pull request already exists for this branch.",
+            "Une pull request existe déjà pour cette branche.",
+        ))
     } else if has("must first push") || has("Head sha can't be blank") {
-        Some("La branche n'est pas sur le remote : faites d'abord un Push.")
+        Some(i18n::tr(
+            "The branch is not on the remote: Push it first.",
+            "La branche n'est pas sur le remote : faites d'abord un Push.",
+        ))
     } else {
         None
     }
@@ -279,9 +336,20 @@ fn exec(mut cmd: Command, program: &str, label: &str) -> Result<String, String> 
     }
     let out = cmd.output().map_err(|e| {
         if program == "gh" {
-            format!("GitHub CLI (gh) introuvable : installez-le (cli.github.com) puis `gh auth login` ({e})")
+            if i18n::is_fr() {
+                format!(
+                    "GitHub CLI (gh) introuvable : installez-le (cli.github.com) puis `gh auth login` ({e})"
+                )
+            } else {
+                format!(
+                    "GitHub CLI (gh) not found: install it (cli.github.com) then run `gh auth login` ({e})"
+                )
+            }
         } else {
-            format!("impossible de lancer {program} : {e}")
+            format!(
+                "{} {program}: {e}",
+                i18n::tr("could not launch", "impossible de lancer")
+            )
         }
     })?;
     // git writes its progress and summaries on stderr.
@@ -293,12 +361,16 @@ fn exec(mut cmd: Command, program: &str, label: &str) -> Result<String, String> 
     let text = text.trim().to_string();
     if out.status.success() {
         Ok(if text.is_empty() {
-            format!("{label} terminé")
+            format!("{label} {}", i18n::tr("finished", "terminé"))
         } else {
             text
         })
     } else if text.is_empty() {
-        Err(format!("{label} a échoué ({})", out.status))
+        Err(format!(
+            "{label} {} ({})",
+            i18n::tr("failed", "a échoué"),
+            out.status
+        ))
     } else {
         Err(text)
     }

@@ -10,6 +10,7 @@ use iced::{Alignment, Color, Element, Fill, Length, Padding};
 
 use crate::app::{App, LIST_ID, Loaded, Message};
 use crate::format;
+use crate::i18n;
 use crate::repo::{HeadState, RefKind};
 use crate::sizes::Divider;
 use crate::theme::{self, alpha};
@@ -150,14 +151,14 @@ fn header_cell<'a>(label: &'a str, width: Length) -> Element<'a, Message> {
 /// right), so that each handle follows the cursor.
 pub fn header(app: &App, cols: &Columns) -> Element<'static, Message> {
     let mut r = row![
-        header_cell("GRAPHE", Length::Fixed(cols.graph)),
+        header_cell(i18n::tr("GRAPH", "GRAPHE"), Length::Fixed(cols.graph)),
         column_handle(app, Divider::Graph),
         header_cell("DESCRIPTION", Fill),
     ]
     .height(Fill)
     .align_y(Alignment::Center);
     for (width, label, divider) in [
-        (cols.author, "AUTEUR", Divider::Author),
+        (cols.author, i18n::tr("AUTHOR", "AUTEUR"), Divider::Author),
         (cols.hash, "COMMIT", Divider::Commit),
         (cols.date, "DATE", Divider::Date),
     ] {
@@ -293,7 +294,10 @@ fn pills(app: &App, loaded: &Loaded, commit: usize, lane_color: Color) -> Vec<Pi
     {
         out.push(Pill {
             plain: true,
-            ..pill("point de départ".to_string(), theme::p().text_muted)
+            ..pill(
+                i18n::tr("fork point", "point de départ").to_string(),
+                theme::p().text_muted,
+            )
         });
     }
     out
@@ -542,13 +546,20 @@ pub fn list<'a>(app: &'a App, loaded: &'a Loaded, cols: &Columns) -> Element<'a,
     let count = app.row_count();
     if count == 0 {
         let empty: Element<'a, Message> = if loaded.data.commits.is_empty() {
-            text("Dépôt vide : aucun commit pour l'instant.")
-                .color(theme::p().text_muted)
-                .into()
+            text(i18n::tr(
+                "Empty repository: no commits yet.",
+                "Dépôt vide : aucun commit pour l'instant.",
+            ))
+            .color(theme::p().text_muted)
+            .into()
         } else {
             column![
-                text("Aucun commit ne correspond à la recherche.").color(theme::p().text_muted),
-                button(text("Effacer la recherche"))
+                text(i18n::tr(
+                    "No commits match your search.",
+                    "Aucun commit ne correspond à la recherche.",
+                ))
+                .color(theme::p().text_muted),
+                button(text(i18n::tr("Clear search", "Effacer la recherche")))
                     .padding(Padding::from([6.0, 12.0]))
                     .style(theme::button_secondary)
                     .on_press(Message::CloseSearch),

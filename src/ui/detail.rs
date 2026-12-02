@@ -15,6 +15,7 @@ use crate::app::{
 };
 use crate::changes::{self, Picked};
 use crate::format;
+use crate::i18n;
 use crate::repo::{DiffLine, FileDiff, FileStatus, LineKind};
 use crate::sizes::Divider;
 use crate::theme;
@@ -64,7 +65,7 @@ fn status_color(status: FileStatus) -> Color {
 /// "+N" and "−N" in two right-aligned columns ("binaire" over both).
 fn stats<'a>(additions: usize, deletions: usize, binary: bool) -> Element<'a, Message> {
     if binary {
-        return text("binaire")
+        return text(i18n::tr("binary", "binaire"))
             .size(12)
             .color(theme::p().text_muted)
             .width(2.0 * STAT_W)
@@ -101,10 +102,13 @@ pub enum DiffIn {
 /// file whose diff is shown is selected.
 fn files_box<'a>(app: &'a App, box_w: f32) -> Element<'a, Message> {
     let Some(detail) = &app.detail else {
-        return text("Calcul des fichiers modifiés…")
-            .size(12)
-            .color(theme::p().text_muted)
-            .into();
+        return text(i18n::tr(
+            "Computing modified files…",
+            "Calcul des fichiers modifiés…",
+        ))
+        .size(12)
+        .color(theme::p().text_muted)
+        .into();
     };
     let detail = match detail {
         Ok(d) => d,
@@ -115,10 +119,15 @@ fn files_box<'a>(app: &'a App, box_w: f32) -> Element<'a, Message> {
         .iter()
         .fold((0, 0), |(a, d), f| (a + f.additions, d + f.deletions));
     let n = detail.files.len();
-    let plural = if n > 1 { "s" } else { "" };
+    let files_title = if i18n::is_fr() {
+        let plural = if n > 1 { "s" } else { "" };
+        format!("{n} fichier{plural} modifié{plural}")
+    } else {
+        format!("{n} modified file{}", if n == 1 { "" } else { "s" })
+    };
     let header = container(
         row![
-            text(format!("{n} fichier{plural} modifié{plural}"))
+            text(files_title)
                 .size(12)
                 .font(theme::SANS_SEMIBOLD)
                 .color(theme::p().text_muted)
@@ -173,11 +182,16 @@ fn files_box<'a>(app: &'a App, box_w: f32) -> Element<'a, Message> {
         );
     }
     if n > MAX_FILES {
+        let more = n - MAX_FILES;
         list = list.push(
             container(
-                text(format!("… et {} autres fichiers", n - MAX_FILES))
-                    .size(12)
-                    .color(theme::p().text_muted),
+                text(if i18n::is_fr() {
+                    format!("… et {more} autres fichiers")
+                } else {
+                    format!("… and {more} more files")
+                })
+                .size(12)
+                .color(theme::p().text_muted),
             )
             .padding(Padding::from([6.0, 12.0])),
         );
@@ -203,14 +217,14 @@ pub fn panel<'a>(app: &'a App, loaded: &'a Loaded, width: f32) -> Element<'a, Me
             .style(theme::button_secondary)
             .on_press(Message::CopyHash),
         if app.copied {
-            "Copié !"
+            i18n::tr("Copied!", "Copié !")
         } else {
-            "Copier le hash"
+            i18n::tr("Copy hash", "Copier le hash")
         },
     );
     let close = tip(
         flat_icon_button("✕", theme::CONTROL_M, Some(Message::CloseDetail)),
-        "Fermer (Échap)",
+        i18n::tr("Close (Esc)", "Fermer (Échap)"),
     );
     let hash_row = row![
         text(&info.short)
@@ -283,7 +297,7 @@ pub fn panel<'a>(app: &'a App, loaded: &'a Loaded, width: f32) -> Element<'a, Me
     let mut parents = row![].spacing(12).align_y(Alignment::Center);
     if info.parents.is_empty() {
         parents = parents.push(
-            text("aucun (commit initial)")
+            text(i18n::tr("none (initial commit)", "aucun (commit initial)"))
                 .size(12)
                 .color(theme::p().text_muted),
         );
@@ -298,13 +312,16 @@ pub fn panel<'a>(app: &'a App, loaded: &'a Loaded, width: f32) -> Element<'a, Me
             .padding(0)
             .style(theme::button_link)
             .on_press(Message::SelectCommit(p)),
-            "Aller au parent",
+            i18n::tr("Go to parent", "Aller au parent"),
         ));
     }
 
     // Plain text: the branch names are not links.
     let branches: Element<'a, Message> = if app.branches.is_empty() {
-        text("aucune").size(12).color(theme::p().text_muted).into()
+        text(i18n::tr("none", "aucune"))
+            .size(12)
+            .color(theme::p().text_muted)
+            .into()
     } else {
         let shown: Vec<&str> = app.branches.iter().take(30).map(String::as_str).collect();
         let more = app.branches.len().saturating_sub(shown.len());
@@ -321,7 +338,7 @@ pub fn panel<'a>(app: &'a App, loaded: &'a Loaded, width: f32) -> Element<'a, Me
     };
 
     let meta = column![
-        meta_row("Auteur", author.into(), 2.0),
+        meta_row(i18n::tr("Author", "Auteur"), author.into(), 2.0),
         meta_row(
             "Date",
             text(format::full_datetime(info.time, info.offset_minutes))
@@ -378,7 +395,7 @@ pub fn diff_sidebar<'a>(app: &'a App, loaded: &'a Loaded, width: f32) -> Element
         return Space::new().into();
     };
     let info = &loaded.data.commits[commit];
-    let back = back_button("Graphe", Message::CloseDiff);
+    let back = back_button(i18n::tr("Graph", "Graphe"), Message::CloseDiff);
     let head = column![
         back,
         column![
@@ -449,7 +466,10 @@ fn diff_header<'a>(app: &'a App, place: DiffIn, width: f32) -> Element<'a, Messa
             .wrapping(Wrapping::None),
     ];
     let path: Element<'a, Message> = match &file.old_path {
-        Some(old) => tip(path, format!("Renommé depuis {old}")),
+        Some(old) => tip(
+            path,
+            format!("{} {old}", i18n::tr("Renamed from", "Renommé depuis")),
+        ),
         None => path.into(),
     };
     let last = detail.files.len().saturating_sub(1);
@@ -463,7 +483,7 @@ fn diff_header<'a>(app: &'a App, place: DiffIn, width: f32) -> Element<'a, Messa
                 theme::CONTROL_M,
                 (i > 0).then(|| Message::SelectFile(i - 1))
             ),
-            "Fichier précédent",
+            i18n::tr("Previous file", "Fichier précédent"),
         ),
         tip(
             flat_icon_button(
@@ -471,7 +491,7 @@ fn diff_header<'a>(app: &'a App, place: DiffIn, width: f32) -> Element<'a, Messa
                 theme::CONTROL_M,
                 (i < last).then(|| Message::SelectFile(i + 1)),
             ),
-            "Fichier suivant",
+            i18n::tr("Next file", "Fichier suivant"),
         ),
     ]
     .spacing(4)
@@ -486,16 +506,22 @@ fn diff_header<'a>(app: &'a App, place: DiffIn, width: f32) -> Element<'a, Messa
         bar = bar.push(
             container(tip(
                 button(
-                    row![icon(Icon::Expand, 14.0), text("Plein écran").size(12)]
-                        .spacing(6)
-                        .height(Fill)
-                        .align_y(Alignment::Center),
+                    row![
+                        icon(Icon::Expand, 14.0),
+                        text(i18n::tr("Full screen", "Plein écran")).size(12)
+                    ]
+                    .spacing(6)
+                    .height(Fill)
+                    .align_y(Alignment::Center),
                 )
                 .height(theme::CONTROL_M)
                 .padding(Padding::from([0.0, 10.0]))
                 .style(theme::button_secondary)
                 .on_press(Message::OpenDiffFull),
-                "Fichiers à gauche, diff à droite. Aussi : double-clic sur le commit ou Entrée",
+                i18n::tr(
+                    "Files on the left, diff on the right. Also: double-click commit or Enter",
+                    "Fichiers à gauche, diff à droite. Aussi : double-clic sur le commit ou Entrée",
+                ),
             ))
             .padding(Padding {
                 left: 8.0,
@@ -737,10 +763,18 @@ fn block_button<'a>(
     if cut || refs.is_empty() {
         return None;
     }
-    let verb = if staged { "Désindexer" } else { "Indexer" };
-    let label = match refs.len() {
-        1 => format!("{verb} cette ligne"),
-        n => format!("{verb} ces {n} lignes"),
+    let label = if i18n::is_fr() {
+        let verb = if staged { "Désindexer" } else { "Indexer" };
+        match refs.len() {
+            1 => format!("{verb} cette ligne"),
+            n => format!("{verb} ces {n} lignes"),
+        }
+    } else {
+        let verb = if staged { "Unstage" } else { "Stage" };
+        match refs.len() {
+            1 => format!("{verb} this line"),
+            n => format!("{verb} these {n} lines"),
+        }
     };
     Some(
         container(
@@ -822,24 +856,44 @@ fn hunk_row<'a>(
     if let Some(p) = pick {
         let refs = block_refs(fd, i);
         let n = refs.as_ref().map_or(0, Vec::len);
-        let lines = if n > 1 {
-            "lignes modifiées"
+        let (label, hint) = if i18n::is_fr() {
+            let lines = if n > 1 {
+                "lignes modifiées"
+            } else {
+                "ligne modifiée"
+            };
+            if p.staged {
+                (
+                    "Désindexer la section",
+                    format!("Retirer maintenant de l'index les {n} {lines} de cette section"),
+                )
+            } else {
+                (
+                    "Indexer la section",
+                    format!("Indexer maintenant les {n} {lines} de cette section"),
+                )
+            }
         } else {
-            "ligne modifiée"
-        };
-        let (label, hint) = if p.staged {
-            (
-                "Désindexer la section",
-                format!("Retirer maintenant de l'index les {n} {lines} de cette section"),
-            )
-        } else {
-            (
-                "Indexer la section",
-                format!("Indexer maintenant les {n} {lines} de cette section"),
-            )
+            let lines = if n == 1 {
+                "changed line"
+            } else {
+                "changed lines"
+            };
+            if p.staged {
+                (
+                    "Unstage hunk",
+                    format!("Unstage {n} {lines} in this hunk now"),
+                )
+            } else {
+                ("Stage hunk", format!("Stage {n} {lines} in this hunk now"))
+            }
         };
         let hint = if refs.is_none() {
-            "Section coupée par la limite d'affichage : indexez le fichier entier".to_string()
+            i18n::tr(
+                "Hunk cut off by display limit: stage the whole file",
+                "Section coupée par la limite d'affichage : indexez le fichier entier",
+            )
+            .to_string()
         } else {
             hint
         };
@@ -927,16 +981,22 @@ fn line_no_width(fd: &FileDiff) -> f32 {
 /// The loaded diff, or the message to show instead.
 fn loaded_diff(app: &App) -> Result<&FileDiff, Element<'_, Message>> {
     match &app.file_diff {
-        None => Err(diff_message("Calcul du diff…", theme::p().text_muted)),
+        None => Err(diff_message(
+            i18n::tr("Computing diff…", "Calcul du diff…"),
+            theme::p().text_muted,
+        )),
         Some(Err(e)) => Err(container(text(e.to_string()).color(theme::p().del))
             .padding(16)
             .into()),
         Some(Ok(fd)) if fd.binary => Err(diff_message(
-            "Fichier binaire : pas de diff texte.",
+            i18n::tr(
+                "Binary file: no text diff.",
+                "Fichier binaire : pas de diff texte.",
+            ),
             theme::p().text_muted,
         )),
         Some(Ok(fd)) if fd.lines.is_empty() => Err(diff_message(
-            "Aucune modification de contenu.",
+            i18n::tr("No content changes.", "Aucune modification de contenu."),
             theme::p().text_muted,
         )),
         Some(Ok(fd)) => Ok(fd),
@@ -1175,7 +1235,14 @@ pub(super) fn file_diff_body<'a>(
         unified_body(fd, pick)
     };
     if fd.truncated || fd.lines.len() > MAX_RENDERED_LINES {
-        column![body, diff_message("… diff tronqué", theme::p().text_muted)].into()
+        column![
+            body,
+            diff_message(
+                i18n::tr("… diff truncated", "… diff tronqué"),
+                theme::p().text_muted
+            )
+        ]
+        .into()
     } else {
         body
     }
@@ -1271,12 +1338,15 @@ pub(super) fn layout_switch(app: &App) -> Element<'_, Message> {
     };
     row![
         tip(
-            choice("Unifié", DiffLayout::Unified),
-            "Lignes l'une sous l'autre"
+            choice(i18n::tr("Unified", "Unifié"), DiffLayout::Unified),
+            i18n::tr("Lines stacked vertically", "Lignes l'une sous l'autre"),
         ),
         tip(
-            choice("Côte à côte", DiffLayout::Split),
-            "Ancien fichier à gauche, nouveau à droite"
+            choice(i18n::tr("Side by side", "Côte à côte"), DiffLayout::Split),
+            i18n::tr(
+                "Old file on the left, new file on the right",
+                "Ancien fichier à gauche, nouveau à droite",
+            ),
         ),
     ]
     .spacing(4)
@@ -1289,7 +1359,10 @@ pub fn diff_pane<'a>(app: &'a App, place: DiffIn, width: f32) -> Element<'a, Mes
     let body: Element<'a, Message> = if app.selected_file.is_some() {
         diff_body(app, place)
     } else {
-        diff_message("Sélectionnez un fichier.", theme::p().text_muted)
+        diff_message(
+            i18n::tr("Select a file.", "Sélectionnez un fichier."),
+            theme::p().text_muted,
+        )
     };
     let split = place == DiffIn::Full && app.diff_layout == DiffLayout::Split;
     let diff = match &app.file_diff {

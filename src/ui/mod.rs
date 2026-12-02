@@ -20,6 +20,7 @@ use iced::{Alignment, Element, Fill, Length, Padding, mouse};
 
 use crate::app::{App, LoadState, Loaded, Message, NoticeAction};
 use crate::format;
+use crate::i18n;
 use crate::remote::RemoteOp;
 use crate::repo::{HeadState, RefInfo, RefKind};
 use crate::sizes::{self, Divider};
@@ -206,7 +207,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let body: Element<'_, Message> = match &app.state {
         LoadState::Loading => centered(
             column![
-                text("Chargement de l'historique…").color(theme::p().text_2),
+                text(i18n::tr("Loading history…", "Chargement de l'historique…"))
+                    .color(theme::p().text_2),
                 text(app.path.to_string_lossy())
                     .size(12)
                     .font(theme::MONO)
@@ -378,7 +380,7 @@ pub(crate) fn back_button<'a>(label: &'a str, msg: Message) -> Element<'a, Messa
         })
         .style(theme::button_item(false))
         .on_press(msg),
-        "Revenir au graphe (Échap)",
+        i18n::tr("Back to graph (Esc)", "Revenir au graphe (Échap)"),
     )
 }
 
@@ -497,13 +499,14 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
 
     if loaded.is_some() {
         let changes_open = app.changes_open;
+        let changes_word = i18n::tr("Changes", "Modifications");
         let label = match app
             .changes
             .as_ref()
             .map_or(0, |c| c.staged.len() + c.unstaged.len())
         {
-            0 => "Modifications".to_string(),
-            n => format!("Modifications ({n})"),
+            0 => changes_word.to_string(),
+            n => format!("{changes_word} ({n})"),
         };
         width += button_w(&label);
         count += 1;
@@ -519,19 +522,23 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
             )
             .style(theme::button_toggle(changes_open)),
             if changes_open {
-                "Revenir au graphe (Échap)"
+                i18n::tr("Back to graph (Esc)", "Revenir au graphe (Échap)")
             } else {
-                "Fichiers modifiés, indexation et commit"
+                i18n::tr(
+                    "Modified files, staging and commit",
+                    "Fichiers modifiés, indexation et commit",
+                )
             },
         ));
 
         // A toggle: shown pressed while the search bar is open.
         let open = app.search.open && !other_screen;
-        let mut search = row![text("Rechercher").wrapping(Wrapping::None)]
+        let search_word = i18n::tr("Search", "Rechercher");
+        let mut search = row![text(search_word).wrapping(Wrapping::None)]
             .spacing(8)
             .height(Fill)
             .align_y(Alignment::Center);
-        width += button_w("Rechercher");
+        width += button_w(search_word);
         if tier == Tier::L {
             search = search.push(
                 text("Ctrl+F")
@@ -550,9 +557,9 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
                 .style(theme::button_toggle(open))
                 .on_press(Message::ToggleSearch),
             if open {
-                "Fermer la recherche (Échap)"
+                i18n::tr("Close search (Esc)", "Fermer la recherche (Échap)")
             } else {
-                "Rechercher (Ctrl+F)"
+                i18n::tr("Search (Ctrl+F)", "Rechercher (Ctrl+F)")
             },
         ));
 
@@ -580,7 +587,7 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
     // A branch that is not on the remote yet: Push publishes it.
     let needs_publish = head_ref.is_some_and(|r| r.upstream.is_none());
     let push_label = if needs_publish {
-        "Publier".to_string()
+        i18n::tr("Publish", "Publier").to_string()
     } else if ahead > 0 {
         format!("Push ↑{ahead}")
     } else {
@@ -604,7 +611,10 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
                 text_button(label, theme::CONTROL_M, msg)
             },
             if busy.is_some() && !running {
-                "Une opération est déjà en cours…"
+                i18n::tr(
+                    "An operation is already in progress…",
+                    "Une opération est déjà en cours…",
+                )
             } else {
                 hint
             },
@@ -618,22 +628,34 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
             RemoteOp::Fetch,
             "Fetch".into(),
             false,
-            "Récupérer les changements du remote (retire les branches supprimées)",
+            i18n::tr(
+                "Fetch changes from remote (prunes deleted branches)",
+                "Récupérer les changements du remote (retire les branches supprimées)",
+            ),
         ))
         .push(sync_button(
             RemoteOp::Pull,
             "Pull".into(),
             false,
-            "Récupérer et avancer la branche courante (sans fusion)",
+            i18n::tr(
+                "Fetch and fast-forward current branch (no merge)",
+                "Récupérer et avancer la branche courante (sans fusion)",
+            ),
         ))
         .push(sync_button(
             RemoteOp::Push,
             push_label,
             ahead > 0 || needs_publish,
             if needs_publish {
-                "Publier la branche courante sur le remote"
+                i18n::tr(
+                    "Publish current branch to remote",
+                    "Publier la branche courante sur le remote",
+                )
             } else {
-                "Pousser les commits de la branche courante"
+                i18n::tr(
+                    "Push commits of current branch",
+                    "Pousser les commits de la branche courante",
+                )
             },
         ));
     let pr_label = if tier == Tier::S {
@@ -649,7 +671,10 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
             theme::CONTROL_M,
             enabled.then_some(Message::OpenPr),
         ),
-        "Créer une pull request GitHub pour la branche courante",
+        i18n::tr(
+            "Create a GitHub pull request for the current branch",
+            "Créer une pull request GitHub pour la branche courante",
+        ),
     ));
     width += 8.0 * (count - 1) as f32;
     (actions.into(), width)
@@ -665,9 +690,9 @@ fn top_bar(app: &App) -> Element<'_, Message> {
             .style(theme::button_item(app.sidebar_open))
             .on_press(Message::ToggleSidebar),
         if app.sidebar_open {
-            "Masquer les branches (Ctrl+B)"
+            i18n::tr("Hide branches (Ctrl+B)", "Masquer les branches (Ctrl+B)")
         } else {
-            "Afficher les branches (Ctrl+B)"
+            i18n::tr("Show branches (Ctrl+B)", "Afficher les branches (Ctrl+B)")
         },
     );
     let (actions, actions_w) = top_actions(app, tier);
@@ -681,7 +706,11 @@ fn top_bar(app: &App) -> Element<'_, Message> {
         let (branch_chars, name_chars) = tier.caps();
         let full = match &l.data.head {
             HeadState::Branch { name, .. } | HeadState::Unborn { name } => name.clone(),
-            HeadState::Detached { target } => format!("détachée {}", l.data.commits[*target].short),
+            HeadState::Detached { target } => format!(
+                "{} {}",
+                i18n::tr("detached", "détachée"),
+                l.data.commits[*target].short
+            ),
         };
         let shown = format::ellipsize(&full, branch_chars).into_owned();
         let name = format::ellipsize(&l.repo_name, name_chars);
@@ -709,7 +738,11 @@ fn top_bar(app: &App) -> Element<'_, Message> {
         });
         identity = identity.push(tip(
             switcher,
-            format!("{} · Changer de projet (Ctrl+O)", l.data.display_path),
+            format!(
+                "{} · {}",
+                l.data.display_path,
+                i18n::tr("Switch project (Ctrl+O)", "Changer de projet (Ctrl+O)")
+            ),
         ));
         // Current branch: a flat button that selects the HEAD commit.
         let head = button(
@@ -728,7 +761,10 @@ fn top_bar(app: &App) -> Element<'_, Message> {
         .padding(Padding::from([0.0, 10.0]))
         .style(theme::button_item(false))
         .on_press_maybe(l.data.head.target().map(Message::SelectCommit));
-        identity = identity.push(tip(head, format!("Aller à HEAD · {full}")));
+        identity = identity.push(tip(
+            head,
+            format!("{} · {full}", i18n::tr("Go to HEAD", "Aller à HEAD")),
+        ));
     }
 
     // The identity takes what the actions leave, and is cut if needed: the
@@ -753,14 +789,14 @@ fn branch_banner<'a>(app: &'a App, loaded: &'a Loaded) -> Option<Element<'a, Mes
     let r = loaded.data.refs.get(h.ref_index)?;
     let color = theme::lane_color(app.color_of(loaded, r.target));
     let banner = row![
-        text("Branche mise en avant :")
+        text(i18n::tr("Highlighted branch:", "Branche mise en avant :"))
             .size(12)
             .color(theme::p().text_2),
         container(text(&r.name).size(11).font(theme::MONO))
             .padding(Padding::from([1.0, 7.0]))
             .style(theme::label(color, false)),
         container(
-            text("autres lignes estompées")
+            text(i18n::tr("other rows dimmed", "autres lignes estompées"))
                 .size(12)
                 .color(theme::p().text_muted)
                 .wrapping(Wrapping::None)
@@ -769,7 +805,7 @@ fn branch_banner<'a>(app: &'a App, loaded: &'a Loaded) -> Option<Element<'a, Mes
         .clip(true),
         tip(
             flat_icon_button("✕", theme::CONTROL_S, Some(Message::ClearHighlight)),
-            "Retirer la mise en avant (Échap)",
+            i18n::tr("Clear highlight (Esc)", "Retirer la mise en avant (Échap)"),
         ),
     ]
     .spacing(8)
@@ -887,18 +923,26 @@ pub(super) fn status_bar<'a>(app: &'a App, loaded: &'a Loaded) -> Element<'a, Me
 
     if app.diff_full && app.selected.is_some() {
         bar = bar.push(small(
-            "↑↓ : fichier · Pg↑/Pg↓ : défiler · Début/Fin · Échap : retour au graphe".into(),
+            i18n::tr(
+                "↑↓: file · PgUp/PgDn: scroll · Home/End · Esc: back to graph",
+                "↑↓ : fichier · Pg↑/Pg↓ : défiler · Début/Fin · Échap : retour au graphe",
+            )
+            .into(),
         ));
     } else if app.search.open && app.search.is_active() {
         let n = app.search.results.as_ref().map_or(0, |r| r.len());
-        bar = bar
-            .push(small(format!(
-                "{n} correspondance{}",
-                if n > 1 { "s" } else { "" }
-            )))
-            .push(small(
-                "Entrée : suivant · Maj+Entrée : précédent · Échap : effacer".into(),
-            ));
+        let matches = if i18n::is_fr() {
+            format!("{n} correspondance{}", if n > 1 { "s" } else { "" })
+        } else {
+            format!("{n} match{}", if n == 1 { "" } else { "es" })
+        };
+        bar = bar.push(small(matches)).push(small(
+            i18n::tr(
+                "Enter: next · Shift+Enter: previous · Esc: clear",
+                "Entrée : suivant · Maj+Entrée : précédent · Échap : effacer",
+            )
+            .into(),
+        ));
     } else if let Some(h) = &app.highlight {
         let name = data.refs.get(h.ref_index).map_or("", |r| r.name.as_str());
         let head = match &data.head {
@@ -907,10 +951,19 @@ pub(super) fn status_bar<'a>(app: &'a App, loaded: &'a Loaded) -> Element<'a, Me
         };
         let n = h.own_commits;
         let s = if n > 1 { "s" } else { "" };
-        let text = match (n, h.merged) {
-            (0, _) => format!("{name} · branche de HEAD"),
-            (_, true) => format!("{name} · {n} commit{s} propre{s} · fusionnée dans {head}"),
-            (_, false) => format!("{name} · {n} commit{s} devant {head}"),
+        let text = if i18n::is_fr() {
+            match (n, h.merged) {
+                (0, _) => format!("{name} · branche de HEAD"),
+                (_, true) => format!("{name} · {n} commit{s} propre{s} · fusionnée dans {head}"),
+                (_, false) => format!("{name} · {n} commit{s} devant {head}"),
+            }
+        } else {
+            let cs = if n == 1 { "" } else { "s" };
+            match (n, h.merged) {
+                (0, _) => format!("{name} · HEAD branch"),
+                (_, true) => format!("{name} · {n} own commit{cs} · merged into {head}"),
+                (_, false) => format!("{name} · {n} commit{cs} ahead of {head}"),
+            }
         };
         bar = bar.push(small(text));
     } else {
@@ -923,19 +976,37 @@ pub(super) fn status_bar<'a>(app: &'a App, loaded: &'a Loaded) -> Element<'a, Me
                 upstream: Some(up),
                 ahead_behind: Some((0, 0)),
                 ..
-            }) => (
-                theme::p().add,
-                format!("à jour avec {}", up.split('/').next().unwrap_or(up)),
-            ),
+            }) => {
+                let remote = up.split('/').next().unwrap_or(up);
+                (
+                    theme::p().add,
+                    if i18n::is_fr() {
+                        format!("à jour avec {remote}")
+                    } else {
+                        format!("up to date with {remote}")
+                    },
+                )
+            }
             Some(RefInfo {
                 upstream: Some(up),
                 ahead_behind: Some((a, b)),
                 ..
-            }) => (theme::p().tag, format!("↑{a} ↓{b} par rapport à {up}")),
-            _ if matches!(data.head, HeadState::Detached { .. }) => {
-                (theme::p().tag, "HEAD détachée".to_string())
-            }
-            _ => (theme::p().text_muted, "pas d'upstream".to_string()),
+            }) => (
+                theme::p().tag,
+                if i18n::is_fr() {
+                    format!("↑{a} ↓{b} par rapport à {up}")
+                } else {
+                    format!("↑{a} ↓{b} vs {up}")
+                },
+            ),
+            _ if matches!(data.head, HeadState::Detached { .. }) => (
+                theme::p().tag,
+                i18n::tr("detached HEAD", "HEAD détachée").to_string(),
+            ),
+            _ => (
+                theme::p().text_muted,
+                i18n::tr("no upstream", "pas d'upstream").to_string(),
+            ),
         };
         bar = bar.push(
             row![
@@ -952,20 +1023,35 @@ pub(super) fn status_bar<'a>(app: &'a App, loaded: &'a Loaded) -> Element<'a, Me
             .align_y(Alignment::Center),
         );
         let count = |k: RefKind| data.refs.iter().filter(|r| r.kind == k).count();
-        let plural = |n: usize, word: &str| format!("{n} {word}{}", if n > 1 { "s" } else { "" });
+        let plural = |n: usize, en_s: &str, en_p: &str, fr_s: &str, fr_p: &str| {
+            if i18n::is_fr() {
+                format!("{n} {}", if n > 1 { fr_p } else { fr_s })
+            } else {
+                format!("{n} {}", if n == 1 { en_s } else { en_p })
+            }
+        };
+        let commits_total = plural(data.commits.len(), "commit", "commits", "commit", "commits");
         let commits = if app.only_current {
-            format!(
-                "{} / {}",
-                loaded.focus.rows.len(),
-                plural(data.commits.len(), "commit")
-            )
+            format!("{} / {commits_total}", loaded.focus.rows.len())
         } else {
-            plural(data.commits.len(), "commit")
+            commits_total
         };
         bar = bar
             .push(small(commits))
-            .push(small(plural(count(RefKind::Local), "branche")))
-            .push(small(plural(count(RefKind::Tag), "tag")));
+            .push(small(plural(
+                count(RefKind::Local),
+                "branch",
+                "branches",
+                "branche",
+                "branches",
+            )))
+            .push(small(plural(
+                count(RefKind::Tag),
+                "tag",
+                "tags",
+                "tag",
+                "tags",
+            )));
     }
     let branch = match &data.head {
         HeadState::Branch { name, .. } | HeadState::Unborn { name } => name.as_str(),
@@ -973,21 +1059,34 @@ pub(super) fn status_bar<'a>(app: &'a App, loaded: &'a Loaded) -> Element<'a, Me
     };
     let toggle = tip_above(
         checkbox(app.only_current)
-            .label("Branche courante seule")
+            .label(i18n::tr("Current branch only", "Branche courante seule"))
             .on_toggle(|_| Message::ToggleOnlyCurrent)
             .size(14)
             .spacing(8)
             .text_size(12)
             .text_wrapping(Wrapping::None)
             .style(theme::checkbox_style),
-        format!(
-            "Masquer les branches qui n'impactent pas {branch} : ni fusionnées dedans, \
-             ni son upstream (Ctrl+H)"
-        ),
+        if i18n::is_fr() {
+            format!(
+                "Masquer les branches qui n'impactent pas {branch} : ni fusionnées dedans, \
+                 ni son upstream (Ctrl+H)"
+            )
+        } else {
+            format!(
+                "Hide branches that don't affect {branch}: neither merged into it \
+                 nor its upstream (Ctrl+H)"
+            )
+        },
     );
     let right = match (app.detail_open, app.selected, &data.head) {
-        (true, Some(s), _) => format!("sélection {}", data.commits[s].short),
-        (_, _, HeadState::Unborn { name }) => format!("HEAD {name} (aucun commit)"),
+        (true, Some(s), _) => format!(
+            "{} {}",
+            i18n::tr("selected", "sélection"),
+            data.commits[s].short
+        ),
+        (_, _, HeadState::Unborn { name }) => {
+            format!("HEAD {name} ({})", i18n::tr("no commits", "aucun commit"))
+        }
         (_, _, head) => head
             .target()
             .map(|t| format!("HEAD {}", data.commits[t].short))
@@ -999,6 +1098,7 @@ pub(super) fn status_bar<'a>(app: &'a App, loaded: &'a Loaded) -> Element<'a, Me
         container(bar).width(Fill).clip(true),
         toggle,
         small(right),
+        lang_picker(app),
         theme_picker(app),
     ]
     .spacing(16)
@@ -1012,13 +1112,39 @@ pub(super) fn status_bar<'a>(app: &'a App, loaded: &'a Loaded) -> Element<'a, Me
         .into()
 }
 
+/// Compact language toggle (`EN` / `FR`) in the status bar and welcome screen.
+pub(crate) fn lang_picker(app: &App) -> Element<'_, Message> {
+    let next = app.lang.toggle();
+    let hint = match next {
+        i18n::Lang::Fr => "Switch to Français",
+        i18n::Lang::En => "Passer en English",
+    };
+    tip_above(
+        button(
+            row![
+                text(app.lang.code())
+                    .size(12)
+                    .font(theme::SANS_SEMIBOLD)
+                    .wrapping(Wrapping::None),
+            ]
+            .height(Fill)
+            .align_y(Alignment::Center),
+        )
+        .height(22)
+        .padding(Padding::from([0.0, 8.0]))
+        .style(theme::dropdown(false))
+        .on_press(Message::SetLang(next)),
+        hint,
+    )
+}
+
 /// Theme button, at the right of the status bar (issue #3): opens the menu
 /// of the themes by group. No tooltip: the menu opens upwards, and a tooltip
 /// would cover it.
 fn theme_picker(app: &App) -> Element<'_, Message> {
     button(
         row![
-            text("Thème")
+            text(i18n::tr("Theme", "Thème"))
                 .size(12)
                 .color(theme::p().text_muted)
                 .wrapping(Wrapping::None),
@@ -1080,16 +1206,16 @@ fn theme_menu(app: &App) -> Element<'_, Message> {
 /// between groups.
 fn theme_groups<'a>(
     app: &'a App,
-    groups: &[(&'static str, &'static [theme::ThemeName])],
+    groups: &[(&'static str, &'static str, &'static [theme::ThemeName])],
 ) -> Element<'a, Message> {
     let mut list = column![].width(THEME_MENU_COL_W);
-    for (i, (title, themes)) in groups.iter().enumerate() {
+    for (i, (title_en, title_fr, themes)) in groups.iter().enumerate() {
         if i > 0 {
             list = list.push(container(hline()).padding(Padding::from([4.0, 4.0])));
         }
         list = list.push(
             container(
-                text(title.to_uppercase())
+                text(i18n::tr(title_en, title_fr).to_uppercase())
                     .size(11)
                     .font(theme::SANS_SEMIBOLD)
                     .color(theme::p().text_muted)
@@ -1231,22 +1357,31 @@ fn remote_notice(app: &App) -> Option<Element<'_, Message>> {
         Some(NoticeAction::Url(url)) => {
             bar = bar
                 .push(action(
-                    "Ouvrir dans le navigateur",
+                    i18n::tr("Open in browser", "Ouvrir dans le navigateur"),
                     Message::OpenUrl(url.clone()),
                 ))
-                .push(action("Copier le lien", Message::CopyText(url.clone())));
+                .push(action(
+                    i18n::tr("Copy link", "Copier le lien"),
+                    Message::CopyText(url.clone()),
+                ));
         }
         Some(NoticeAction::CreatePr) => {
-            bar = bar.push(action("Créer une pull request", Message::OpenPr));
+            bar = bar.push(action(
+                i18n::tr("Create pull request", "Créer une pull request"),
+                Message::OpenPr,
+            ));
         }
         None if !*ok => {
-            bar = bar.push(action("Copier le message", Message::CopyText(msg.clone())));
+            bar = bar.push(action(
+                i18n::tr("Copy message", "Copier le message"),
+                Message::CopyText(msg.clone()),
+            ));
         }
         None => {}
     }
     bar = bar.push(tip(
         flat_icon_button("✕", theme::CONTROL_S, Some(Message::DismissRemote)),
-        "Fermer (Échap)",
+        i18n::tr("Close (Esc)", "Fermer (Échap)"),
     ));
     Some(
         container(bar)
@@ -1262,13 +1397,13 @@ fn remote_notice(app: &App) -> Option<Element<'_, Message>> {
 pub(crate) fn back_bar(title: &str, back: Message) -> Element<'_, Message> {
     container(
         row![
-            back_button("Graphe", back),
+            back_button(i18n::tr("Graph", "Graphe"), back),
             text(title)
                 .size(14)
                 .font(theme::SANS_SEMIBOLD)
                 .wrapping(Wrapping::None),
             Space::new().width(Fill),
-            text("Échap pour revenir")
+            text(i18n::tr("Esc to go back", "Échap pour revenir"))
                 .size(11)
                 .color(theme::p().text_muted)
                 .wrapping(Wrapping::None),

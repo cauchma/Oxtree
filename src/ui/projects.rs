@@ -11,9 +11,10 @@ use iced::{Alignment, Element, Fill, Padding};
 
 use crate::app::{App, Message, OPEN_ID};
 use crate::format;
+use crate::i18n;
 use crate::theme;
 use crate::ui::icons::{Icon, icon};
-use crate::ui::{back_bar, flat_icon_button, hline, primary_button, text_button, tip};
+use crate::ui::{back_bar, flat_icon_button, hline, lang_picker, primary_button, text_button, tip};
 use crate::worktree::WorktreeInfo;
 
 /// Width of the content (less in a narrower window).
@@ -38,13 +39,18 @@ pub fn view<'a>(app: &'a App, failure: Option<&'a str>) -> Element<'a, Message> 
 
     if failure.is_some() {
         col = col.push(
-            text(if app.implicit {
-                "Ouvrir un projet"
-            } else {
-                "Impossible d'ouvrir le dépôt"
-            })
-            .size(18)
-            .font(theme::SANS_SEMIBOLD),
+            row![
+                text(if app.implicit {
+                    i18n::tr("Open a project", "Ouvrir un projet")
+                } else {
+                    i18n::tr("Could not open repository", "Impossible d'ouvrir le dépôt")
+                })
+                .size(18)
+                .font(theme::SANS_SEMIBOLD),
+                Space::new().width(Fill),
+                lang_picker(app),
+            ]
+            .align_y(Alignment::Center),
         );
     }
     // Started from a shortcut: "« . » n'est pas un dépôt" would mean nothing.
@@ -59,16 +65,16 @@ pub fn view<'a>(app: &'a App, failure: Option<&'a str>) -> Element<'a, Message> 
 
     let add = primary_button(
         if app.picking {
-            "Choix du dossier…"
+            i18n::tr("Choosing folder…", "Choix du dossier…")
         } else {
-            "Ajouter un dépôt…"
+            i18n::tr("Add repository…", "Ajouter un dépôt…")
         },
         theme::CONTROL_L,
         (!busy).then_some(Message::PickFolder),
     );
     col = col.push(
         row![
-            section_title("PROJETS"),
+            section_title(i18n::tr("PROJECTS", "PROJETS")),
             text(app.projects.len().to_string())
                 .size(11)
                 .font(theme::SANS_SEMIBOLD)
@@ -76,7 +82,10 @@ pub fn view<'a>(app: &'a App, failure: Option<&'a str>) -> Element<'a, Message> 
             Space::new().width(Fill),
             tip(
                 add,
-                "Choisir le dossier d'un dépôt git : il est ouvert et ajouté à la liste"
+                i18n::tr(
+                    "Choose a Git repository folder: opens it and adds it to the list",
+                    "Choisir le dossier d'un dépôt git : il est ouvert et ajouté à la liste",
+                )
             ),
         ]
         .spacing(8)
@@ -85,10 +94,12 @@ pub fn view<'a>(app: &'a App, failure: Option<&'a str>) -> Element<'a, Message> 
 
     col = col.push(if app.projects.is_empty() {
         container(
-            text(
+            text(i18n::tr(
+                "No projects yet. Every opened repository is added here: \
+                 click \"Add repository…\", or paste a path below.",
                 "Aucun projet pour l'instant. Chaque dépôt ouvert s'ajoute ici : \
                  « Ajouter un dépôt… », ou collez un chemin ci-dessous.",
-            )
+            ))
             .size(13)
             .color(theme::p().text_2),
         )
@@ -114,11 +125,14 @@ pub fn view<'a>(app: &'a App, failure: Option<&'a str>) -> Element<'a, Message> 
     let typed = !app.open_input.trim().is_empty();
     col = col.push(
         column![
-            section_title("OU UN CHEMIN"),
+            section_title(i18n::tr("OR A PATH", "OU UN CHEMIN")),
             row![
                 // 13 px text, 20 px line, 8 px padding: 36 px, like the button.
                 text_input(
-                    "Dossier du dépôt ou un de ses sous-dossiers",
+                    i18n::tr(
+                        "Repository folder or any subfolder",
+                        "Dossier du dépôt ou un de ses sous-dossiers",
+                    ),
                     &app.open_input
                 )
                 .id(OPEN_ID)
@@ -132,9 +146,9 @@ pub fn view<'a>(app: &'a App, failure: Option<&'a str>) -> Element<'a, Message> 
                 .width(Fill),
                 text_button(
                     if app.opening {
-                        "Ouverture…"
+                        i18n::tr("Opening…", "Ouverture…")
                     } else {
-                        "Ouvrir"
+                        i18n::tr("Open", "Ouvrir")
                     },
                     theme::CONTROL_L,
                     (typed && !busy).then_some(Message::OpenRepo),
@@ -143,10 +157,17 @@ pub fn view<'a>(app: &'a App, failure: Option<&'a str>) -> Element<'a, Message> 
             .spacing(8)
             .align_y(Alignment::Center),
             text(if cfg!(windows) {
-                "Dans l'Explorateur, Ctrl+Maj+C copie le chemin d'un dossier. \
-                 Ctrl+O ouvre cet écran depuis le graphe."
+                i18n::tr(
+                    "In File Explorer, Ctrl+Shift+C copies a folder path. \
+                     Ctrl+O opens this screen from the graph.",
+                    "Dans l'Explorateur, Ctrl+Maj+C copie le chemin d'un dossier. \
+                     Ctrl+O ouvre cet écran depuis le graphe.",
+                )
             } else {
-                "Dans un terminal : oxtree CHEMIN. Ctrl+O ouvre cet écran depuis le graphe."
+                i18n::tr(
+                    "From a terminal: oxtree PATH. Ctrl+O opens this screen from the graph.",
+                    "Dans un terminal : oxtree CHEMIN. Ctrl+O ouvre cet écran depuis le graphe.",
+                )
             })
             .size(12)
             .color(theme::p().text_muted),
@@ -173,7 +194,12 @@ pub fn view<'a>(app: &'a App, failure: Option<&'a str>) -> Element<'a, Message> 
     .style(theme::scroll_style)
     .height(Fill);
     if failure.is_none() {
-        column![back_bar("Projets", Message::CloseProjects), hline(), body].into()
+        column![
+            back_bar(i18n::tr("Projects", "Projets"), Message::CloseProjects),
+            hline(),
+            body
+        ]
+        .into()
     } else {
         body.into()
     }
@@ -188,7 +214,11 @@ fn worktrees_section<'a>(app: &'a App, repo_name: &str, card_w: f32) -> Element<
     };
     col = col.push(
         row![
-            section_title_owned(format!("WORKTREES DE {}", repo_name.to_uppercase())),
+            section_title_owned(format!(
+                "{} {}",
+                i18n::tr("WORKTREES OF", "WORKTREES DE"),
+                repo_name.to_uppercase()
+            )),
             text(count)
                 .size(11)
                 .font(theme::SANS_SEMIBOLD)
@@ -206,7 +236,7 @@ fn worktrees_section<'a>(app: &'a App, repo_name: &str, card_w: f32) -> Element<
     }
     col = col.push(match &app.worktrees {
         None => container(
-            text("Lecture des worktrees…")
+            text(i18n::tr("Loading worktrees…", "Lecture des worktrees…"))
                 .size(13)
                 .color(theme::p().text_muted),
         )
@@ -255,11 +285,14 @@ fn worktrees_section<'a>(app: &'a App, repo_name: &str, card_w: f32) -> Element<
     let ready = !app.wt_busy && !app.wt_branch.trim().is_empty() && !app.wt_path.trim().is_empty();
     col = col.push(
         column![
-            section_title("NOUVEAU WORKTREE"),
+            section_title(i18n::tr("NEW WORKTREE", "NOUVEAU WORKTREE")),
             row![
-                label("Branche"),
+                label(i18n::tr("Branch", "Branche")),
                 field(
-                    "existante, ou nouvelle (créée depuis HEAD)",
+                    i18n::tr(
+                        "existing, or new (created from HEAD)",
+                        "existante, ou nouvelle (créée depuis HEAD)",
+                    ),
                     &app.wt_branch,
                     Message::WtBranchChanged
                 ),
@@ -267,9 +300,12 @@ fn worktrees_section<'a>(app: &'a App, repo_name: &str, card_w: f32) -> Element<
             .spacing(8)
             .align_y(Alignment::Center),
             row![
-                label("Dossier"),
+                label(i18n::tr("Folder", "Dossier")),
                 field(
-                    "dossier à créer, à côté du dépôt par défaut",
+                    i18n::tr(
+                        "folder to create, next to the repository by default",
+                        "dossier à créer, à côté du dépôt par défaut",
+                    ),
                     &app.wt_path,
                     Message::WtPathChanged
                 ),
@@ -277,18 +313,20 @@ fn worktrees_section<'a>(app: &'a App, repo_name: &str, card_w: f32) -> Element<
             .spacing(8)
             .align_y(Alignment::Center),
             row![
-                text(
+                text(i18n::tr(
+                    "A worktree is a second working folder for the same repository, on \
+                     another branch: switch tasks without stashing.",
                     "Un worktree est un second dossier de travail du même dépôt, sur une \
-                     autre branche : pas de stash pour passer d'une tâche à l'autre."
-                )
+                     autre branche : pas de stash pour passer d'une tâche à l'autre.",
+                ))
                 .size(12)
                 .color(theme::p().text_muted)
                 .width(Fill),
                 primary_button(
                     if app.wt_busy {
-                        "En cours…"
+                        i18n::tr("Creating…", "En cours…")
                     } else {
-                        "Créer le worktree"
+                        i18n::tr("Create worktree", "Créer le worktree")
                     },
                     theme::CONTROL_L,
                     ready.then_some(Message::CreateWorktree),
@@ -318,30 +356,43 @@ fn worktree_row<'a>(app: &'a App, w: &'a WorktreeInfo, card_w: f32) -> Element<'
     if let (Some(name), Some(asked)) = (&w.name, &app.wt_confirm)
         && name == asked
     {
+        let detached_or_empty =
+            w.head.starts_with("detached") || w.head.starts_with("détachée") || w.head.is_empty();
+        let prompt = if i18n::is_fr() {
+            if detached_or_empty {
+                format!(
+                    "Supprimer {path} ? Le dossier est effacé (fichiers ignorés compris) ; \
+                     les branches restent."
+                )
+            } else {
+                format!(
+                    "Supprimer {path} ? Le dossier est effacé (fichiers ignorés compris) ; \
+                     la branche {} reste.",
+                    w.head
+                )
+            }
+        } else if detached_or_empty {
+            format!(
+                "Delete {path}? The folder will be removed (including ignored files); \
+                 branches are kept."
+            )
+        } else {
+            format!(
+                "Delete {path}? The folder will be removed (including ignored files); \
+                 branch {} is kept.",
+                w.head
+            )
+        };
         return container(
             row![
-                text(if w.head.starts_with("détachée") || w.head.is_empty() {
-                    format!(
-                        "Supprimer {path} ? Le dossier est effacé (fichiers ignorés compris) ; \
-                         les branches restent."
-                    )
-                } else {
-                    format!(
-                        "Supprimer {path} ? Le dossier est effacé (fichiers ignorés compris) ; \
-                         la branche {} reste.",
-                        w.head
-                    )
-                })
-                .size(13)
-                .color(theme::p().text)
-                .width(Fill),
+                text(prompt).size(13).color(theme::p().text).width(Fill),
                 text_button(
-                    "Annuler",
+                    i18n::tr("Cancel", "Annuler"),
                     theme::CONTROL_M,
                     Some(Message::CancelRemoveWorktree)
                 ),
                 text_button(
-                    "Supprimer",
+                    i18n::tr("Delete", "Supprimer"),
                     theme::CONTROL_M,
                     Some(Message::RemoveWorktree(name.clone()))
                 )
@@ -366,16 +417,16 @@ fn worktree_row<'a>(app: &'a App, w: &'a WorktreeInfo, card_w: f32) -> Element<'
         .unwrap_or_default();
     let mut badges: Vec<(&str, iced::Color, bool)> = Vec::new();
     if w.current {
-        badges.push(("ouvert", theme::p().primary, true));
+        badges.push((i18n::tr("open", "ouvert"), theme::p().primary, true));
     }
     if w.name.is_none() {
-        badges.push(("principal", theme::p().text_muted, false));
+        badges.push((i18n::tr("main", "principal"), theme::p().text_muted, false));
     }
     if w.locked {
-        badges.push(("verrouillé", theme::p().tag, false));
+        badges.push((i18n::tr("locked", "verrouillé"), theme::p().tag, false));
     }
     if w.missing {
-        badges.push(("introuvable", theme::p().del, false));
+        badges.push((i18n::tr("missing", "introuvable"), theme::p().del, false));
     }
     let badges_w: f32 = badges
         .iter()
@@ -384,7 +435,7 @@ fn worktree_row<'a>(app: &'a App, w: &'a WorktreeInfo, card_w: f32) -> Element<'
     let text_w = card_w - 2.0 - 2.0 * 12.0 - 4.0 - theme::CONTROL_M - 8.0 - badges_w;
     let fit = |size: f32| (text_w / theme::mono_width(1, size)).floor().max(4.0) as usize;
     let head = if w.missing {
-        "dossier supprimé".to_string()
+        i18n::tr("folder deleted", "dossier supprimé").to_string()
     } else {
         w.head.clone()
     };
@@ -452,11 +503,14 @@ fn worktree_row<'a>(app: &'a App, w: &'a WorktreeInfo, card_w: f32) -> Element<'
         .style(theme::button_item(false))
         .on_press_maybe(msg);
     let hint = if w.current {
-        format!("{path} · worktree ouvert")
+        format!("{path} · {}", i18n::tr("open worktree", "worktree ouvert"))
     } else if w.missing {
-        format!("{path} · dossier introuvable")
+        format!(
+            "{path} · {}",
+            i18n::tr("folder not found", "dossier introuvable")
+        )
     } else {
-        format!("{path} · Ouvrir")
+        format!("{path} · {}", i18n::tr("Open", "Ouvrir"))
     };
     // The main working tree and the open one cannot be deleted from here.
     let remove: Element<'a, Message> = match &w.name {
@@ -473,9 +527,15 @@ fn worktree_row<'a>(app: &'a App, w: &'a WorktreeInfo, card_w: f32) -> Element<'
                 }),
             ),
             if w.missing {
-                "Oublier ce worktree (son dossier n'existe plus)"
+                i18n::tr(
+                    "Forget this worktree (its folder no longer exists)",
+                    "Oublier ce worktree (son dossier n'existe plus)",
+                )
             } else {
-                "Supprimer ce worktree (demande confirmation)"
+                i18n::tr(
+                    "Delete this worktree (asks for confirmation)",
+                    "Supprimer ce worktree (demande confirmation)",
+                )
             },
         ),
         _ => Space::new().width(theme::CONTROL_M).into(),
@@ -509,9 +569,9 @@ fn project_row<'a>(
         .map(|p| format::short_parent(&p.to_string_lossy(), app.home.as_deref()))
         .unwrap_or_default();
     let badge = if current {
-        Some(("ouvert", theme::p().primary, true))
+        Some((i18n::tr("open", "ouvert"), theme::p().primary, true))
     } else if missing {
-        Some(("introuvable", theme::p().del, false))
+        Some((i18n::tr("missing", "introuvable"), theme::p().del, false))
     } else {
         None
     };
@@ -580,9 +640,17 @@ fn project_row<'a>(
         .style(theme::button_item(false))
         .on_press_maybe(msg);
     let hint = if missing {
-        format!("{} · dossier introuvable", path.display())
+        format!(
+            "{} · {}",
+            path.display(),
+            i18n::tr("folder not found", "dossier introuvable")
+        )
     } else if current {
-        format!("{} · projet ouvert", path.display())
+        format!(
+            "{} · {}",
+            path.display(),
+            i18n::tr("open project", "projet ouvert")
+        )
     } else {
         path.display().to_string()
     };
@@ -594,7 +662,10 @@ fn project_row<'a>(
                 theme::CONTROL_M,
                 Some(Message::RemoveProject(path.to_path_buf()))
             ),
-            "Retirer de la liste (le dossier n'est pas touché)",
+            i18n::tr(
+                "Remove from list (folder is untouched)",
+                "Retirer de la liste (le dossier n'est pas touché)",
+            ),
         ),
     ]
     .spacing(4)

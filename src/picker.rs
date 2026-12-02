@@ -7,6 +7,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::i18n;
+
 /// Asks for a folder, starting in `start` when given.
 pub fn pick_folder(title: &str, start: Option<&Path>) -> Result<Option<PathBuf>, String> {
     #[cfg(windows)]
@@ -65,7 +67,11 @@ fn external(title: &str, start: Option<&Path>) -> Result<Option<PathBuf>, String
         }
     }
     Err(failure.unwrap_or_else(|| {
-        "aucun sélecteur de dossier (zenity ou kdialog) : collez le chemin du dépôt".to_string()
+        i18n::tr(
+            "no folder picker found (zenity or kdialog): paste the repository path",
+            "aucun sélecteur de dossier (zenity ou kdialog) : collez le chemin du dépôt",
+        )
+        .to_string()
     }))
 }
 
@@ -77,6 +83,8 @@ mod win {
     use std::ffi::{OsString, c_void};
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use std::path::{Path, PathBuf};
+
+    use crate::i18n;
     use std::ptr::null_mut;
 
     type Hresult = i32;
@@ -238,7 +246,8 @@ mod win {
             Ok(())
         } else {
             Err(format!(
-                "sélecteur de dossier : {what} (0x{:08X})",
+                "{}: {what} (0x{:08X})",
+                crate::i18n::tr("folder picker", "sélecteur de dossier"),
                 hr.cast_unsigned()
             ))
         }
@@ -277,7 +286,8 @@ mod win {
         };
         check(hr, "CoCreateInstance")?;
         // SAFETY: CoCreateInstance returned an IFileOpenDialog.
-        let dialog = unsafe { Com::<DialogVtbl>::new(raw) }.ok_or("dialogue indisponible")?;
+        let dialog = unsafe { Com::<DialogVtbl>::new(raw) }
+            .ok_or_else(|| crate::i18n::tr("dialog unavailable", "dialogue indisponible"))?;
         let vt = dialog.vtbl();
         let mut options = 0;
         // SAFETY: calls on a live IFileOpenDialog with valid arguments.
@@ -315,7 +325,8 @@ mod win {
             check(hr, "Show")?;
             let mut raw_item = null_mut();
             check((vt.get_result)(dialog.0, &mut raw_item), "GetResult")?;
-            let item = Com::<ItemVtbl>::new(raw_item).ok_or("aucun dossier choisi")?;
+            let item = Com::<ItemVtbl>::new(raw_item)
+                .ok_or_else(|| crate::i18n::tr("no folder selected", "aucun dossier choisi"))?;
             let mut name: *mut u16 = null_mut();
             check(
                 (item.vtbl().get_display_name)(item.0, SIGDN_FILESYSPATH, &mut name),

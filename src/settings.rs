@@ -12,11 +12,14 @@ use std::sync::{Mutex, PoisonError};
 
 use iced::Size;
 
+use crate::i18n::{self, Lang};
 use crate::sizes::Sizes;
 use crate::theme::ThemeName;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Settings {
+    /// Interface language (English by default).
+    pub lang: Lang,
     /// Graph: only the commits that impact the current branch.
     pub only_current: bool,
     /// Modifications screen: files as a folder tree rather than a list.
@@ -73,7 +76,13 @@ pub fn ticket() -> u64 {
 /// Writes the settings of this user. Saves run on background threads: one
 /// at a time, and an older one (smaller `ticket`) never overwrites a newer.
 pub fn save(settings: &Settings, ticket: u64) -> Result<(), String> {
-    let p = path().ok_or("dossier de configuration introuvable (APPDATA / HOME)")?;
+    let p = path().ok_or_else(|| {
+        i18n::tr(
+            "configuration folder not found (APPDATA / HOME)",
+            "dossier de configuration introuvable (APPDATA / HOME)",
+        )
+        .to_string()
+    })?;
     let mut written = WRITTEN.lock().unwrap_or_else(PoisonError::into_inner);
     if ticket < *written {
         return Ok(());
@@ -110,6 +119,7 @@ fn parse(text: &str) -> Settings {
         };
         let value = value.trim();
         match key.trim() {
+            "lang" => s.lang = Lang::from_key(value).unwrap_or_default(),
             "only_current_branch" => s.only_current = flag(value),
             "changes_view" => s.changes_tree = value == "tree",
             "diff_layout" => s.diff_split = value == "split",
@@ -176,9 +186,10 @@ fn set_size(sizes: &mut Sizes, name: &str, value: &str) {
 
 fn render(s: &Settings) -> String {
     let mut out = format!(
-        "# Réglages d'Oxtree (modifiés depuis l'application)\nonly_current_branch = {}\n\
+        "# Oxtree settings (managed by the application)\nlang = {}\nonly_current_branch = {}\n\
          changes_view = {}\ntheme = {}\ndiff_layout = {}\nconflicts_view = {}\n\
          sidebar = {}\nonly_origin_branches = {}\nwindow_maximized = {}\n",
+        s.lang.key(),
         s.only_current,
         if s.changes_tree { "tree" } else { "list" },
         s.theme.key(),
@@ -230,6 +241,9 @@ mod tests {
         assert!(parse("project = ").projects.is_empty());
         assert_eq!(parse("theme = light").theme, ThemeName::Light);
         assert_eq!(parse("theme = sépia").theme, ThemeName::Classic);
+        assert_eq!(parse("lang = fr").lang, Lang::Fr);
+        assert_eq!(parse("lang = en").lang, Lang::En);
+        assert_eq!(parse("lang = unknown").lang, Lang::En);
         assert_eq!(parse("window = 10x").window, None);
         assert_eq!(parse("window = 0x500").window, None);
         assert_eq!(parse("size.detail = -3").sizes, Sizes::default());
@@ -244,6 +258,7 @@ mod tests {
             "old key read, duplicates dropped"
         );
         let full = Settings {
+            lang: Lang::Fr,
             only_current: true,
             changes_tree: true,
             theme: ThemeName::HighContrast,
