@@ -2,7 +2,7 @@
 
 Application desktop **Linux et Windows** en Rust qui affiche l'historique d'un dépôt Git sous forme de graphe, avec **commit, staging partiel, résolution de conflits, worktrees, fetch, pull, push et pull request** — sans aucune écriture ni requête réseau en arrière-plan (tout s'exécute uniquement sur clic).
 
-Interface : [iced](https://iced.rs) 0.14 · Lecture Git : [git2](https://crates.io/crates/git2) 0.21 · Licence : **GNU GPLv3** ([LICENSE](LICENSE)) · Site : [cauchma.github.io/Oxtree](https://cauchma.github.io/Oxtree/)
+Interface : [iced](https://iced.rs) 0.14 · Lecture Git : [git2](https://crates.io/crates/git2) 0.21 · Licence : **GNU GPLv3** ([LICENSE](LICENSE)) · Site : [oxtree.org](https://oxtree.org)
 
 ![Graphe des commits](site/assets/screenshots/graph-main.png)
 

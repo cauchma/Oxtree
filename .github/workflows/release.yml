@@ -173,7 +173,7 @@ jobs:
           Architecture: amd64
           Installed-Size: ${INSTALLED_KB}
           Maintainer: cauchma <301998336+cauchma@users.noreply.github.com>
-          Homepage: https://cauchma.github.io/Oxtree/
+          Homepage: https://oxtree.org
           Depends: libc6 (>= 2.35), libgcc-s1, libxkbcommon0, libxkbcommon-x11-0, git
           Recommends: mesa-vulkan-drivers
           Description: Native Rust Git client with history graph
