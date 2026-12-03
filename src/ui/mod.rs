@@ -498,32 +498,70 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
     if loaded.is_some() {
         let changes_open = app.changes_open;
         let changes_word = i18n::tr("Changes", "Modifications");
-        // Distinct files, counted when the status is read.
-        let label = match app.change_count.map_or(0, |c| c.files) {
-            0 => changes_word.to_string(),
-            n => format!("{changes_word} ({n})"),
-        };
-        width += button_w(&label);
+        // Counted when the status is read (`App::change_count`): none before
+        // the first read, after a failed one (bare repository…) or at 0.
+        let counted = app.change_count.filter(|c| c.files > 0);
+        let mut content = row![
+            icon(Icon::Changes, 14.0),
+            text(changes_word)
+                .size(13)
+                .font(theme::SANS)
+                .wrapping(Wrapping::None)
+        ]
+        .spacing(8)
+        .height(Fill)
+        .align_y(Alignment::Center);
+        if let Some(c) = counted {
+            content = content.push(
+                container(
+                    text(format::badge_count(c.files))
+                        .size(theme::BADGE_TEXT)
+                        .font(theme::MONO_BOLD)
+                        .wrapping(Wrapping::None),
+                )
+                .height(theme::BADGE_H)
+                .padding(Padding::from([0.0, 5.0]))
+                .center_y(theme::BADGE_H)
+                .style(theme::count_badge(c.conflicts > 0)),
+            );
+        }
+        // Icon, label and the widest badge ("99+"), always: the bar does
+        // not move when the count appears or grows.
+        let badge_w = label_w("99+", theme::BADGE_TEXT) + 10.0;
+        width += 14.0 + 8.0 + button_w(changes_word) + 8.0 + badge_w;
         count += 1;
+        let hint = if changes_open {
+            i18n::tr("Back to graph (Esc)", "Revenir au graphe (Échap)")
+        } else {
+            i18n::tr(
+                "Modified files, staging and commit (Ctrl+Shift+G)",
+                "Fichiers modifiés, indexation et commit (Ctrl+Maj+G)",
+            )
+        };
+        let hint = match counted.map_or(0, |c| c.conflicts) {
+            0 => hint.to_string(),
+            n => format!(
+                "{hint} · {}",
+                format::plural(
+                    n,
+                    "conflicted file",
+                    "conflicted files",
+                    "fichier en conflit",
+                    "fichiers en conflit"
+                )
+            ),
+        };
         actions = actions.push(tip(
-            text_button(
-                label,
-                theme::CONTROL_M,
-                Some(if changes_open {
+            button(content)
+                .height(theme::CONTROL_M)
+                .padding(Padding::from([0.0, 12.0]))
+                .style(theme::button_toggle(changes_open))
+                .on_press(if changes_open {
                     Message::CloseChanges
                 } else {
                     Message::OpenChanges
                 }),
-            )
-            .style(theme::button_toggle(changes_open)),
-            if changes_open {
-                i18n::tr("Back to graph (Esc)", "Revenir au graphe (Échap)")
-            } else {
-                i18n::tr(
-                    "Modified files, staging and commit",
-                    "Fichiers modifiés, indexation et commit",
-                )
-            },
+            hint,
         ));
 
         // A toggle: shown pressed while the search bar is open.

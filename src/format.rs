@@ -21,6 +21,11 @@ pub fn plural(n: usize, en_s: &str, en_p: &str, fr_s: &str, fr_p: &str) -> Strin
     }
 }
 
+/// Text of a count badge: the number, "99+" past 99.
+pub fn badge_count(n: usize) -> String {
+    if n > 99 { "99+".into() } else { n.to_string() }
+}
+
 /// Civil date (year, month 1-12, day 1-31) from days since 1970-01-01.
 /// Algorithm by Howard Hinnant (public domain).
 pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
@@ -249,6 +254,14 @@ pub fn short_parent(parent: &str, home: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn badge_counts_stop_at_99() {
+        assert_eq!(badge_count(1), "1");
+        assert_eq!(badge_count(99), "99");
+        assert_eq!(badge_count(100), "99+");
+        assert_eq!(badge_count(12_345), "99+");
+    }
 
     #[test]
     fn native_paths() {

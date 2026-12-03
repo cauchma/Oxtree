@@ -1237,6 +1237,71 @@ pub fn label(color: Color, filled: bool) -> impl Fn(&Theme) -> container::Style 
     }
 }
 
+/// Relative luminance of a colour (WCAG 2), alpha ignored.
+pub fn luminance(c: Color) -> f32 {
+    let lin = |v: f32| {
+        if v <= 0.040_45 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
+}
+
+/// WCAG 2 contrast ratio of two colours, from 1 to 21.
+pub fn contrast(a: Color, b: Color) -> f32 {
+    let (la, lb) = (luminance(a), luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+/// Least contrast of the count badge text (WCAG AA, normal text).
+pub const BADGE_CONTRAST: f32 = 4.5;
+/// Height (and least width) of the count badge.
+pub const BADGE_H: f32 = 16.0;
+/// Text size of the count badge.
+pub const BADGE_TEXT: f32 = 11.0;
+
+/// Count badge colours (background, text) in `pal`: amber `tag`, or red
+/// `del` when files are conflicted, under `primary_text`. A background too
+/// close to the text is moved away from it (towards white under a dark
+/// text, black under a light one) just enough to reach `BADGE_CONTRAST`;
+/// only Monokai's `del` needs it (see docs/DECISIONS.md).
+pub fn badge_colors(pal: &Palette, conflict: bool) -> (Color, Color) {
+    let fg = pal.primary_text;
+    let bg = if conflict { pal.del } else { pal.tag };
+    if contrast(bg, fg) >= BADGE_CONTRAST {
+        return (bg, fg);
+    }
+    let away = if luminance(fg) < 0.5 {
+        Color::WHITE
+    } else {
+        Color::BLACK
+    };
+    let bg = (1..=20)
+        .map(|i| mix(bg, away, i as f32 * 0.05))
+        .find(|c| contrast(*c, fg) >= BADGE_CONTRAST)
+        .unwrap_or(away);
+    (bg, fg)
+}
+
+/// Count badge (changed files of the "Changes" button): amber, red when
+/// files are conflicted.
+pub fn count_badge(conflict: bool) -> impl Fn(&Theme) -> container::Style {
+    move |_| {
+        let (bg, fg) = badge_colors(p(), conflict);
+        container::Style {
+            background: Some(bg.into()),
+            border: Border {
+                radius: LABEL_RADIUS.into(),
+                ..Border::default()
+            },
+            text_color: Some(fg),
+            ..container::Style::default()
+        }
+    }
+}
+
 pub fn divider(_: &Theme) -> container::Style {
     container::Style {
         background: Some(p().border.into()),
@@ -1699,6 +1764,31 @@ mod tests {
             .flat_map(|(_, _, g)| g.iter().copied())
             .collect();
         assert_eq!(flat, ThemeName::ALL);
+    }
+
+    #[test]
+    fn contrast_matches_wcag() {
+        assert!((contrast(Color::BLACK, Color::WHITE) - 21.0).abs() < 0.01);
+        assert!((contrast(rgb(0x77_7777), rgb(0xFF_FFFF)) - 4.48).abs() < 0.01);
+    }
+
+    #[test]
+    fn badge_text_is_readable_in_every_theme() {
+        for t in ThemeName::ALL {
+            let pal = t.palette();
+            // The amber badge keeps the palette's own colours.
+            let ratio = contrast(pal.primary_text, pal.tag);
+            assert!(ratio >= BADGE_CONTRAST, "{t}: tag {ratio:.2}");
+            assert_eq!(badge_colors(pal, false), (pal.tag, pal.primary_text));
+            let (bg, fg) = badge_colors(pal, true);
+            let ratio = contrast(bg, fg);
+            assert!(ratio >= BADGE_CONTRAST, "{t}: conflict {ratio:.2}");
+            // `del` is adjusted only where it is too close to the text:
+            // Monokai's pink (4.38:1).
+            let raw = contrast(pal.primary_text, pal.del) >= BADGE_CONTRAST;
+            assert_eq!(raw, bg == pal.del, "{t}");
+            assert_eq!(raw, t != ThemeName::Monokai, "{t}");
+        }
     }
 
     #[test]

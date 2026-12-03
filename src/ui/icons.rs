@@ -48,6 +48,9 @@ pub enum Icon {
     Plus,
     /// "−": unstage.
     Minus,
+    /// A page with a "+" over a "−": the working tree changes (the
+    /// "Changes" button).
+    Changes,
 }
 
 /// Icon of a file of the changed files list, by type (issue #13): one hue
@@ -227,6 +230,21 @@ impl<Message> canvas::Program<Message> for Icon {
                 if matches!(self, Icon::Plus) {
                     frame.stroke(&Path::line(p(12.0, 5.0), p(12.0, 19.0)), stroke(c, 1.8));
                 }
+            }
+            Icon::Changes => {
+                let c = theme::p().text_2;
+                let page = Path::new(|b| {
+                    b.move_to(p(5.0, 3.0));
+                    b.line_to(p(14.0, 3.0));
+                    b.line_to(p(19.0, 8.0));
+                    b.line_to(p(19.0, 21.0));
+                    b.line_to(p(5.0, 21.0));
+                    b.close();
+                });
+                frame.stroke(&page, stroke(c, 1.8));
+                frame.stroke(&Path::line(p(9.0, 10.0), p(15.0, 10.0)), stroke(c, 1.8));
+                frame.stroke(&Path::line(p(12.0, 7.0), p(12.0, 13.0)), stroke(c, 1.8));
+                frame.stroke(&Path::line(p(9.0, 17.0), p(15.0, 17.0)), stroke(c, 1.8));
             }
             Icon::Back => {
                 let c = theme::p().text_2;
