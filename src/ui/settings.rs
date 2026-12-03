@@ -3,8 +3,9 @@
 //! twin (status bar, sidebar, diff and conflict screens): one value, one
 //! logic. It opens over the current screen and goes back to it.
 
+use iced::alignment::Horizontal;
 use iced::widget::text::Wrapping;
-use iced::widget::{Space, button, checkbox, column, container, row, scrollable, text};
+use iced::widget::{button, checkbox, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Fill, Padding};
 
 use crate::app::{App, ConflictsView, DiffLayout, LoadState, Message};
@@ -16,10 +17,21 @@ use crate::ui::icons::{Icon, icon};
 use crate::ui::{back_bar_to, back_button_hint, hline, text_button, theme_item, tip};
 
 /// Widest the card gets (px); narrower windows get the window.
-const CARD_MAX_W: f32 = 640.0;
+const CARD_MAX_W: f32 = 720.0;
+/// Inset of every row and section title: the clickable rows (buttons whose
+/// hover fills it) and the plain rows share the same edges.
+const ROW_PAD: Padding = Padding {
+    top: 12.0,
+    right: 8.0,
+    bottom: 12.0,
+    left: 8.0,
+};
+/// Control column, right-aligned: every control ends on the same edge and
+/// every caption wraps at the same width.
+const CONTROL_W: f32 = 260.0;
 
 pub(crate) fn view(app: &App) -> Element<'_, Message> {
-    let mut card = column![appearance(app), display(app)].spacing(24);
+    let mut card = column![appearance(app), display(app)].spacing(32);
     // EDITOR / ÉDITEUR (T-012): its section goes here, between DISPLAY and
     // ABOUT, built like the others (`section` + `setting`).
     card = card.push(about());
@@ -101,18 +113,37 @@ fn save_error(e: &str) -> Element<'_, Message> {
 }
 
 /// A titled group of settings: the title as in the sidebar (11 px capitals,
-/// semibold, muted), then the rows 12 px apart.
+/// semibold, muted) on the rows' left edge, then the rows, a hairline
+/// between two.
 fn section<'a>(
     en: &'static str,
     fr: &'static str,
     rows: Vec<Element<'a, Message>>,
 ) -> Element<'a, Message> {
-    let title = text(i18n::tr(en, fr).to_uppercase())
-        .size(11)
-        .font(theme::SANS_SEMIBOLD)
-        .color(theme::p().text_muted)
-        .wrapping(Wrapping::None);
-    column![title, column(rows).spacing(12)].spacing(12).into()
+    let title = container(
+        text(i18n::tr(en, fr).to_uppercase())
+            .size(11)
+            .font(theme::SANS_SEMIBOLD)
+            .color(theme::p().text_muted)
+            .wrapping(Wrapping::None),
+    )
+    .padding(Padding::from([0.0, ROW_PAD.left]));
+    let mut list = column![];
+    for (i, r) in rows.into_iter().enumerate() {
+        if i > 0 {
+            list = list.push(hline());
+        }
+        list = list.push(r);
+    }
+    column![title, list].spacing(8).into()
+}
+
+/// The control of a row, in the right-aligned control column.
+fn control<'a>(c: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    container(c)
+        .width(CONTROL_W)
+        .align_x(Horizontal::Right)
+        .into()
 }
 
 /// Label (13 px), an optional shortcut after it (mono 11 px, muted) and a
@@ -143,10 +174,14 @@ fn setting<'a>(
     help: &'a str,
     control: impl Into<Element<'a, Message>>,
 ) -> Element<'a, Message> {
-    row![caption(label, None, help), control.into()]
-        .spacing(16)
-        .align_y(Alignment::Center)
-        .into()
+    container(
+        row![caption(label, None, help), self::control(control)]
+            .spacing(24)
+            .align_y(Alignment::Center),
+    )
+    .width(Fill)
+    .padding(ROW_PAD)
+    .into()
 }
 
 /// An on / off setting: the whole row is clickable, the box on the right;
@@ -162,16 +197,18 @@ fn switch<'a>(
     button(
         row![
             caption(label, shortcut, help),
-            checkbox(on)
-                .on_toggle(move |_| toggled.clone())
-                .size(14)
-                .style(theme::checkbox_style),
+            control(
+                checkbox(on)
+                    .on_toggle(move |_| toggled.clone())
+                    .size(14)
+                    .style(theme::checkbox_style),
+            ),
         ]
-        .spacing(16)
+        .spacing(24)
         .align_y(Alignment::Center),
     )
     .width(Fill)
-    .padding(Padding::from([4.0, 8.0]))
+    .padding(ROW_PAD)
     .style(theme::button_item(false))
     .on_press(msg)
     .into()
@@ -196,18 +233,22 @@ fn segments<'a>(a: (&'a str, bool, Message), b: (&'a str, bool, Message)) -> Ele
 }
 
 fn appearance(app: &App) -> Element<'_, Message> {
-    let theme_row = column![
-        setting(
-            i18n::tr("Theme", "Thème"),
-            i18n::tr(
-                "Colours of the whole interface, graph included.",
-                "Couleurs de toute l'interface, graphe compris.",
+    let theme_row = container(
+        column![
+            caption(
+                i18n::tr("Theme", "Thème"),
+                None,
+                i18n::tr(
+                    "Colours of the whole interface, graph included.",
+                    "Couleurs de toute l'interface, graphe compris.",
+                ),
             ),
-            Space::new(),
-        ),
-        theme_grid(app),
-    ]
-    .spacing(8);
+            theme_grid(app),
+        ]
+        .spacing(12),
+    )
+    .width(Fill)
+    .padding(ROW_PAD);
     section(
         "Appearance",
         "Apparence",
@@ -244,9 +285,9 @@ fn theme_grid(app: &App) -> Element<'_, Message> {
         }
         Element::from(list)
     };
-    let mut grid = column![].spacing(12);
+    let mut grid = column![].spacing(16);
     for pair in theme::ThemeName::GROUPS.chunks(2) {
-        let mut line = row![].spacing(12);
+        let mut line = row![].spacing(16);
         for group in pair {
             line = line.push(family(group));
         }
@@ -390,7 +431,8 @@ fn about<'a>() -> Element<'a, Message> {
         text(path_text.clone())
             .size(12)
             .font(theme::MONO)
-            .color(theme::p().text_muted),
+            .color(theme::p().text_muted)
+            .wrapping(Wrapping::WordOrGlyph),
     ]
     .spacing(4)
     .width(Fill);
@@ -415,17 +457,27 @@ fn about<'a>() -> Element<'a, Message> {
                     .font(theme::MONO)
                     .wrapping(Wrapping::None),
             ),
-            row![
-                path,
-                copy,
-                text_button(
-                    i18n::tr("Open folder", "Ouvrir le dossier"),
-                    theme::CONTROL_M,
-                    file.is_some().then_some(Message::OpenSettingsFolder),
-                ),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center)
+            container(
+                row![
+                    path,
+                    control(
+                        row![
+                            copy,
+                            text_button(
+                                i18n::tr("Open folder", "Ouvrir le dossier"),
+                                theme::CONTROL_M,
+                                file.is_some().then_some(Message::OpenSettingsFolder),
+                            ),
+                        ]
+                        .spacing(8)
+                        .align_y(Alignment::Center),
+                    ),
+                ]
+                .spacing(24)
+                .align_y(Alignment::Center),
+            )
+            .width(Fill)
+            .padding(ROW_PAD)
             .into(),
         ],
     )

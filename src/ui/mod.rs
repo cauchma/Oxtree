@@ -745,14 +745,15 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
         ),
     ));
     // Settings, last and never hidden (any tier, with or without a
-    // repository), after the same separator. Room for T-012's editor
-    // choice is on that screen, not here.
-    actions = actions.push(bar_separator()).push(tip(
+    // repository): a square bordered button like its neighbours, 8 px after
+    // Pull request (a flat icon behind a separator looked detached). Room
+    // for T-012's editor choice is on that screen, not here.
+    actions = actions.push(tip(
         button(container(icon(Icon::Gear, 16.0)).center(Fill))
             .width(theme::CONTROL_M)
             .height(theme::CONTROL_M)
             .padding(0)
-            .style(theme::button_item(app.settings_open))
+            .style(theme::button_toggle(app.settings_open))
             .on_press(Message::ToggleSettings),
         if app.settings_open {
             i18n::tr("Close settings (Esc)", "Fermer les réglages (Échap)")
@@ -760,8 +761,8 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
             i18n::tr("Settings (Ctrl+,)", "Réglages (Ctrl+,)")
         },
     ));
-    width += BAR_SEPARATOR_W + theme::CONTROL_M;
-    count += 2;
+    width += theme::CONTROL_M;
+    count += 1;
     width += 8.0 * (count - 1) as f32;
     (actions.into(), width)
 }
@@ -1584,9 +1585,8 @@ mod tests {
             + button_w("Publier")
             + 1.0
             + button_w("PR")
-            + BAR_SEPARATOR_W
             + theme::CONTROL_M
-            + 8.0 * 7.0;
+            + 8.0 * 6.0;
         1060.0 - 2.0 * theme::PAD_X - theme::CONTROL_M - 18.0 - 3.0 * 12.0 - actions
     }
 
