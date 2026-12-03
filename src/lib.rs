@@ -1,6 +1,7 @@
 //! Oxtree library modules shared by the `oxtree` binary and auxiliary examples.
 
 pub mod app;
+pub mod branch;
 pub mod changes;
 mod format;
 pub mod graph;
