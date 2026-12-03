@@ -539,6 +539,8 @@ pub enum Message {
     RemoveProject(PathBuf),
     OpenChanges,
     CloseChanges,
+    /// Ctrl+Shift+G: opens the Modifications screen, or closes it.
+    ToggleChanges,
     /// Status of the working tree (the folder it was read from).
     ChangesLoaded(PathBuf, Arc<Result<Changes, RepoError>>),
     ChangeSelect(String, bool),
@@ -953,6 +955,10 @@ impl App {
                     Key::Character("b") if modifiers.command() => Some(Message::ToggleSidebar),
                     Key::Character("h") if modifiers.command() => Some(Message::ToggleOnlyCurrent),
                     Key::Character("r") if modifiers.command() => Some(Message::Reload),
+                    // With Shift, the key may come as "G" (VS Code's shortcut).
+                    Key::Character("g" | "G") if modifiers.command() && modifiers.shift() => {
+                        Some(Message::ToggleChanges)
+                    }
                     Key::Named(Named::F5) => Some(Message::Reload),
                     _ if status == event::Status::Ignored => Some(Message::Key(key, modifiers)),
                     _ => None,
@@ -1285,6 +1291,7 @@ impl App {
             | Message::OpenProjects
             | Message::ToggleSidebar
             | Message::ToggleOnlyCurrent
+            | Message::ToggleChanges
             | Message::Reload => true,
             _ => false,
         };
@@ -1805,6 +1812,10 @@ impl App {
                 self.changes_open = false;
                 Task::none()
             }
+            // As the button of the top bar, shown once a repository is open.
+            Message::ToggleChanges if self.loaded().is_none() => Task::none(),
+            Message::ToggleChanges if self.changes_open => self.update(Message::CloseChanges),
+            Message::ToggleChanges => self.update(Message::OpenChanges),
             Message::ChangesLoaded(asked, result) => {
                 let next = if self.changes_read.finish() {
                     self.read_changes()
