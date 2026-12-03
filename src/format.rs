@@ -21,9 +21,15 @@ pub fn plural(n: usize, en_s: &str, en_p: &str, fr_s: &str, fr_p: &str) -> Strin
     }
 }
 
-/// Text of a count badge: the number, "99+" past 99.
-pub fn badge_count(n: usize) -> String {
-    if n > 99 { "99+".into() } else { n.to_string() }
+/// Text of a count badge: the number, "99+" past 99, after a "!" when it
+/// calls for attention (conflicts: not told by the colour alone).
+pub(crate) fn badge_count(n: usize, alert: bool) -> String {
+    let mark = if alert { "!" } else { "" };
+    if n > 99 {
+        format!("{mark}99+")
+    } else {
+        format!("{mark}{n}")
+    }
 }
 
 /// Civil date (year, month 1-12, day 1-31) from days since 1970-01-01.
@@ -257,10 +263,12 @@ mod tests {
 
     #[test]
     fn badge_counts_stop_at_99() {
-        assert_eq!(badge_count(1), "1");
-        assert_eq!(badge_count(99), "99");
-        assert_eq!(badge_count(100), "99+");
-        assert_eq!(badge_count(12_345), "99+");
+        assert_eq!(badge_count(1, false), "1");
+        assert_eq!(badge_count(99, false), "99");
+        assert_eq!(badge_count(100, false), "99+");
+        assert_eq!(badge_count(12_345, false), "99+");
+        assert_eq!(badge_count(3, true), "!3");
+        assert_eq!(badge_count(128, true), "!99+");
     }
 
     #[test]

@@ -1238,7 +1238,7 @@ pub fn label(color: Color, filled: bool) -> impl Fn(&Theme) -> container::Style 
 }
 
 /// Relative luminance of a colour (WCAG 2), alpha ignored.
-pub fn luminance(c: Color) -> f32 {
+pub(crate) fn luminance(c: Color) -> f32 {
     let lin = |v: f32| {
         if v <= 0.040_45 {
             v / 12.92
@@ -1250,24 +1250,24 @@ pub fn luminance(c: Color) -> f32 {
 }
 
 /// WCAG 2 contrast ratio of two colours, from 1 to 21.
-pub fn contrast(a: Color, b: Color) -> f32 {
+pub(crate) fn contrast(a: Color, b: Color) -> f32 {
     let (la, lb) = (luminance(a), luminance(b));
     (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
 }
 
 /// Least contrast of the count badge text (WCAG AA, normal text).
-pub const BADGE_CONTRAST: f32 = 4.5;
+pub(crate) const BADGE_CONTRAST: f32 = 4.5;
 /// Height (and least width) of the count badge.
-pub const BADGE_H: f32 = 16.0;
+pub(crate) const BADGE_H: f32 = 16.0;
 /// Text size of the count badge.
-pub const BADGE_TEXT: f32 = 11.0;
+pub(crate) const BADGE_TEXT: f32 = 11.0;
 
 /// Count badge colours (background, text) in `pal`: amber `tag`, or red
 /// `del` when files are conflicted, under `primary_text`. A background too
 /// close to the text is moved away from it (towards white under a dark
 /// text, black under a light one) just enough to reach `BADGE_CONTRAST`;
 /// only Monokai's `del` needs it (see docs/DECISIONS.md).
-pub fn badge_colors(pal: &Palette, conflict: bool) -> (Color, Color) {
+pub(crate) fn badge_colors(pal: &Palette, conflict: bool) -> (Color, Color) {
     let fg = pal.primary_text;
     let bg = if conflict { pal.del } else { pal.tag };
     if contrast(bg, fg) >= BADGE_CONTRAST {
@@ -1287,7 +1287,7 @@ pub fn badge_colors(pal: &Palette, conflict: bool) -> (Color, Color) {
 
 /// Count badge (changed files of the "Changes" button): amber, red when
 /// files are conflicted.
-pub fn count_badge(conflict: bool) -> impl Fn(&Theme) -> container::Style {
+pub(crate) fn count_badge(conflict: bool) -> impl Fn(&Theme) -> container::Style {
     move |_| {
         let (bg, fg) = badge_colors(p(), conflict);
         container::Style {

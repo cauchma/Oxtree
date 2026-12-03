@@ -514,7 +514,7 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
         if let Some(c) = counted {
             content = content.push(
                 container(
-                    text(format::badge_count(c.files))
+                    text(format::badge_count(c.files, c.conflicts > 0))
                         .size(theme::BADGE_TEXT)
                         .font(theme::MONO_BOLD)
                         .wrapping(Wrapping::None),
@@ -525,9 +525,9 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
                 .style(theme::count_badge(c.conflicts > 0)),
             );
         }
-        // Icon, label and the widest badge ("99+"), always: the bar does
-        // not move when the count appears or grows.
-        let badge_w = label_w("99+", theme::BADGE_TEXT) + 10.0;
+        // Icon, label and the widest badge ("!99+"), always: the buttons
+        // on the right do not move when the count appears or grows.
+        let badge_w = label_w("!99+", theme::BADGE_TEXT) + 10.0;
         width += 14.0 + 8.0 + button_w(changes_word) + 8.0 + badge_w;
         count += 1;
         let hint = if changes_open {
@@ -538,19 +538,28 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
                 "Fichiers modifiés, indexation et commit (Ctrl+Maj+G)",
             )
         };
-        let hint = match counted.map_or(0, |c| c.conflicts) {
-            0 => hint.to_string(),
-            n => format!(
-                "{hint} · {}",
-                format::plural(
-                    n,
-                    "conflicted file",
-                    "conflicted files",
-                    "fichier en conflit",
-                    "fichiers en conflit"
-                )
-            ),
-        };
+        // Conflicts first; the exact count when the badge says "99+".
+        let mut parts = Vec::new();
+        if let Some(c) = counted.filter(|c| c.conflicts > 0) {
+            parts.push(format::plural(
+                c.conflicts,
+                "conflicted file",
+                "conflicted files",
+                "fichier en conflit",
+                "fichiers en conflit",
+            ));
+        }
+        parts.push(hint.to_string());
+        if let Some(c) = counted.filter(|c| c.files > 99) {
+            parts.push(format::plural(
+                c.files,
+                "modified file",
+                "modified files",
+                "fichier modifié",
+                "fichiers modifiés",
+            ));
+        }
+        let hint = parts.join(" · ");
         actions = actions.push(tip(
             button(content)
                 .height(theme::CONTROL_M)

@@ -56,14 +56,14 @@ pub struct Changes {
 /// staged and modified again is one file) and, among them, the conflicted
 /// ones.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct ChangeCount {
+pub(crate) struct ChangeCount {
     pub files: usize,
     pub conflicts: usize,
 }
 
 impl Changes {
     /// Distinct paths of both lists, and the conflicted files.
-    pub fn count(&self) -> ChangeCount {
+    pub(crate) fn count(&self) -> ChangeCount {
         let files = self
             .staged
             .iter()
