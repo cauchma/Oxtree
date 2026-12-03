@@ -251,19 +251,22 @@ impl<Message> canvas::Program<Message> for Icon {
             Icon::Gear => {
                 let c = theme::p().text_2;
                 let center = p(12.0, 12.0);
-                frame.stroke(&Path::circle(center, 6.5 * s), stroke(c, 2.0));
-                frame.stroke(&Path::circle(center, 2.5 * s), stroke(c, 1.8));
-                // Eight teeth around the wheel.
+                // Ring, hub hole, and eight short, wide teeth (filled
+                // trapezoids) set on the ring: a cog, not a sun.
+                frame.stroke(&Path::circle(center, 6.0 * s), stroke(c, 2.6));
+                frame.stroke(&Path::circle(center, 2.2 * s), stroke(c, 1.8));
                 for k in 0..8u8 {
-                    let a = f32::from(k) * std::f32::consts::FRAC_PI_4;
-                    let (sin, cos) = a.sin_cos();
-                    frame.stroke(
-                        &Path::line(
-                            p(12.0 + 6.5 * cos, 12.0 + 6.5 * sin),
-                            p(12.0 + 9.5 * cos, 12.0 + 9.5 * sin),
-                        ),
-                        stroke(c, 2.6),
-                    );
+                    let (sin, cos) = (f32::from(k) * std::f32::consts::FRAC_PI_4).sin_cos();
+                    // Along the radius (u) and across it (v).
+                    let at = |r: f32, w: f32| p(12.0 + r * cos - w * sin, 12.0 + r * sin + w * cos);
+                    let tooth = Path::new(|b| {
+                        b.move_to(at(6.5, -2.1));
+                        b.line_to(at(10.0, -1.5));
+                        b.line_to(at(10.0, 1.5));
+                        b.line_to(at(6.5, 2.1));
+                        b.close();
+                    });
+                    frame.fill(&tooth, c);
                 }
             }
             Icon::Back => {
