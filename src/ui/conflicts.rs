@@ -112,7 +112,7 @@ fn bare(line: &str) -> &str {
 }
 
 /// Pluralized count in active language.
-fn plural(n: usize, en_s: &str, en_p: &str, fr_s: &str, fr_p: &str) -> String {
+pub(crate) fn plural(n: usize, en_s: &str, en_p: &str, fr_s: &str, fr_p: &str) -> String {
     if i18n::is_fr() {
         format!("{n} {}", if n > 1 { fr_p } else { fr_s })
     } else {

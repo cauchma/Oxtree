@@ -10,6 +10,7 @@ use iced::keyboard::{self, Key, Modifiers, key::Named};
 use iced::widget::{Id, operation, scrollable, text_editor};
 use iced::{Element, Point, Size, Subscription, Task, event, mouse, window};
 
+use crate::branch;
 use crate::changes::{self, Changes};
 use crate::format;
 use crate::graph::{self, Graph};
@@ -23,6 +24,9 @@ use crate::sizes::{self, Divider, Drag, Sizes};
 use crate::theme;
 use crate::ui;
 use crate::worktree::{self, WorktreeInfo};
+
+mod branches;
+pub use branches::{BranchConfirm, BranchTarget};
 
 pub const LIST_ID: &str = "commit-list";
 pub const SEARCH_ID: &str = "search-input";
@@ -432,12 +436,24 @@ pub struct App {
     pub notice_action: Option<NoticeAction>,
     /// Identifies the current notice (a late timer must not close a newer one).
     pub notice_id: u64,
+    /// Sidebar ref row under the cursor (index into `refs`): it shows its ✕.
+    pub ref_row_hover: Option<usize>,
+    /// Branch whose deletion awaits a confirmation (inline, under its row).
+    pub branch_confirm: Option<BranchConfirm>,
+    /// A local branch is being deleted or restored.
+    pub branch_busy: bool,
 }
 
 #[derive(Debug, Clone)]
 pub enum NoticeAction {
     Url(String),
     CreatePr,
+    /// A local branch was deleted: put it back (same tip, same upstream).
+    Restore {
+        name: String,
+        oid: Oid,
+        upstream: Option<branch::Tracking>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -601,6 +617,19 @@ pub enum Message {
     DoCommit,
     /// Result of a stage / unstage (`false`) or of a commit (`true`).
     ChangesOpDone(bool, Result<(), String>),
+    /// The cursor enters (`true`) / leaves a ref row of the sidebar.
+    RefRowHover(usize, bool),
+    /// ✕ of a branch row (or Del on the highlighted one): asks to confirm.
+    AskDeleteBranch(usize),
+    CancelDeleteBranch,
+    ConfirmDeleteBranch,
+    /// (working tree it was asked from, branch, short hash, result).
+    BranchDeleted(PathBuf, String, String, Result<branch::Deleted, String>),
+    /// (remote, branch, git's output or error).
+    RemoteBranchDeleted(String, String, Result<String, String>),
+    /// "Restore" of the notice that follows a local deletion.
+    RestoreBranch,
+    BranchRestored(PathBuf, String, Result<(), String>),
 }
 
 impl std::fmt::Debug for Loaded {
@@ -827,6 +856,9 @@ impl App {
             pr_branch: String::new(),
             notice_action: None,
             notice_id: 0,
+            ref_row_hover: None,
+            branch_confirm: None,
+            branch_busy: false,
         };
         let task = load_task(path);
         (app, task)
@@ -1353,6 +1385,13 @@ impl App {
                     Key::Named(Named::Enter) if self.selected.is_some() => {
                         self.update(Message::OpenDiffFull)
                     }
+                    // Only opens the confirmation (sidebar shown).
+                    Key::Named(Named::Delete) if self.sidebar_open => {
+                        match self.highlight.as_ref().map(|h| h.ref_index) {
+                            Some(i) => self.update(Message::AskDeleteBranch(i)),
+                            None => Task::none(),
+                        }
+                    }
                     _ => Task::none(),
                 }
             }
@@ -1373,8 +1412,11 @@ impl App {
                     self.wt_confirm = None;
                 } else if self.merge_error.is_some() {
                     self.merge_error = None;
+                } else if self.branch_confirm.is_some() && self.graph_shown() {
+                    self.branch_confirm = None;
                 } else if self.remote_notice.is_some() {
                     self.remote_notice = None;
+                    self.notice_action = None;
                 } else if self.projects_open {
                     return self.update(Message::CloseProjects);
                 } else if self.pr_open && self.remote_busy.is_none() {
@@ -1703,6 +1745,7 @@ impl App {
             }
             Message::DismissRemote => {
                 self.remote_notice = None;
+                self.notice_action = None;
                 Task::none()
             }
             Message::OpenChanges => {
@@ -2480,6 +2523,36 @@ impl App {
                 Task::none()
             }
             Message::RefClicked(i) => self.click_ref(i),
+            Message::RefRowHover(i, true) => {
+                self.ref_row_hover = Some(i);
+                Task::none()
+            }
+            Message::RefRowHover(i, false) => {
+                // Leaving a row after entering the next one keeps the next one's ✕.
+                if self.ref_row_hover == Some(i) {
+                    self.ref_row_hover = None;
+                }
+                Task::none()
+            }
+            Message::AskDeleteBranch(i) => {
+                self.ask_delete_branch(i);
+                Task::none()
+            }
+            Message::CancelDeleteBranch => {
+                self.branch_confirm = None;
+                Task::none()
+            }
+            Message::ConfirmDeleteBranch => self.confirm_delete_branch(),
+            Message::BranchDeleted(asked, name, hash, result) => {
+                self.branch_deleted(&asked, name, &hash, result)
+            }
+            Message::RemoteBranchDeleted(remote, branch, result) => {
+                self.remote_branch_deleted(&remote, &branch, result)
+            }
+            Message::RestoreBranch => self.restore_branch(),
+            Message::BranchRestored(asked, name, result) => {
+                self.branch_restored(&asked, &name, result)
+            }
             Message::ClearHighlight => {
                 self.highlight = None;
                 Task::none()
@@ -2749,7 +2822,10 @@ impl App {
     fn arm_notice(&mut self) -> Task<Message> {
         self.notice_id += 1;
         let id = self.notice_id;
-        let keep = matches!(self.notice_action, Some(NoticeAction::Url(_)));
+        let keep = matches!(
+            self.notice_action,
+            Some(NoticeAction::Url(_) | NoticeAction::Restore { .. })
+        );
         let ok = self.remote_notice.as_ref().is_some_and(|(ok, _)| *ok);
         if !ok || keep {
             return Task::none();
@@ -2910,6 +2986,7 @@ impl App {
         self.path = workdir;
         self.worktrees = None;
         self.wt_busy = false;
+        self.branch_busy = false;
         self.wt_branch.clear();
         self.wt_path.clear();
         self.wt_path_edited = false;
@@ -2977,6 +3054,8 @@ impl App {
         self.selected_file = None;
         self.file_diff = None;
         self.highlight = None;
+        self.branch_confirm = None;
+        self.ref_row_hover = None;
         // A late result of the previous search must not match the next one.
         self.search = Search {
             generation: self.search.generation + 1,

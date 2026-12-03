@@ -1365,6 +1365,19 @@ fn remote_notice(app: &App) -> Option<Element<'_, Message>> {
                     Message::CopyText(url.clone()),
                 ));
         }
+        Some(NoticeAction::Restore { .. }) => {
+            bar = bar.push(tip(
+                text_button(
+                    i18n::tr("Restore", "Restaurer"),
+                    theme::CONTROL_S,
+                    (!app.branch_busy).then_some(Message::RestoreBranch),
+                ),
+                i18n::tr(
+                    "Recreate the branch at the same commit, with its upstream",
+                    "Recréer la branche sur le même commit, avec son upstream",
+                ),
+            ));
+        }
         Some(NoticeAction::CreatePr) => {
             bar = bar.push(action(
                 i18n::tr("Create pull request", "Créer une pull request"),
