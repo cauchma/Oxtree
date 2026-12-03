@@ -19,6 +19,13 @@ Ce document recense les principaux choix d'implémentation, compromis UX et limi
 - **Limitation connue (`libgit2`)** : les commits créés via `git2` n'exécutent pas les hooks Git (`pre-commit`, `commit-msg`) et n'appliquent pas `commit.gpgsign`. Pour les dépôts qui en dépendent, utiliser `git commit` en ligne de commande.
 - **Conflits de fusion** : deux vues partageant le même état (`MergeState`), **Blocs** ou **Trois colonnes**, avec détection des marqueurs `<<<<<<<` / `>>>>>>>` restants avant marquage comme résolu.
 
+## Branches
+- **Suppression au survol** : ✕ en bout de ligne de branche dans la barre latérale (au survol ou sur la ligne surlignée) et touche `Suppr` sur la branche surlignée, qui ouvre seulement la confirmation. Pas de menu contextuel : iced 0.14 n'en fournit pas ; à revoir à partir de 3 actions par branche. Rien sur les étiquettes du graphe ; tags et stashes hors périmètre.
+- **Local et distant = deux actions séparées** : ✕ sur une ligne LOCAL supprime la branche locale (`git2`, `src/branch.rs`, annulable) ; ✕ sur une ligne distante lance `git push <remote> --delete` (`src/remote.rs`, non annulable). Pas de case « aussi sur origin ».
+- **« Non fusionnée » = commits atteignables depuis aucune autre ref** (branches locales, distantes, tags, HEAD ; stashes exclus comme dans le graphe), comptés sur le graphe chargé (`graph::unique_commits`). Une seule confirmation en ligne, qui annonce ce nombre et le hash de la pointe (« Supprimer quand même » s'il est non nul). `branch::delete` revérifie à l'écriture (pointe inchangée, aucun commit perdu sans accord) et refuse sinon.
+- **Restauration depuis la notice** : après une suppression locale, la notice propose « Restaurer » (branche sur la même pointe + réglages `branch.<nom>.remote` / `.merge` d'origine) ; elle n'expire pas et disparaît par ✕, Échap ou l'opération suivante.
+- **Branche par défaut non bloquée** : `main` / `master` se suppriment en local comme les autres (la branche extraite reste refusée) ; côté distant, le refus du serveur est expliqué (`remote::explain`).
+
 ## Interface, thèmes et réglages
 - **15 thèmes en 4 familles** : Classiques (Classique, Clair, Minimal), Haut contraste (Haut contraste, Monokai contrasté, One Dark contrasté, Ayu contrasté), Doux (Sable, Lavande, Ardoise, Nord) et Originaux (Forêt, Gruvbox, Monokai, Créatif), vérifiés sur les contrastes WCAG.
 - **Polices** : `Inter` sous Linux et `Segoe UI` (police système) sous Windows pour la netteté des contrôles 12–13 px ; `JetBrains Mono` partout pour le code, les chemins et les hashs.
