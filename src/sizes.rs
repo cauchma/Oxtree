@@ -1,5 +1,6 @@
 //! Panel and column sizes the user can change by dragging a divider (kept in
-//! memory for the session; a double-click on a divider restores the default).
+//! memory for the session; a double-click on a divider restores the default,
+//! the "Settings" screen restores them all).
 
 use iced::{Point, Size};
 
@@ -83,6 +84,11 @@ impl Sizes {
             Divider::Commit => self.commit = value,
             Divider::Date => self.date = value,
         }
+    }
+
+    /// Every panel and column back to its default size ("Settings" screen).
+    pub(crate) fn reset_all(&mut self) {
+        *self = Sizes::default();
     }
 
     pub fn reset(&mut self, divider: Divider) {
@@ -206,6 +212,29 @@ mod tests {
         assert_eq!(s.graph, Some(200.0));
         s.reset(Divider::Graph);
         s.reset(Divider::Date);
+        assert_eq!(s, Sizes::default());
+    }
+
+    #[test]
+    fn reset_all_restores_every_size() {
+        let mut s = Sizes::default();
+        for (i, d) in [
+            Divider::Sidebar,
+            Divider::Detail,
+            Divider::DetailSplit,
+            Divider::DiffFiles,
+            Divider::Graph,
+            Divider::Author,
+            Divider::Commit,
+            Divider::Date,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            s.set(d, 123.0 + i as f32);
+        }
+        assert_ne!(s, Sizes::default());
+        s.reset_all();
         assert_eq!(s, Sizes::default());
     }
 }
