@@ -498,11 +498,8 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
     if loaded.is_some() {
         let changes_open = app.changes_open;
         let changes_word = i18n::tr("Changes", "Modifications");
-        let label = match app
-            .changes
-            .as_ref()
-            .map_or(0, |c| c.staged.len() + c.unstaged.len())
-        {
+        // Distinct files, counted when the status is read.
+        let label = match app.change_count.map_or(0, |c| c.files) {
             0 => changes_word.to_string(),
             n => format!("{changes_word} ({n})"),
         };

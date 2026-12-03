@@ -52,6 +52,34 @@ pub struct Changes {
     pub head_message: Option<String>,
 }
 
+/// What the "Changes" button counts: files with a change (a file both
+/// staged and modified again is one file) and, among them, the conflicted
+/// ones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ChangeCount {
+    pub files: usize,
+    pub conflicts: usize,
+}
+
+impl Changes {
+    /// Distinct paths of both lists, and the conflicted files.
+    pub fn count(&self) -> ChangeCount {
+        let files = self
+            .staged
+            .iter()
+            .chain(&self.unstaged)
+            .map(|c| c.path.as_str())
+            .collect::<BTreeSet<_>>()
+            .len();
+        let conflicts = self
+            .unstaged
+            .iter()
+            .filter(|c| c.kind == ChangeKind::Conflicted)
+            .count();
+        ChangeCount { files, conflicts }
+    }
+}
+
 fn open(workdir: &Path) -> Result<Repository, RepoError> {
     repo::discover(workdir)
 }
@@ -596,6 +624,61 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).expect("mkdir");
         d
+    }
+
+    #[test]
+    fn count_takes_a_partly_staged_file_once() {
+        let dir = init("count");
+        fs::write(dir.join("a.txt"), "1\n").expect("write");
+        fs::write(dir.join("b.txt"), "1\n").expect("write");
+        stage(&dir, &["a.txt".into(), "b.txt".into()]).expect("stage");
+        commit(&dir, "first", false).expect("commit");
+        assert_eq!(
+            status(&dir).expect("status").count(),
+            ChangeCount::default()
+        );
+
+        // a.txt: staged, then modified again (in both lists); b.txt staged;
+        // new.txt untracked.
+        fs::write(dir.join("a.txt"), "2\n").expect("write");
+        fs::write(dir.join("b.txt"), "2\n").expect("write");
+        stage(&dir, &["a.txt".into(), "b.txt".into()]).expect("stage");
+        fs::write(dir.join("a.txt"), "3\n").expect("write");
+        fs::write(dir.join("new.txt"), "x\n").expect("write");
+        let c = status(&dir).expect("status");
+        assert_eq!(c.staged.len() + c.unstaged.len(), 4);
+        assert_eq!(
+            c.count(),
+            ChangeCount {
+                files: 3,
+                conflicts: 0
+            }
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn count_reports_conflicts() {
+        let change = |path: &str, kind| Change {
+            path: path.into(),
+            kind,
+        };
+        let c = Changes {
+            staged: vec![change("a", ChangeKind::Modified)],
+            unstaged: vec![
+                change("a", ChangeKind::Modified),
+                change("b", ChangeKind::Conflicted),
+                change("c", ChangeKind::Conflicted),
+            ],
+            ..Changes::default()
+        };
+        assert_eq!(
+            c.count(),
+            ChangeCount {
+                files: 3,
+                conflicts: 2
+            }
+        );
     }
 
     #[test]

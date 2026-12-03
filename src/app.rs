@@ -11,7 +11,7 @@ use iced::widget::{Id, operation, scrollable, text_editor};
 use iced::{Element, Point, Size, Subscription, Task, event, mouse, window};
 
 use crate::branch;
-use crate::changes::{self, Changes};
+use crate::changes::{self, ChangeCount, Changes};
 use crate::format;
 use crate::graph::{self, Graph};
 use crate::i18n::{self, Lang};
@@ -360,6 +360,12 @@ pub struct App {
     /// "Modifications" screen: working tree changes and commit form.
     pub changes_open: bool,
     pub changes: Option<Changes>,
+    /// Files changed and conflicted, of the last successful status read
+    /// (the badge of the "Changes" button); `None` before it or after a
+    /// failed read.
+    pub change_count: Option<ChangeCount>,
+    /// Status reads: one at a time, later requests merged.
+    changes_read: Reread,
     /// Selected file (path, staged?) and its diff.
     pub change_sel: Option<(String, bool)>,
     pub change_diff: Option<Result<FileDiff, RepoError>>,
@@ -533,7 +539,8 @@ pub enum Message {
     RemoveProject(PathBuf),
     OpenChanges,
     CloseChanges,
-    ChangesLoaded(Arc<Result<Changes, RepoError>>),
+    /// Status of the working tree (the folder it was read from).
+    ChangesLoaded(PathBuf, Arc<Result<Changes, RepoError>>),
     ChangeSelect(String, bool),
     ChangeDiffLoaded(String, bool, Arc<Result<FileDiff, RepoError>>),
     Stage(Vec<String>),
@@ -647,6 +654,33 @@ fn background<T: Send + 'static>(
         let _ = tx.send(work());
     });
     async move { rx.await.ok() }
+}
+
+/// Status reads of the working tree: one at a time. A request that comes
+/// while one runs is merged into a single read after it (no timer).
+#[derive(Debug, Default, Clone, Copy)]
+struct Reread {
+    running: bool,
+    pending: bool,
+}
+
+impl Reread {
+    /// A read is asked: `true` if it must start now.
+    fn request(&mut self) -> bool {
+        if self.running {
+            self.pending = true;
+            false
+        } else {
+            self.running = true;
+            true
+        }
+    }
+
+    /// The running read is over: `true` if another must start now.
+    fn finish(&mut self) -> bool {
+        self.running = std::mem::take(&mut self.pending);
+        self.running
+    }
 }
 
 /// Loads `path` in the background; the result names the path asked for.
@@ -818,6 +852,8 @@ impl App {
             only_current: saved.only_current,
             changes_open: false,
             changes: None,
+            change_count: None,
+            changes_read: Reread::default(),
             change_sel: None,
             change_diff: None,
             diff_stale: false,
@@ -1461,7 +1497,9 @@ impl App {
                 Task::batch([self.reload(), self.refresh_changes()])
             }
             Message::Reload => self.reload(),
-            Message::WindowFocused if self.changes_open => self.refresh_changes(),
+            // Whatever the screen: the badge of "Changes" follows edits made
+            // outside Oxtree (local read only, no network).
+            Message::WindowFocused if self.loaded().is_some() => self.refresh_changes(),
             Message::WindowFocused => Task::none(),
             Message::NoticeExpired(id) => {
                 if id == self.notice_id && self.remote_notice.as_ref().is_some_and(|(ok, _)| *ok) {
@@ -1767,63 +1805,18 @@ impl App {
                 self.changes_open = false;
                 Task::none()
             }
-            Message::ChangesLoaded(result) => {
-                match Arc::unwrap_or_clone(result) {
-                    Ok(c) => {
-                        let has =
-                            |list: &[changes::Change], p: &str| list.iter().any(|x| x.path == p);
-                        // Keep the selection (it may have moved between lists).
-                        let before = self.change_sel.clone();
-                        self.change_sel = match self.change_sel.take() {
-                            Some((p, st)) if has(if st { &c.staged } else { &c.unstaged }, &p) => {
-                                Some((p, st))
-                            }
-                            Some((p, st)) if has(if st { &c.unstaged } else { &c.staged }, &p) => {
-                                Some((p, !st))
-                            }
-                            _ => c
-                                .unstaged
-                                .first()
-                                .map(|x| (x.path.clone(), false))
-                                .or_else(|| c.staged.first().map(|x| (x.path.clone(), true))),
-                        };
-                        // A pending "discard" whose files changed list is no
-                        // longer the one the user is asked about.
-                        if self
-                            .discard_confirm
-                            .as_ref()
-                            .is_some_and(|(_, ps)| ps.iter().any(|p| !has(&c.unstaged, p)))
-                        {
-                            self.discard_confirm = None;
-                        }
-                        self.changes = Some(c);
-                        // Another file or the other list: the diff shown is not its.
-                        if self.change_sel != before {
-                            self.change_diff = None;
-                            self.diff_stale = false;
-                            self.clear_pick();
-                        }
-                        if !self.changes_open {
-                            // Screen closed: the diff is reloaded when it opens.
-                            self.diff_stale = false;
-                            return Task::none();
-                        }
-                        return match self.change_sel.clone() {
-                            Some((p, st)) => self.load_change_diff(p, st),
-                            None => {
-                                self.change_diff = None;
-                                self.diff_stale = false;
-                                Task::none()
-                            }
-                        };
-                    }
-                    Err(e) => {
-                        self.changes_error = Some(e.to_string());
-                        // No new diff will come: the one shown answers again.
-                        self.diff_stale = false;
-                    }
+            Message::ChangesLoaded(asked, result) => {
+                let next = if self.changes_read.finish() {
+                    self.read_changes()
+                } else {
+                    Task::none()
+                };
+                // Read from the repository left since (switch of project).
+                if asked != self.path {
+                    return next;
                 }
-                Task::none()
+                let shown = self.apply_changes(result);
+                Task::batch([shown, next])
             }
             Message::ChangeSelect(path, staged) => {
                 self.change_sel = Some((path.clone(), staged));
@@ -2844,15 +2837,91 @@ impl App {
         )
     }
 
-    fn refresh_changes(&self) -> Task<Message> {
+    /// Reads the working tree status again; merged into the next read if
+    /// one is running.
+    fn refresh_changes(&mut self) -> Task<Message> {
+        if self.changes_read.request() {
+            self.read_changes()
+        } else {
+            Task::none()
+        }
+    }
+
+    /// Status read itself (`ChangesLoaded`); see `refresh_changes`.
+    fn read_changes(&self) -> Task<Message> {
         let path = self.path.clone();
-        Task::perform(background(move || changes::status(&path)), |r| {
-            Message::ChangesLoaded(Arc::new(r.unwrap_or_else(|| {
-                Err(RepoError::Git(
-                    i18n::tr("operation interrupted", "opération interrompue").into(),
-                ))
-            })))
+        let asked = path.clone();
+        Task::perform(background(move || changes::status(&path)), move |r| {
+            Message::ChangesLoaded(
+                asked.clone(),
+                Arc::new(r.unwrap_or_else(|| {
+                    Err(RepoError::Git(
+                        i18n::tr("operation interrupted", "opération interrompue").into(),
+                    ))
+                })),
+            )
         })
+    }
+
+    /// Takes a status read: lists, selection, badge count, diff to read.
+    fn apply_changes(&mut self, result: Arc<Result<Changes, RepoError>>) -> Task<Message> {
+        match Arc::unwrap_or_clone(result) {
+            Ok(c) => {
+                let has = |list: &[changes::Change], p: &str| list.iter().any(|x| x.path == p);
+                // Keep the selection (it may have moved between lists).
+                let before = self.change_sel.clone();
+                self.change_sel = match self.change_sel.take() {
+                    Some((p, st)) if has(if st { &c.staged } else { &c.unstaged }, &p) => {
+                        Some((p, st))
+                    }
+                    Some((p, st)) if has(if st { &c.unstaged } else { &c.staged }, &p) => {
+                        Some((p, !st))
+                    }
+                    _ => c
+                        .unstaged
+                        .first()
+                        .map(|x| (x.path.clone(), false))
+                        .or_else(|| c.staged.first().map(|x| (x.path.clone(), true))),
+                };
+                // A pending "discard" whose files changed list is no
+                // longer the one the user is asked about.
+                if self
+                    .discard_confirm
+                    .as_ref()
+                    .is_some_and(|(_, ps)| ps.iter().any(|p| !has(&c.unstaged, p)))
+                {
+                    self.discard_confirm = None;
+                }
+                self.change_count = Some(c.count());
+                self.changes = Some(c);
+                // Another file or the other list: the diff shown is not its.
+                if self.change_sel != before {
+                    self.change_diff = None;
+                    self.diff_stale = false;
+                    self.clear_pick();
+                }
+                if !self.changes_open {
+                    // Screen closed: the diff is reloaded when it opens.
+                    self.diff_stale = false;
+                    return Task::none();
+                }
+                return match self.change_sel.clone() {
+                    Some((p, st)) => self.load_change_diff(p, st),
+                    None => {
+                        self.change_diff = None;
+                        self.diff_stale = false;
+                        Task::none()
+                    }
+                };
+            }
+            Err(e) => {
+                self.change_count = None;
+                self.changes_error = Some(e.to_string());
+                // No new diff will come: the one shown answers again.
+                self.diff_stale = false;
+            }
+        }
+        Task::none()
     }
 
     fn load_change_diff(&mut self, path: String, staged: bool) -> Task<Message> {
@@ -3021,6 +3090,7 @@ impl App {
         self.notice_action = None;
         self.changes_open = false;
         self.changes = None;
+        self.change_count = None;
         self.change_sel = None;
         self.change_diff = None;
         self.diff_stale = false;
@@ -3120,5 +3190,26 @@ impl App {
 
     pub fn view(&self) -> Element<'_, Message> {
         ui::view(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rereads_are_merged_while_one_runs() {
+        let mut r = Reread::default();
+        assert!(r.request());
+        // Three requests during the read: one read after it.
+        assert!(!r.request());
+        assert!(!r.request());
+        assert!(!r.request());
+        assert!(r.finish());
+        // That one over, nothing more.
+        assert!(!r.finish());
+        // Idle again: the next request starts at once.
+        assert!(r.request());
+        assert!(!r.finish());
     }
 }
