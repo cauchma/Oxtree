@@ -91,6 +91,9 @@ pub struct RefInfo {
     pub upstream: Option<String>,
     /// True for the branch HEAD points to.
     pub is_head: bool,
+    /// Remote branches only: the remote it belongs to (`None` when no
+    /// configured remote's fetch refspec maps to it).
+    pub remote: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -201,6 +204,7 @@ pub fn load(path: &Path) -> Result<RepoData, RepoError> {
         oid: Oid,
         upstream: Option<(String, Oid)>,
         is_head: bool,
+        remote: Option<String>,
     }
     let head_ref = repo.head().ok();
     let head_branch_name = head_ref
@@ -219,6 +223,16 @@ pub fn load(path: &Path) -> Result<RepoData, RepoError> {
         if kind == BranchType::Remote && name.ends_with("/HEAD") {
             continue;
         }
+        // "origin/feat/x" alone does not tell where the remote name ends.
+        let remote = if kind == BranchType::Remote {
+            reference
+                .name()
+                .ok()
+                .and_then(|full| repo.branch_remote_name(full).ok())
+                .and_then(|buf| buf.as_str().ok().map(str::to_string))
+        } else {
+            None
+        };
         let upstream = if kind == BranchType::Local {
             branch.upstream().ok().and_then(|up| {
                 let up_name = up.name_bytes().ok().map(lossy)?;
@@ -240,6 +254,7 @@ pub fn load(path: &Path) -> Result<RepoData, RepoError> {
             oid,
             upstream,
             is_head,
+            remote,
         });
     }
     repo.tag_foreach(|oid, name| {
@@ -251,6 +266,7 @@ pub fn load(path: &Path) -> Result<RepoData, RepoError> {
             oid,
             upstream: None,
             is_head: false,
+            remote: None,
         });
         true
     })?;
@@ -335,6 +351,7 @@ pub fn load(path: &Path) -> Result<RepoData, RepoError> {
             ahead_behind,
             upstream,
             is_head: r.is_head,
+            remote: r.remote,
         });
     }
     refs.sort_by(|a, b| {
@@ -853,5 +870,38 @@ mod upstream_tests {
         assert!(main.is_head);
         assert_eq!(main.upstream.as_deref(), Some("origin/main"));
         assert_eq!(main.ahead_behind, Some((1, 0)));
+        let remote = data
+            .refs
+            .iter()
+            .find(|r| r.kind == RefKind::Remote)
+            .expect("origin/main");
+        assert_eq!(remote.remote.as_deref(), Some("origin"));
+        assert_eq!(main.remote, None);
+    }
+
+    #[test]
+    fn remote_name_with_a_slash() {
+        let mut t = TempRepo::new("remote-slash");
+        let a = t.commit(Some("refs/heads/main"), "a", &[], &[("a", "a")]);
+        t.repo.set_head("refs/heads/main").expect("head");
+        t.repo
+            .remote("team/one", "https://example.invalid/r.git")
+            .expect("remote");
+        t.repo
+            .reference("refs/remotes/team/one/feat/x", a, true, "test")
+            .expect("remote ref");
+        // Matches no fetch refspec: unresolved.
+        t.repo
+            .reference("refs/remotes/stray/y", a, true, "test")
+            .expect("stray ref");
+        let data = load(&t.dir).expect("load");
+        let remote_of = |name: &str| {
+            data.refs
+                .iter()
+                .find(|r| r.name == name)
+                .and_then(|r| r.remote.clone())
+        };
+        assert_eq!(remote_of("team/one/feat/x").as_deref(), Some("team/one"));
+        assert_eq!(remote_of("stray/y"), None);
     }
 }
