@@ -19,6 +19,8 @@ pub enum RemoteOp {
     PushNew,
     /// Pull request through `gh` (see `create_pr`).
     PullRequest,
+    /// Deletion of a branch on a remote (see `delete_remote_branch`).
+    DeleteBranch,
 }
 
 impl RemoteOp {
@@ -28,6 +30,7 @@ impl RemoteOp {
             RemoteOp::Pull => "Pull",
             RemoteOp::Push | RemoteOp::PushNew => "Push",
             RemoteOp::PullRequest => "Pull request",
+            RemoteOp::DeleteBranch => "Delete",
         }
     }
 
@@ -40,7 +43,7 @@ impl RemoteOp {
             RemoteOp::Pull => &["pull", "--ff-only"],
             RemoteOp::Push => &["push"],
             RemoteOp::PushNew => &["push", "-u", "origin", "HEAD"],
-            RemoteOp::PullRequest => &[],
+            RemoteOp::PullRequest | RemoteOp::DeleteBranch => &[],
         }
     }
 }
@@ -51,6 +54,21 @@ pub fn run(workdir: &Path, op: RemoteOp) -> Result<String, String> {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(workdir).args(op.args());
     exec(cmd, "git", op.label())
+}
+
+/// Deletes `branch` on `remote` (`git push <remote> --delete`), for
+/// everyone. `Ok` carries git's output.
+pub fn delete_remote_branch(workdir: &Path, remote: &str, branch: &str) -> Result<String, String> {
+    // Never read as an option; the full name cannot match a tag.
+    if remote.is_empty() || branch.is_empty() || remote.starts_with('-') {
+        return Err(i18n::tr("invalid branch name", "nom de branche invalide").to_string());
+    }
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
+        .arg(workdir)
+        .args(["push", remote, "--delete"])
+        .arg(format!("refs/heads/{branch}"));
+    exec(cmd, "git", "Push --delete")
 }
 
 /// Opens a pull request for the current branch with the GitHub CLI (`gh`,
@@ -305,6 +323,23 @@ pub fn explain(raw: &str) -> Option<&'static str> {
             "This branch has no upstream branch yet: use Push to publish it.",
             "Cette branche n'a pas encore de branche distante : utilisez Push pour la publier.",
         ))
+    } else if has("deletion of the current branch prohibited")
+        || has("refusing to delete the current branch")
+    {
+        Some(i18n::tr(
+            "The remote refuses to delete its default branch.",
+            "Le remote refuse de supprimer sa branche par défaut.",
+        ))
+    } else if has("protected branch") || has("protected ref") {
+        Some(i18n::tr(
+            "The remote refuses: this branch is protected.",
+            "Le remote refuse\u{a0}: cette branche est protégée.",
+        ))
+    } else if has("remote ref does not exist") {
+        Some(i18n::tr(
+            "This branch no longer exists on the remote: run Fetch to update the list.",
+            "Cette branche n'existe plus sur le remote\u{a0}: faites un Fetch pour mettre la liste à jour.",
+        ))
     } else if has("Could not resolve host") || has("unable to access") {
         Some(i18n::tr(
             "Network unreachable: check your connection.",
@@ -468,6 +503,19 @@ mod tests {
             .expect("git");
         assert!(!String::from_utf8_lossy(&refs.stdout).contains("origin/tmp"));
 
+        // A branch deleted on the remote from here (its tracking ref goes too).
+        git(&a, &["push", "origin", "main:gone"]);
+        assert!(run(&b, RemoteOp::Fetch).is_ok());
+        assert!(delete_remote_branch(&b, "origin", "gone").is_ok());
+        assert!(delete_remote_branch(&b, "--upload-pack=x", "main").is_err());
+        let refs = Command::new("git")
+            .arg("-C")
+            .arg(&b)
+            .args(["branch", "-r"])
+            .output()
+            .expect("git");
+        assert!(!String::from_utf8_lossy(&refs.stdout).contains("origin/gone"));
+
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -476,6 +524,11 @@ mod tests {
         assert!(explain("! [rejected] main -> main (non-fast-forward)").is_some());
         assert!(explain("fatal: Not possible to fast-forward, aborting.").is_some());
         assert!(explain("something unknown").is_none());
+        assert!(
+            explain("! [remote rejected] main (deletion of the current branch prohibited)")
+                .is_some()
+        );
+        assert!(explain("error: unable to delete 'x': remote ref does not exist").is_some());
         assert_eq!(
             find_url(
                 "Creating pull request
