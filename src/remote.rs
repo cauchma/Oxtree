@@ -43,6 +43,8 @@ impl RemoteOp {
             RemoteOp::Pull => &["pull", "--ff-only"],
             RemoteOp::Push => &["push"],
             RemoteOp::PushNew => &["push", "-u", "origin", "HEAD"],
+            // Never go through `run`: `create_pr` and `delete_remote_branch`
+            // build their own command lines.
             RemoteOp::PullRequest | RemoteOp::DeleteBranch => &[],
         }
     }
@@ -57,16 +59,29 @@ pub fn run(workdir: &Path, op: RemoteOp) -> Result<String, String> {
 }
 
 /// Deletes `branch` on `remote` (`git push <remote> --delete`), for
-/// everyone. `Ok` carries git's output.
-pub fn delete_remote_branch(workdir: &Path, remote: &str, branch: &str) -> Result<String, String> {
+/// everyone, only if it still points to `expected` (the commit the user saw:
+/// `--force-with-lease`). `Ok` carries git's output.
+pub fn delete_remote_branch(
+    workdir: &Path,
+    remote: &str,
+    branch: &str,
+    expected: &str,
+) -> Result<String, String> {
     // Never read as an option; the full name cannot match a tag.
-    if remote.is_empty() || branch.is_empty() || remote.starts_with('-') {
+    if remote.is_empty()
+        || branch.is_empty()
+        || remote.starts_with('-')
+        || expected.is_empty()
+        || !expected.chars().all(|c| c.is_ascii_hexdigit())
+    {
         return Err(i18n::tr("invalid branch name", "nom de branche invalide").to_string());
     }
     let mut cmd = Command::new("git");
     cmd.arg("-C")
         .arg(workdir)
-        .args(["push", remote, "--delete"])
+        .args(["push", remote])
+        .arg(format!("--force-with-lease=refs/heads/{branch}:{expected}"))
+        .arg("--delete")
         .arg(format!("refs/heads/{branch}"));
     exec(cmd, "git", "Push --delete")
 }
@@ -330,6 +345,11 @@ pub fn explain(raw: &str) -> Option<&'static str> {
             "The remote refuses to delete its default branch.",
             "Le remote refuse de supprimer sa branche par défaut.",
         ))
+    } else if has("stale info") {
+        Some(i18n::tr(
+            "The branch has changed on the remote: run Fetch, then try again.",
+            "La branche a changé sur le remote\u{a0}: faites un Fetch, puis recommencez.",
+        ))
     } else if has("protected branch") || has("protected ref") {
         Some(i18n::tr(
             "The remote refuses: this branch is protected.",
@@ -506,8 +526,33 @@ mod tests {
         // A branch deleted on the remote from here (its tracking ref goes too).
         git(&a, &["push", "origin", "main:gone"]);
         assert!(run(&b, RemoteOp::Fetch).is_ok());
-        assert!(delete_remote_branch(&b, "origin", "gone").is_ok());
-        assert!(delete_remote_branch(&b, "--upload-pack=x", "main").is_err());
+        let tip = String::from_utf8_lossy(
+            &Command::new("git")
+                .arg("-C")
+                .arg(&b)
+                .args(["rev-parse", "origin/gone"])
+                .output()
+                .expect("git")
+                .stdout,
+        )
+        .trim()
+        .to_string();
+        // Seen at another commit: refused (the lease), explained.
+        let first = String::from_utf8_lossy(
+            &Command::new("git")
+                .arg("-C")
+                .arg(&b)
+                .args(["rev-list", "--max-parents=0", "HEAD"])
+                .output()
+                .expect("git")
+                .stdout,
+        )
+        .trim()
+        .to_string();
+        let stale = delete_remote_branch(&b, "origin", "gone", &first).expect_err("lease");
+        assert!(explain(&stale).is_some(), "{stale}");
+        assert!(delete_remote_branch(&b, "origin", "gone", &tip).is_ok());
+        assert!(delete_remote_branch(&b, "--upload-pack=x", "main", &tip).is_err());
         let refs = Command::new("git")
             .arg("-C")
             .arg(&b)

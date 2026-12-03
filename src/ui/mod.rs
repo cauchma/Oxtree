@@ -390,20 +390,18 @@ pub(crate) fn flat_icon_button<'a>(
     size: f32,
     msg: Option<Message>,
 ) -> button::Button<'a, Message> {
-    button(
-        container(
-            text(label)
-                .size(12)
-                .font(theme::MONO)
-                .color(theme::p().text_2),
-        )
-        .center(Fill),
-    )
-    .width(size)
-    .height(size)
-    .padding(0)
-    .style(theme::button_item(false))
-    .on_press_maybe(msg)
+    // Disabled: a muted glyph, so that it does not look clickable.
+    let color = if msg.is_some() {
+        theme::p().text_2
+    } else {
+        theme::p().text_muted
+    };
+    button(container(text(label).size(12).font(theme::MONO).color(color)).center(Fill))
+        .width(size)
+        .height(size)
+        .padding(0)
+        .style(theme::button_item(false))
+        .on_press_maybe(msg)
 }
 
 /// Repository: folder name in front, its parent muted, full path on hover.
@@ -481,7 +479,7 @@ impl Tier {
 /// Estimated width of a label of `size` px: 0.6 em per character (exact for
 /// JetBrains Mono; over Inter's width for a whole label, if not for every
 /// capital).
-fn label_w(label: &str, size: f32) -> f32 {
+pub(crate) fn label_w(label: &str, size: f32) -> f32 {
     theme::mono_width(label.chars().count(), size)
 }
 
@@ -1365,17 +1363,24 @@ fn remote_notice(app: &App) -> Option<Element<'_, Message>> {
                     Message::CopyText(url.clone()),
                 ));
         }
-        Some(NoticeAction::Restore { .. }) => {
+        Some(NoticeAction::Restore { upstream, .. }) => {
             bar = bar.push(tip(
                 text_button(
                     i18n::tr("Restore", "Restaurer"),
                     theme::CONTROL_S,
                     (!app.branch_busy).then_some(Message::RestoreBranch),
                 ),
-                i18n::tr(
-                    "Recreate the branch at the same commit, with its upstream",
-                    "Recréer la branche sur le même commit, avec son upstream",
-                ),
+                if upstream.is_some() {
+                    i18n::tr(
+                        "Recreate the branch at the same commit, with its upstream",
+                        "Recréer la branche sur le même commit, avec son upstream",
+                    )
+                } else {
+                    i18n::tr(
+                        "Recreate the branch at the same commit",
+                        "Recréer la branche sur le même commit",
+                    )
+                },
             ));
         }
         Some(NoticeAction::CreatePr) => {

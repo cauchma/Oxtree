@@ -11,6 +11,16 @@ const MONTHS_FR: [&str; 12] = [
     "déc.",
 ];
 
+/// Count and noun in the active language: "1 file" / "2 files", "1 fichier"
+/// / "2 fichiers" (French singular up to 1).
+pub fn plural(n: usize, en_s: &str, en_p: &str, fr_s: &str, fr_p: &str) -> String {
+    if i18n::is_fr() {
+        format!("{n} {}", if n > 1 { fr_p } else { fr_s })
+    } else {
+        format!("{n} {}", if n == 1 { en_s } else { en_p })
+    }
+}
+
 /// Civil date (year, month 1-12, day 1-31) from days since 1970-01-01.
 /// Algorithm by Howard Hinnant (public domain).
 pub fn civil_from_days(z: i64) -> (i64, u32, u32) {

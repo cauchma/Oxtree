@@ -15,7 +15,7 @@ use iced::{
 };
 
 use crate::app::{App, CONFLICT_ID, Choice, Confirm, ConflictsView, Loaded, Message};
-use crate::format;
+use crate::format::{self, plural};
 use crate::i18n;
 use crate::merge::{Block, ConflictFile, MergeState, Segment, Side};
 use crate::theme::{self, alpha};
@@ -109,15 +109,6 @@ fn side_color(side: Side) -> Color {
 
 fn bare(line: &str) -> &str {
     line.trim_end_matches(['\r', '\n'])
-}
-
-/// Pluralized count in active language.
-pub(crate) fn plural(n: usize, en_s: &str, en_p: &str, fr_s: &str, fr_p: &str) -> String {
-    if i18n::is_fr() {
-        format!("{n} {}", if n > 1 { fr_p } else { fr_s })
-    } else {
-        format!("{n} {}", if n == 1 { en_s } else { en_p })
-    }
 }
 
 fn vline<'a>() -> Element<'a, Message> {

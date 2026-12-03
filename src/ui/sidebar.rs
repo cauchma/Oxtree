@@ -8,12 +8,12 @@ use iced::{Alignment, Element, Fill, Padding};
 
 use crate::app::{App, BranchConfirm, BranchTarget, Loaded, Message};
 use crate::format;
+use crate::format::plural;
 use crate::i18n;
 use crate::repo::{RefInfo, RefKind};
 use crate::theme;
-use crate::ui::conflicts::plural;
 use crate::ui::icons::{Icon, icon};
-use crate::ui::{flat_icon_button, text_button, tip};
+use crate::ui::{flat_icon_button, label_w, text_button, tip};
 
 /// Marker column (dot, tag, stash): names start on one vertical line.
 fn marker_box<'a>(marker: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
@@ -188,32 +188,35 @@ fn ref_item<'a>(
         .into()
 }
 
-/// ✕ at the end of a branch row: asks to confirm the deletion. Disabled on
-/// the checked-out branch, while a question is open or a deletion runs.
+/// ✕ at the end of a branch row: asks to confirm the deletion. Disabled
+/// (muted, with the reason on hover) on the checked-out branch, a remote
+/// branch of no known remote, while a question is open or a deletion runs.
 fn delete_button<'a>(app: &App, index: usize, r: &RefInfo) -> Element<'a, Message> {
-    let label = if r.is_head && r.kind == RefKind::Local {
-        i18n::tr(
-            "Checked-out branch (HEAD): cannot be deleted",
-            "Branche extraite (HEAD)\u{a0}: suppression impossible",
-        )
-    } else {
-        i18n::tr(
-            "Delete branch… (asks for confirmation) · Del",
-            "Supprimer la branche… (demande confirmation) · Suppr",
-        )
+    let blocked = app.delete_blocked(index);
+    let label = match (blocked, &r.remote) {
+        (Some(reason), _) => reason.to_string(),
+        (None, Some(remote)) if r.kind == RefKind::Remote => {
+            if i18n::is_fr() {
+                format!("Supprimer sur {remote}… (Suppr)")
+            } else {
+                format!("Delete on {remote}… (Del)")
+            }
+        }
+        (None, _) => i18n::tr("Delete branch… (Del)", "Supprimer la branche… (Suppr)").to_string(),
     };
     tip(
         flat_icon_button(
             "✕",
             theme::CONTROL_S,
-            app.can_delete_ref(index)
-                .then_some(Message::AskDeleteBranch(index)),
-        ),
+            blocked.is_none().then_some(Message::AskDeleteBranch(index)),
+        )
+        .style(theme::button_row_action),
         label,
     )
 }
 
-/// "1 commit exists" / "3 commits exist" (and the French agreement).
+/// "1 commit exists only <where>…" / "3 commits exist only <where>…" (and
+/// the French agreement).
 fn lost_line(n: usize, en_where: &str, fr_where: &str) -> String {
     let count = plural(n, "commit", "commits", "commit", "commits");
     if i18n::is_fr() {
@@ -229,12 +232,44 @@ fn lost_line(n: usize, en_where: &str, fr_where: &str) -> String {
     }
 }
 
+/// Width of a `CONTROL_S` text button (12 px label, 10 px paddings).
+fn small_button_w(label: &str) -> f32 {
+    label_w(label, 12.0) + 20.0
+}
+
+/// A button of the question: the usual one, or, when its label cannot fit
+/// on one line in `room`, a full-width one whose label wraps (never cut).
+fn banner_button<'a>(
+    label: String,
+    msg: Option<Message>,
+    danger: bool,
+    room: f32,
+) -> Element<'a, Message> {
+    let style = if danger {
+        theme::button_danger
+    } else {
+        theme::button_secondary
+    };
+    if small_button_w(&label) <= room {
+        return text_button(label, theme::CONTROL_S, msg)
+            .style(style)
+            .into();
+    }
+    button(text(label).size(12).wrapping(Wrapping::WordOrGlyph))
+        .width(Fill)
+        .padding(Padding::from([4.0, 10.0]))
+        .style(style)
+        .on_press_maybe(msg)
+        .into()
+}
+
 /// Question shown under the row of a branch about to be deleted: what goes,
-/// what stays, then Cancel and the (danger) action on a line of their own.
-fn confirm_banner<'a>(app: &App, c: &BranchConfirm) -> Element<'a, Message> {
+/// what stays, then Cancel and the (danger) action on a line of their own
+/// (stacked when the sidebar is too narrow for both). `width`: the sidebar's.
+fn confirm_banner<'a>(app: &App, c: &BranchConfirm, width: f32) -> Element<'a, Message> {
     let fr = i18n::is_fr();
     let nb = '\u{a0}';
-    let (title, mut details, action) = match &c.target {
+    let (title, details, action) = match &c.target {
         BranchTarget::Local { upstream } => {
             let title = if fr {
                 format!("Supprimer la branche locale «{nb}{}{nb}»{nb}?", c.name)
@@ -291,11 +326,20 @@ fn confirm_banner<'a>(app: &App, c: &BranchConfirm) -> Element<'a, Message> {
             } else {
                 format!("Delete \u{201c}{branch}\u{201d} on {remote}?")
             };
-            let mut details = vec![if fr {
+            let mut details = Vec::new();
+            // What is lost first.
+            if c.lost > 0 {
+                let full = &c.name;
+                details.push(format!(
+                    "{}.",
+                    lost_line(c.lost, &format!("on {full}"), &format!("sur {full}"))
+                ));
+            }
+            details.push(if fr {
                 format!("Retirée du serveur pour tout le monde (git push {remote} --delete).")
             } else {
                 format!("Removed from the server for everyone (git push {remote} --delete).")
-            }];
+            });
             if let Some(local) = local {
                 details.push(if fr {
                     format!("La branche locale {local} reste.")
@@ -303,20 +347,31 @@ fn confirm_banner<'a>(app: &App, c: &BranchConfirm) -> Element<'a, Message> {
                     format!("Local branch {local} is kept.")
                 });
             }
-            if c.lost > 0 {
-                details.push(format!("{}.", lost_line(c.lost, "there", "là")));
-            }
-            let action = if fr {
-                format!("Supprimer sur {remote}")
-            } else {
-                format!("Delete on {remote}")
+            details.push(
+                i18n::tr(
+                    "Irreversible: cannot be restored from Oxtree.",
+                    "Irréversible\u{a0}: pas de restauration depuis Oxtree.",
+                )
+                .to_string(),
+            );
+            let action = match (c.lost > 0, fr) {
+                (true, true) => format!("Supprimer quand même sur {remote}"),
+                (true, false) => format!("Delete anyway on {remote}"),
+                (false, true) => format!("Supprimer sur {remote}"),
+                (false, false) => format!("Delete on {remote}"),
             };
             (title, details, action)
         }
     };
+    // Another operation of the same kind runs: wait for it.
     let busy = match c.target {
         BranchTarget::Local { .. } => app.branch_busy,
         BranchTarget::Remote { .. } => app.remote_busy.is_some(),
+    };
+    let action = if c.running {
+        i18n::tr("Deleting…", "Suppression…").to_string()
+    } else {
+        action
     };
     let mut question = column![
         text(title)
@@ -326,7 +381,7 @@ fn confirm_banner<'a>(app: &App, c: &BranchConfirm) -> Element<'a, Message> {
     ]
     .spacing(2)
     .width(Fill);
-    for d in details.drain(..) {
+    for d in details {
         question = question.push(
             text(d)
                 .size(11)
@@ -334,22 +389,35 @@ fn confirm_banner<'a>(app: &App, c: &BranchConfirm) -> Element<'a, Message> {
                 .wrapping(Wrapping::WordOrGlyph),
         );
     }
-    let buttons = row![
-        Space::new().width(Fill),
-        text_button(
-            i18n::tr("Cancel", "Annuler"),
-            theme::CONTROL_S,
-            Some(Message::CancelDeleteBranch)
-        ),
-        text_button(
-            action,
-            theme::CONTROL_S,
-            (!busy).then_some(Message::ConfirmDeleteBranch)
-        )
-        .style(theme::button_danger),
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center);
+    // Inside the banner: the panel minus its paddings and scrollbar, and the
+    // banner's own paddings.
+    let room = width - 2.0 * 12.0 - 8.0 - 2.0 * 8.0;
+    let cancel = i18n::tr("Cancel", "Annuler").to_string();
+    let side_by_side = small_button_w(&cancel) + 8.0 + small_button_w(&action) <= room;
+    let cancel = banner_button(
+        cancel,
+        (!c.running).then_some(Message::CancelDeleteBranch),
+        false,
+        room,
+    );
+    let confirm = banner_button(
+        action,
+        (!c.running && !busy).then_some(Message::ConfirmDeleteBranch),
+        true,
+        room,
+    );
+    let buttons: Element<'a, Message> = if side_by_side {
+        row![Space::new().width(Fill), cancel, confirm]
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .into()
+    } else {
+        column![cancel, confirm]
+            .spacing(6)
+            .width(Fill)
+            .align_x(iced::alignment::Horizontal::Right)
+            .into()
+    };
     container(column![question, buttons].spacing(6))
         .padding(Padding::from([6.0, 8.0]))
         .width(Fill)
@@ -414,7 +482,7 @@ pub fn panel<'a>(app: &'a App, loaded: &'a Loaded, width: f32) -> Element<'a, Me
         for (i, r) in items {
             col = col.push(ref_item(app, loaded, i, r, width));
             if let Some(c) = app.branch_confirm.as_ref().filter(|c| c.ref_index == i) {
-                col = col.push(confirm_banner(app, c));
+                col = col.push(confirm_banner(app, c, width));
             }
         }
         sections = sections.push(col);

@@ -1266,6 +1266,19 @@ impl App {
         ) {
             self.hovered_divider = None;
         }
+        // A question about a branch never stays out of sight (sidebar
+        // hidden, another screen over the graph).
+        if matches!(
+            message,
+            Message::OpenDiffFull
+                | Message::ToggleSidebar
+                | Message::OpenChanges
+                | Message::OpenProjects
+                | Message::OpenPr
+                | Message::OpenConflicts
+        ) {
+            self.branch_confirm = None;
+        }
         // Same for a block handle that goes away under the cursor.
         if matches!(
             message,
@@ -1386,12 +1399,7 @@ impl App {
                         self.update(Message::OpenDiffFull)
                     }
                     // Only opens the confirmation (sidebar shown).
-                    Key::Named(Named::Delete) if self.sidebar_open => {
-                        match self.highlight.as_ref().map(|h| h.ref_index) {
-                            Some(i) => self.update(Message::AskDeleteBranch(i)),
-                            None => Task::none(),
-                        }
-                    }
+                    Key::Named(Named::Delete) if self.sidebar_open => self.delete_key(),
                     _ => Task::none(),
                 }
             }
@@ -1413,7 +1421,7 @@ impl App {
                 } else if self.merge_error.is_some() {
                     self.merge_error = None;
                 } else if self.branch_confirm.is_some() && self.graph_shown() {
-                    self.branch_confirm = None;
+                    self.cancel_delete_branch();
                 } else if self.remote_notice.is_some() {
                     self.remote_notice = None;
                     self.notice_action = None;
@@ -2539,7 +2547,7 @@ impl App {
                 Task::none()
             }
             Message::CancelDeleteBranch => {
-                self.branch_confirm = None;
+                self.cancel_delete_branch();
                 Task::none()
             }
             Message::ConfirmDeleteBranch => self.confirm_delete_branch(),

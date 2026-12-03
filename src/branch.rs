@@ -36,9 +36,15 @@ fn short(oid: Oid) -> String {
 
 /// Deletes the local branch `name`, which the user saw at `tip`. Refused
 /// for the checked-out branch, a branch checked out in another worktree, a
-/// branch that moved since, and, without `force`, a branch whose commits
-/// are on no other ref (they would disappear from the graph).
-pub fn delete(workdir: &Path, name: &str, tip: Oid, force: bool) -> Result<Deleted, RepoError> {
+/// branch that moved since, and a branch with more than `allowed_lost`
+/// commits on no other ref (they would disappear from the graph): the
+/// number the user agreed to.
+pub fn delete(
+    workdir: &Path,
+    name: &str,
+    tip: Oid,
+    allowed_lost: usize,
+) -> Result<Deleted, RepoError> {
     let repo = repo::discover(workdir)?;
     let mut branch = match repo.find_branch(name, BranchType::Local) {
         Ok(b) => b,
@@ -79,13 +85,14 @@ pub fn delete(workdir: &Path, name: &str, tip: Oid, force: bool) -> Result<Delet
         return Err(err(if i18n::is_fr() {
             format!(
                 "la branche {name} a bougé (pointe {} au lieu de {})\u{a0}: \
-                 rechargez et recommencez",
+                 suppression annulée, vérifiez puis recommencez",
                 short(current),
                 short(tip)
             )
         } else {
             format!(
-                "branch {name} has moved (tip {} instead of {}): reload and try again",
+                "branch {name} has moved (tip {} instead of {}): deletion cancelled, \
+                 check it and try again",
                 short(current),
                 short(tip)
             )
@@ -93,15 +100,16 @@ pub fn delete(workdir: &Path, name: &str, tip: Oid, force: bool) -> Result<Delet
     }
     let refname = format!("refs/heads/{name}");
     let lost = lost_commits(&repo, &refname, tip)?;
-    if !force && lost > 0 {
+    if lost > allowed_lost {
         return Err(err(if i18n::is_fr() {
             format!(
                 "{name} a maintenant {lost} commit(s) présent(s) sur aucune autre branche\u{a0}: \
-                 suppression annulée, recommencez"
+                 suppression annulée, vérifiez puis recommencez"
             )
         } else {
             format!(
-                "{name} now has {lost} commit(s) on no other branch: deletion cancelled, try again"
+                "{name} now has {lost} commit(s) on no other branch: deletion cancelled, \
+                 check it and try again"
             )
         }));
     }
@@ -202,7 +210,7 @@ mod tests {
     #[test]
     fn head_branch_is_refused() {
         let (t, _, b, _) = setup("br-head");
-        assert!(delete(&t.dir, "main", b, true).is_err());
+        assert!(delete(&t.dir, "main", b, usize::MAX).is_err());
         assert!(t.repo.find_branch("main", BranchType::Local).is_ok());
     }
 
@@ -210,15 +218,15 @@ mod tests {
     fn unmerged_needs_force() {
         let (t, a, _, c) = setup("br-force");
         // Merged into main: deleted without force.
-        let d = delete(&t.dir, "merged", a, false).expect("merged branch");
+        let d = delete(&t.dir, "merged", a, 0).expect("merged branch");
         assert_eq!(d.oid, a);
         assert!(t.repo.find_branch("merged", BranchType::Local).is_err());
         // Commit c is only on feat.
-        assert!(delete(&t.dir, "feat", c, false).is_err());
+        assert!(delete(&t.dir, "feat", c, 0).is_err());
         assert!(t.repo.find_branch("feat", BranchType::Local).is_ok());
         // Seen at another tip: refused even with force.
-        assert!(delete(&t.dir, "feat", a, true).is_err());
-        delete(&t.dir, "feat", c, true).expect("forced");
+        assert!(delete(&t.dir, "feat", a, 1).is_err());
+        delete(&t.dir, "feat", c, 1).expect("one commit agreed");
         assert!(t.repo.find_branch("feat", BranchType::Local).is_err());
         // Restored where it was.
         restore(&t.dir, "feat", c, None).expect("restore");
@@ -239,7 +247,7 @@ mod tests {
         let mut feat = t.repo.find_branch("feat", BranchType::Local).expect("feat");
         feat.set_upstream(Some("origin/feat")).expect("upstream");
         // Same tip as its upstream: nothing lost, no force needed.
-        let d = delete(&t.dir, "feat", c, false).expect("delete");
+        let d = delete(&t.dir, "feat", c, 0).expect("delete");
         let tracking = d.tracking.expect("tracking kept");
         assert_eq!(tracking.remote, "origin");
         assert_eq!(tracking.merge, "refs/heads/feat");
@@ -255,7 +263,7 @@ mod tests {
         let wt_dir = t.dir.with_extension("wt");
         let _ = std::fs::remove_dir_all(&wt_dir);
         worktree::create(&t.dir, &wt_dir, "feat").expect("worktree");
-        let e = delete(&t.dir, "feat", c, true).expect_err("checked out elsewhere");
+        let e = delete(&t.dir, "feat", c, usize::MAX).expect_err("checked out elsewhere");
         assert!(e.to_string().contains("worktree"), "{e}");
         assert!(t.repo.find_branch("feat", BranchType::Local).is_ok());
         let _ = std::fs::remove_dir_all(&wt_dir);

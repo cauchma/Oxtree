@@ -25,6 +25,8 @@ pub struct BranchConfirm {
     /// Commits on no other ref: they disappear from the graph.
     pub lost: usize,
     pub target: BranchTarget,
+    /// Confirmed: the deletion runs (the question stays until its result).
+    pub running: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -43,6 +45,13 @@ fn interrupted() -> String {
     i18n::tr("operation interrupted", "opération interrompue").to_string()
 }
 
+fn head_refused() -> &'static str {
+    i18n::tr(
+        "Checked-out branch (HEAD): cannot be deleted",
+        "Branche extraite (HEAD)\u{a0}: suppression impossible",
+    )
+}
+
 impl App {
     /// The graph screen is the one shown (the sidebar is on it).
     pub(super) fn graph_shown(&self) -> bool {
@@ -52,24 +61,62 @@ impl App {
             || (self.conflicts_open && self.merge.is_some()))
     }
 
-    /// Can the ✕ of the ref at `index` be used now? Not on the checked-out
-    /// branch, a tag, while a question is open or a deletion is running.
-    pub fn can_delete_ref(&self, index: usize) -> bool {
+    /// Why the ✕ of the ref at `index` cannot be used now, or `None` when
+    /// it can.
+    pub fn delete_blocked(&self, index: usize) -> Option<&'static str> {
         let Some(r) = self.loaded().and_then(|l| l.data.refs.get(index)) else {
-            return false;
+            return Some("");
         };
-        let free = match r.kind {
-            RefKind::Local => !r.is_head && !self.branch_busy,
-            RefKind::Remote => self.remote_busy.is_none(),
-            RefKind::Tag => false,
+        let busy = match r.kind {
+            RefKind::Local if r.is_head => return Some(head_refused()),
+            RefKind::Local => self.branch_busy,
+            RefKind::Remote if r.remote.is_none() => {
+                return Some(i18n::tr(
+                    "No configured remote matches this branch: cannot be deleted from here",
+                    "Aucun remote configuré ne correspond à cette branche\u{a0}: \
+                     suppression impossible d'ici",
+                ));
+            }
+            RefKind::Remote => self.remote_busy.is_some(),
+            RefKind::Tag => return Some(""),
         };
-        free && self.branch_confirm.is_none()
+        if self.branch_confirm.is_some() {
+            Some(i18n::tr(
+                "A confirmation is already open",
+                "Une confirmation est déjà ouverte",
+            ))
+        } else if busy {
+            Some(i18n::tr(
+                "An operation is already in progress…",
+                "Une opération est déjà en cours…",
+            ))
+        } else {
+            None
+        }
+    }
+
+    /// Del on the highlighted branch: the question, or why not.
+    pub(super) fn delete_key(&mut self) -> Task<Message> {
+        let Some(index) = self.highlight.as_ref().map(|h| h.ref_index) else {
+            return Task::none();
+        };
+        let head = self
+            .loaded()
+            .and_then(|l| l.data.refs.get(index))
+            .is_some_and(|r| r.kind == RefKind::Local && r.is_head);
+        if head {
+            self.remote_notice = Some((false, head_refused().to_string()));
+            self.notice_action = None;
+            return self.arm_notice();
+        }
+        self.ask_delete_branch(index);
+        Task::none()
     }
 
     /// Opens the confirmation under the row of ref `index`, with the number
     /// of commits found on no other ref (read from the loaded graph).
     pub(super) fn ask_delete_branch(&mut self, index: usize) {
-        if !self.can_delete_ref(index) {
+        if self.delete_blocked(index).is_some() {
             return;
         }
         let Some(loaded) = self.loaded() else {
@@ -94,7 +141,16 @@ impl App {
                 upstream: r.upstream.clone(),
             },
             RefKind::Remote => {
-                let Some((remote, branch)) = r.name.split_once('/') else {
+                // Resolved on load (a remote name may hold a "/").
+                let Some(remote) = r.remote.clone() else {
+                    return;
+                };
+                let Some(branch) = r
+                    .name
+                    .strip_prefix(remote.as_str())
+                    .and_then(|b| b.strip_prefix('/'))
+                    .map(str::to_string)
+                else {
                     return;
                 };
                 // The local branch tracking it, or of the same name.
@@ -110,8 +166,8 @@ impl App {
                     })
                     .map(|l| l.name.clone());
                 BranchTarget::Remote {
-                    remote: remote.to_string(),
-                    branch: branch.to_string(),
+                    remote,
+                    branch,
                     local,
                 }
             }
@@ -125,30 +181,40 @@ impl App {
             hash: commit.short.clone(),
             lost,
             target,
+            running: false,
         });
     }
 
+    /// Cancel / Esc: not once the deletion runs.
+    pub(super) fn cancel_delete_branch(&mut self) {
+        if self.branch_confirm.as_ref().is_some_and(|c| !c.running) {
+            self.branch_confirm = None;
+        }
+    }
+
     pub(super) fn confirm_delete_branch(&mut self) -> Task<Message> {
-        let Some(c) = self.branch_confirm.take() else {
+        let local_busy = self.branch_busy;
+        let remote_busy = self.remote_busy.is_some();
+        let Some(c) = self.branch_confirm.as_mut().filter(|c| !c.running) else {
             return Task::none();
         };
         let path = self.path.clone();
-        match c.target {
+        match &c.target {
             BranchTarget::Local { .. } => {
-                if self.branch_busy {
+                if local_busy {
                     return Task::none();
                 }
+                c.running = true;
+                // At most the commits announced may go: checked again.
+                let (name, hash, oid, allowed) = (c.name.clone(), c.hash.clone(), c.oid, c.lost);
                 self.branch_busy = true;
                 self.remote_notice = None;
                 self.notice_action = None;
-                // Announced as losing commits: forced; otherwise checked again.
-                let force = c.lost > 0;
-                let (name, hash, oid) = (c.name, c.hash, c.oid);
                 let asked = path.clone();
                 let n = name.clone();
                 Task::perform(
                     background(move || {
-                        branch::delete(&path, &n, oid, force).map_err(|e| e.to_string())
+                        branch::delete(&path, &n, oid, allowed).map_err(|e| e.to_string())
                     }),
                     move |r| {
                         Message::BranchDeleted(
@@ -161,15 +227,18 @@ impl App {
                 )
             }
             BranchTarget::Remote { remote, branch, .. } => {
-                if self.remote_busy.is_some() {
+                if remote_busy {
                     return Task::none();
                 }
+                c.running = true;
+                let (remote, branch, expected) =
+                    (remote.clone(), branch.clone(), c.oid.to_string());
                 self.remote_busy = Some(RemoteOp::DeleteBranch);
                 self.remote_notice = None;
                 self.notice_action = None;
                 let (r, b) = (remote.clone(), branch.clone());
                 Task::perform(
-                    background(move || remote::delete_remote_branch(&path, &r, &b)),
+                    background(move || remote::delete_remote_branch(&path, &r, &b, &expected)),
                     move |r| {
                         Message::RemoteBranchDeleted(
                             remote.clone(),
@@ -189,10 +258,12 @@ impl App {
         hash: &str,
         result: Result<branch::Deleted, String>,
     ) -> Task<Message> {
-        self.branch_busy = false;
+        // Another project since: `switch_to` already reset everything.
         if asked != self.path {
             return Task::none();
         }
+        self.branch_busy = false;
+        self.branch_confirm = None;
         match result {
             Ok(deleted) => {
                 let headline = if i18n::is_fr() {
@@ -206,7 +277,6 @@ impl App {
                     oid: deleted.oid,
                     upstream: deleted.tracking,
                 });
-                Task::batch([self.reload(), self.arm_notice()])
             }
             Err(e) => {
                 let headline = if i18n::is_fr() {
@@ -216,9 +286,10 @@ impl App {
                 };
                 self.remote_notice = Some((false, format!("{headline}\n{e}")));
                 self.notice_action = None;
-                self.arm_notice()
             }
         }
+        // Refused because the branch changed: the graph shows it as it is now.
+        Task::batch([self.reload(), self.arm_notice()])
     }
 
     pub(super) fn remote_branch_deleted(
@@ -228,6 +299,7 @@ impl App {
         result: Result<String, String>,
     ) -> Task<Message> {
         self.remote_busy = None;
+        self.branch_confirm = None;
         self.notice_action = None;
         match result {
             Ok(text) => {
@@ -240,16 +312,16 @@ impl App {
                 Task::batch([self.reload(), self.arm_notice()])
             }
             Err(e) => {
-                let headline = remote::explain(&e).map_or_else(
-                    || {
-                        if i18n::is_fr() {
-                            format!("Impossible de supprimer {branch} sur {remote}")
-                        } else {
-                            format!("Could not delete {branch} on {remote}")
-                        }
-                    },
-                    str::to_string,
-                );
+                let headline = match (remote::explain(&e), i18n::is_fr()) {
+                    (Some(cause), true) => {
+                        format!("Impossible de supprimer {branch} sur {remote}\u{a0}: {cause}")
+                    }
+                    (Some(cause), false) => {
+                        format!("Could not delete {branch} on {remote}: {cause}")
+                    }
+                    (None, true) => format!("Impossible de supprimer {branch} sur {remote}"),
+                    (None, false) => format!("Could not delete {branch} on {remote}"),
+                };
                 self.remote_notice = Some((false, format!("{headline}\n{e}")));
                 self.arm_notice()
             }
@@ -292,10 +364,10 @@ impl App {
         name: &str,
         result: Result<(), String>,
     ) -> Task<Message> {
-        self.branch_busy = false;
         if asked != self.path {
             return Task::none();
         }
+        self.branch_busy = false;
         self.notice_action = None;
         match result {
             Ok(()) => {
