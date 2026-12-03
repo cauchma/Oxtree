@@ -32,6 +32,9 @@ Ce document recense les principaux choix d'implémentation, compromis UX et limi
 - **Typographie FR** : espace insécable (U+00A0) avant « : », « ; », « ? », « ! » et à l'intérieur de « » ; les anciennes chaînes migrent au fil des tâches.
 - **Polices** : `Inter` sous Linux et `Segoe UI` (police système) sous Windows pour la netteté des contrôles 12–13 px ; `JetBrains Mono` partout pour le code, les chemins et les hashs.
 - **Préférences persistées** (`src/settings.rs`) : fichier `settings.ini` léger hors du dépôt (`%APPDATA%\Oxtree\settings.ini` sous Windows, `~/.config/oxtree/settings.ini` sous Linux), écrit atomiquement (fichier temporaire + renommage).
+- **Réglages** : écran plein dans la fenêtre (comme Projets / PR), ouvert par l'engrenage en haut à droite ou Ctrl+, ; application et enregistrement immédiats, pas de bouton Enregistrer ; multi-fenêtre d'iced écartée (coût `daemon`). Les interrupteurs de l'écran envoient les mêmes messages que leurs équivalents en contexte (une seule valeur). Un échec d'enregistrement s'affiche en bas de l'écran (réglages appliqués pour la session).
+- **Accès rapides conservés** : thème dans la barre d'état ; la langue quitte la barre d'état (Réglages et écran d'accueil).
+- **Barre du haut étroite** : l'engrenage n'est jamais masqué ; à 1060 px en français, les noms du dépôt et de la branche sont raccourcis (8 caractères minimum chacun) plutôt que rognés.
 - **Sélecteur de dossier natif** (`src/picker.rs`) : appel COM direct à `IFileOpenDialog` sous Windows et `zenity` / `kdialog` sous Linux, sans crate supplémentaire.
 
 ## Plateformes et packaging
