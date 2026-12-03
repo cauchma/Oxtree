@@ -363,6 +363,19 @@ fn labelled_button<'a>(
 /// Way back to the graph: flat, an arrow and a label, like the project and
 /// branch buttons of the top bar (issue #8: no more bordered "← …" button).
 pub(crate) fn back_button<'a>(label: &'a str, msg: Message) -> Element<'a, Message> {
+    back_button_hint(
+        label,
+        i18n::tr("Back to graph (Esc)", "Revenir au graphe (Échap)"),
+        msg,
+    )
+}
+
+/// `back_button` with its own tooltip (another destination than the graph).
+pub(crate) fn back_button_hint<'a>(
+    label: &'a str,
+    hint: &'a str,
+    msg: Message,
+) -> Element<'a, Message> {
     tip(
         button(
             row![
@@ -385,7 +398,7 @@ pub(crate) fn back_button<'a>(label: &'a str, msg: Message) -> Element<'a, Messa
         })
         .style(theme::button_item(false))
         .on_press(msg),
-        i18n::tr("Back to graph (Esc)", "Revenir au graphe (Échap)"),
+        hint,
     )
 }
 
@@ -516,7 +529,8 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
     let mut count = 0;
 
     if loaded.is_some() {
-        let changes_open = app.changes_open;
+        // Under Settings, the screen below is not the one shown.
+        let changes_open = app.changes_open && !app.settings_open;
         let changes_word = i18n::tr("Changes", "Modifications");
         // Counted when the status is read (`App::change_count`): none before
         // the first read, after a failed one (bare repository…) or at 0.
@@ -740,13 +754,21 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
             .padding(0)
             .style(theme::button_item(app.settings_open))
             .on_press(Message::ToggleSettings),
-        i18n::tr("Settings (Ctrl+,)", "Réglages (Ctrl+,)"),
+        if app.settings_open {
+            i18n::tr("Close settings (Esc)", "Fermer les réglages (Échap)")
+        } else {
+            i18n::tr("Settings (Ctrl+,)", "Réglages (Ctrl+,)")
+        },
     ));
     width += BAR_SEPARATOR_W + theme::CONTROL_M;
     count += 2;
     width += 8.0 * (count - 1) as f32;
     (actions.into(), width)
 }
+
+/// Top bar identity without its two names: gap, branch icon, gap and
+/// paddings, project switcher paddings, gap and chevron.
+const IDENTITY_FIXED_W: f32 = 12.0 + 14.0 + 8.0 + 20.0 + 20.0 + 8.0 + 12.0;
 
 /// Characters kept for the branch and the repository names: the tier's caps
 /// (`caps`), cut further, the longer first and down to 8 each, so that both
@@ -758,12 +780,10 @@ fn identity_caps(
     room: f32,
 ) -> (usize, usize) {
     const MIN: usize = 8;
-    // Gap, branch icon, gap and paddings, switcher paddings, gap and chevron.
-    let fixed = 12.0 + 14.0 + 8.0 + 20.0 + 20.0 + 8.0 + 12.0;
     let mut branch = branch_len.min(branch_cap);
     let mut name = name_len.min(name_cap);
     let fits = |b: usize, n: usize| {
-        theme::mono_width(b, 13.0) + theme::mono_width(n, 14.0) + fixed <= room
+        theme::mono_width(b, 13.0) + theme::mono_width(n, 14.0) + IDENTITY_FIXED_W <= room
     };
     while !fits(branch, name) && (branch > MIN || name > MIN) {
         if branch >= name && branch > MIN || name <= MIN {
@@ -829,8 +849,8 @@ fn top_bar(app: &App) -> Element<'_, Message> {
         )
         .height(theme::CONTROL_M)
         .padding(Padding::from([0.0, 10.0]))
-        .style(theme::button_item(app.projects_open))
-        .on_press(if app.projects_open {
+        .style(theme::button_item(app.projects_open && !app.settings_open))
+        .on_press(if app.projects_open && !app.settings_open {
             Message::CloseProjects
         } else {
             Message::OpenProjects
@@ -1514,9 +1534,14 @@ fn remote_notice(app: &App) -> Option<Element<'_, Message>> {
 
 /// Title bar of a full-window screen (`BAR_H` high): way back to the graph.
 pub(crate) fn back_bar(title: &str, back: Message) -> Element<'_, Message> {
+    back_bar_to(title, back_button(i18n::tr("Graph", "Graphe"), back))
+}
+
+/// `back_bar` with its own way back (`back_button_hint`).
+pub(crate) fn back_bar_to<'a>(title: &'a str, back: Element<'a, Message>) -> Element<'a, Message> {
     container(
         row![
-            back_button(i18n::tr("Graph", "Graphe"), back),
+            back,
             text(title)
                 .size(14)
                 .font(theme::SANS_SEMIBOLD)
@@ -1570,7 +1595,7 @@ mod tests {
         let room = narrow_room();
         let (b, n) = identity_caps(Tier::S.caps(), (40, 40), room);
         assert!(b >= 8 && n >= 8);
-        let used = theme::mono_width(b, 13.0) + theme::mono_width(n, 14.0) + 94.0;
+        let used = theme::mono_width(b, 13.0) + theme::mono_width(n, 14.0) + IDENTITY_FIXED_W;
         assert!(used <= room, "{used} > {room}");
     }
 

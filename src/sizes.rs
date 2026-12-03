@@ -1,6 +1,6 @@
-//! Panel and column sizes the user can change by dragging a divider (kept in
-//! memory for the session; a double-click on a divider restores the default,
-//! the "Settings" screen restores them all).
+//! Panel and column sizes the user can change by dragging a divider (saved
+//! with the settings, `settings.ini`; a double-click on a divider restores
+//! its default, the "Settings" screen restores them all).
 
 use iced::{Point, Size};
 

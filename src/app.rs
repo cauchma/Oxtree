@@ -298,10 +298,10 @@ pub struct App {
     /// "Projets" screen open over a loaded repository.
     pub projects_open: bool,
     /// "Settings" screen open (over any screen with the top bar).
-    pub settings_open: bool,
+    pub(crate) settings_open: bool,
     /// Why the last save of the settings failed (shown on that screen);
     /// cleared by the next successful save.
-    pub settings_error: Option<String>,
+    pub(crate) settings_error: Option<String>,
     /// Why the last project could not be opened (shown on that screen).
     pub projects_error: Option<String>,
     /// Projects whose folder no longer exists (checked when the screen opens).
@@ -531,7 +531,8 @@ pub enum Message {
     DismissRemote,
     ToggleOnlyOrigin,
     ToggleOnlyCurrent,
-    SettingsSaved(Result<(), String>),
+    /// Ticket of the save (`settings::ticket`) and its result.
+    SettingsSaved(u64, Result<(), String>),
     /// Opens or closes the "Settings" screen (gear, Ctrl+,).
     ToggleSettings,
     CloseSettings,
@@ -1494,7 +1495,7 @@ impl App {
                     self.theme_menu = false;
                 } else if self.confirm.is_some() {
                     self.confirm = None;
-                } else if self.projects_open && self.wt_confirm.is_some() {
+                } else if self.projects_open && !self.settings_open && self.wt_confirm.is_some() {
                     self.wt_confirm = None;
                 } else if self.merge_error.is_some() {
                     self.merge_error = None;
@@ -1504,7 +1505,7 @@ impl App {
                     self.remote_notice = None;
                     self.notice_action = None;
                 } else if self.settings_open {
-                    self.settings_open = false;
+                    return self.update(Message::CloseSettings);
                 } else if self.projects_open {
                     return self.update(Message::CloseProjects);
                 } else if self.pr_open && self.remote_busy.is_none() {
@@ -1862,7 +1863,9 @@ impl App {
             {
                 Task::none()
             }
-            Message::ToggleChanges if self.changes_open => self.update(Message::CloseChanges),
+            Message::ToggleChanges if self.changes_open && !self.settings_open => {
+                self.update(Message::CloseChanges)
+            }
             Message::ToggleChanges => self.update(Message::OpenChanges),
             Message::ChangesLoaded(asked, result) => {
                 let next = if self.changes_read.finish() {
@@ -2338,25 +2341,36 @@ impl App {
                 let toggled = self.set_only_current(!self.only_current);
                 Task::batch([toggled, self.save_settings()])
             }
-            Message::SettingsSaved(Ok(())) => {
-                self.settings_error = None;
+            Message::SettingsSaved(ticket, Ok(())) => {
+                // An older save may end after a newer one failed: only the
+                // last one asked tells whether the settings are on disk.
+                if settings::is_latest(ticket) {
+                    self.settings_error = None;
+                }
                 Task::none()
             }
             // No top bar over the conflict screen: no way in from there.
             Message::ToggleSettings if self.conflicts_open && self.merge.is_some() => Task::none(),
             Message::ToggleSettings if self.settings_open => self.update(Message::CloseSettings),
+            // Over the screen it was opened from, which stays as it is (its
+            // flags kept): `view` and Escape test `settings_open` first.
             Message::ToggleSettings => {
-                // Like the other full-window screens: one at a time.
                 self.settings_open = true;
-                self.projects_open = false;
-                self.projects_error = None;
-                self.pr_open = false;
-                self.changes_open = false;
                 Task::none()
             }
             Message::CloseSettings => {
                 self.settings_open = false;
-                Task::none()
+                if self.changes_open || self.pr_open || self.projects_open {
+                    return Task::none();
+                }
+                // Back on the graph: the list is rebuilt, back where it was.
+                operation::scroll_to(
+                    Id::new(LIST_ID),
+                    scrollable::AbsoluteOffset {
+                        x: None,
+                        y: Some(self.scroll_y),
+                    },
+                )
             }
             Message::ResetSizes => {
                 self.drag = None;
@@ -2364,11 +2378,9 @@ impl App {
                 self.save_settings()
             }
             Message::OpenSettingsFolder => {
-                let Some(dir) = settings::path().and_then(|p| p.parent().map(Path::to_path_buf))
-                else {
-                    return Task::none();
-                };
-                Task::perform(background(move || remote::open_folder(&dir)), |r| match r {
+                // Created on this click if no setting was saved yet.
+                let open = || settings::create_dir().and_then(|dir| remote::open_folder(&dir));
+                Task::perform(background(open), |r| match r {
                     Some(Err(e)) => Message::SettingsFolderFailed(e),
                     _ => Message::Noop,
                 })
@@ -2405,6 +2417,8 @@ impl App {
                     self.wt_confirm = None;
                     self.load_worktrees()
                 } else {
+                    // The welcome screen is the projects list: shown again.
+                    self.settings_open = false;
                     Task::none()
                 };
                 self.projects_error = None;
@@ -2487,11 +2501,11 @@ impl App {
                 self.save_settings()
             }
             // Shown at the bottom of the Settings screen while it is open.
-            Message::SettingsSaved(Err(e)) if self.settings_open => {
+            Message::SettingsSaved(_, Err(e)) if self.settings_open => {
                 self.settings_error = Some(e);
                 Task::none()
             }
-            Message::SettingsSaved(Err(e)) => {
+            Message::SettingsSaved(_, Err(e)) => {
                 self.settings_error = Some(e.clone());
                 self.remote_notice = Some((
                     false,
@@ -2626,8 +2640,11 @@ impl App {
                 Task::none()
             }
             Message::ToggleSidebar => {
-                self.changes_open = false;
-                self.pr_open = false;
+                // From Settings: the screen below is kept (back there after).
+                if !self.settings_open {
+                    self.changes_open = false;
+                    self.pr_open = false;
+                }
                 self.sidebar_open = !self.sidebar_open;
                 self.save_settings()
             }
@@ -2840,10 +2857,13 @@ impl App {
     fn save_settings(&self) -> Task<Message> {
         let s = self.settings();
         let ticket = settings::ticket();
-        Task::perform(background(move || settings::save(&s, ticket)), |r| {
-            Message::SettingsSaved(r.unwrap_or_else(|| {
-                Err(i18n::tr("write interrupted", "écriture interrompue").to_string())
-            }))
+        Task::perform(background(move || settings::save(&s, ticket)), move |r| {
+            Message::SettingsSaved(
+                ticket,
+                r.unwrap_or_else(|| {
+                    Err(i18n::tr("write interrupted", "écriture interrompue").to_string())
+                }),
+            )
         })
     }
 

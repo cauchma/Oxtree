@@ -73,6 +73,25 @@ pub fn ticket() -> u64 {
     NEXT_TICKET.fetch_add(1, Ordering::Relaxed)
 }
 
+/// Whether `ticket` is the last save asked (an older one says nothing about
+/// the file any more).
+pub(crate) fn is_latest(ticket: u64) -> bool {
+    NEXT_TICKET.load(Ordering::Relaxed) == ticket + 1
+}
+
+/// Creates the settings folder if needed (outside any repository; on an
+/// explicit click, "Open folder") and gives its path.
+pub(crate) fn create_dir() -> Result<PathBuf, String> {
+    let sep = if i18n::is_fr() { "\u{a0}: " } else { ": " };
+    let dir = path()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .ok_or_else(|| {
+            i18n::tr("no configuration folder", "pas de dossier de configuration").to_string()
+        })?;
+    fs::create_dir_all(&dir).map_err(|e| format!("{}{sep}{e}", dir.display()))?;
+    Ok(dir)
+}
+
 /// Writes the settings of this user. Saves run on background threads: one
 /// at a time, and an older one (smaller `ticket`) never overwrites a newer.
 pub fn save(settings: &Settings, ticket: u64) -> Result<(), String> {

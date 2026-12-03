@@ -1,17 +1,19 @@
 //! Screen "Settings": every preference in one place, applied and saved at
 //! once (no "Save" button). Each control sends the message of its in-context
 //! twin (status bar, sidebar, diff and conflict screens): one value, one
-//! logic.
+//! logic. It opens over the current screen and goes back to it.
 
 use iced::widget::text::Wrapping;
 use iced::widget::{Space, button, checkbox, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Fill, Padding};
 
-use crate::app::{App, ConflictsView, DiffLayout, Message};
+use crate::app::{App, ConflictsView, DiffLayout, LoadState, Message};
 use crate::i18n::{self, Lang};
 use crate::settings;
+use crate::sizes::Sizes;
 use crate::theme;
-use crate::ui::{back_bar, hline, text_button, theme_item};
+use crate::ui::icons::{Icon, icon};
+use crate::ui::{back_bar_to, back_button_hint, hline, text_button, theme_item, tip};
 
 /// Widest the card gets (px); narrower windows get the window.
 const CARD_MAX_W: f32 = 640.0;
@@ -21,20 +23,9 @@ pub(crate) fn view(app: &App) -> Element<'_, Message> {
     // EDITOR / ÉDITEUR (T-012): its section goes here, between DISPLAY and
     // ABOUT, built like the others (`section` + `setting`).
     card = card.push(about());
-    if let Some(e) = &app.settings_error {
-        card = card.push(
-            text(if i18n::is_fr() {
-                format!("Réglages non enregistrés\u{a0}: {e} (appliqués pour cette session)")
-            } else {
-                format!("Settings could not be saved: {e} (applied for this session)")
-            })
-            .size(12)
-            .color(theme::p().del),
-        );
-    }
 
-    column![
-        back_bar(i18n::tr("Settings", "Réglages"), Message::CloseSettings),
+    let mut screen = column![
+        back_bar_to(i18n::tr("Settings", "Réglages"), back(app)),
         hline(),
         scrollable(
             container(
@@ -50,8 +41,63 @@ pub(crate) fn view(app: &App) -> Element<'_, Message> {
         .direction(theme::vertical_scrollbar())
         .style(theme::scroll_style)
         .height(Fill),
-    ]
-    .into()
+    ];
+    // Fixed at the bottom, out of the scrolling: always in sight.
+    if let Some(e) = &app.settings_error {
+        screen = screen.push(hline()).push(save_error(e));
+    }
+    screen.into()
+}
+
+/// Way back, named after the screen Settings was opened from.
+fn back(app: &App) -> Element<'_, Message> {
+    let (label, hint) = if !matches!(app.state, LoadState::Ready(_)) {
+        (
+            i18n::tr("Back", "Retour"),
+            i18n::tr("Close settings (Esc)", "Fermer les réglages (Échap)"),
+        )
+    } else if app.projects_open {
+        (
+            i18n::tr("Projects", "Projets"),
+            i18n::tr("Back to projects (Esc)", "Revenir aux projets (Échap)"),
+        )
+    } else if app.pr_open {
+        (
+            "Pull request",
+            i18n::tr(
+                "Back to pull request (Esc)",
+                "Revenir à la pull request (Échap)",
+            ),
+        )
+    } else if app.changes_open {
+        (
+            i18n::tr("Changes", "Modifications"),
+            i18n::tr("Back to changes (Esc)", "Revenir aux modifications (Échap)"),
+        )
+    } else {
+        (
+            i18n::tr("Graph", "Graphe"),
+            i18n::tr("Back to graph (Esc)", "Revenir au graphe (Échap)"),
+        )
+    };
+    back_button_hint(label, hint, Message::CloseSettings)
+}
+
+/// The last save failed: what was set stays for this session.
+fn save_error(e: &str) -> Element<'_, Message> {
+    let msg = if i18n::is_fr() {
+        format!("⚠ Réglages non enregistrés\u{a0}: {e} (appliqués pour cette session)")
+    } else {
+        format!("⚠ Settings could not be saved: {e} (applied for this session)")
+    };
+    container(text(msg).size(13).color(theme::p().error_text))
+        .padding(Padding::from([8.0, theme::PAD_X]))
+        .width(Fill)
+        .style(|_: &iced::Theme| container::Style {
+            background: Some(theme::p().del_gutter.into()),
+            ..container::Style::default()
+        })
+        .into()
 }
 
 /// A titled group of settings: the title as in the sidebar (11 px capitals,
@@ -69,42 +115,66 @@ fn section<'a>(
     column![title, column(rows).spacing(12)].spacing(12).into()
 }
 
-/// One setting: its label (13 px) and a one-line help (12 px, muted) on the
-/// left, its control on the right.
+/// Label (13 px), an optional shortcut after it (mono 11 px, muted) and a
+/// one-line help (12 px, muted) under it, when there is one.
+fn caption<'a>(label: &'a str, shortcut: Option<&'a str>, help: &'a str) -> Element<'a, Message> {
+    let mut title = row![text(label).size(13)]
+        .spacing(8)
+        .align_y(Alignment::Center);
+    if let Some(keys) = shortcut {
+        title = title.push(
+            text(keys)
+                .size(11)
+                .font(theme::MONO)
+                .color(theme::p().text_muted)
+                .wrapping(Wrapping::None),
+        );
+    }
+    let mut col = column![title].spacing(4).width(Fill);
+    if !help.is_empty() {
+        col = col.push(text(help).size(12).color(theme::p().text_muted));
+    }
+    col.into()
+}
+
+/// One setting: its caption on the left, its control on the right.
 fn setting<'a>(
     label: &'a str,
     help: &'a str,
     control: impl Into<Element<'a, Message>>,
 ) -> Element<'a, Message> {
-    row![
-        column![
-            text(label).size(13),
-            text(help).size(12).color(theme::p().text_muted),
-        ]
-        .spacing(4)
-        .width(Fill),
-        control.into(),
-    ]
-    .spacing(16)
-    .align_y(Alignment::Center)
-    .into()
+    row![caption(label, None, help), control.into()]
+        .spacing(16)
+        .align_y(Alignment::Center)
+        .into()
 }
 
-/// An on / off setting: a checkbox sending `msg`, as its in-context twin.
+/// An on / off setting: the whole row is clickable, the box on the right;
+/// both send `msg`, as its in-context twin.
 fn switch<'a>(
     label: &'a str,
+    shortcut: Option<&'a str>,
     help: &'a str,
     on: bool,
-    msg: impl Fn(bool) -> Message + 'a,
+    msg: Message,
 ) -> Element<'a, Message> {
-    setting(
-        label,
-        help,
-        checkbox(on)
-            .on_toggle(msg)
-            .size(14)
-            .style(theme::checkbox_style),
+    let toggled = msg.clone();
+    button(
+        row![
+            caption(label, shortcut, help),
+            checkbox(on)
+                .on_toggle(move |_| toggled.clone())
+                .size(14)
+                .style(theme::checkbox_style),
+        ]
+        .spacing(16)
+        .align_y(Alignment::Center),
     )
+    .width(Fill)
+    .padding(Padding::from([4.0, 8.0]))
+    .style(theme::button_item(false))
+    .on_press(msg)
+    .into()
 }
 
 /// One button of a segmented control (as "Blocks | Three columns" of the
@@ -118,12 +188,14 @@ fn segment<'a>(label: &'a str, active: bool, msg: Message) -> Element<'a, Messag
         .into()
 }
 
+/// Two-choice control: `(label, active, message)` for each side.
+fn segments<'a>(a: (&'a str, bool, Message), b: (&'a str, bool, Message)) -> Element<'a, Message> {
+    row![segment(a.0, a.1, a.2), segment(b.0, b.1, b.2)]
+        .spacing(4)
+        .into()
+}
+
 fn appearance(app: &App) -> Element<'_, Message> {
-    let lang = row![
-        segment("English", app.lang == Lang::En, Message::SetLang(Lang::En)),
-        segment("Français", app.lang == Lang::Fr, Message::SetLang(Lang::Fr)),
-    ]
-    .spacing(4);
     let theme_row = column![
         setting(
             i18n::tr("Theme", "Thème"),
@@ -144,7 +216,10 @@ fn appearance(app: &App) -> Element<'_, Message> {
             setting(
                 i18n::tr("Language", "Langue"),
                 i18n::tr("Language of the interface.", "Langue de l'interface."),
-                lang,
+                segments(
+                    ("English", app.lang == Lang::En, Message::SetLang(Lang::En)),
+                    ("Français", app.lang == Lang::Fr, Message::SetLang(Lang::Fr)),
+                ),
             ),
         ],
     )
@@ -158,7 +233,7 @@ fn theme_grid(app: &App) -> Element<'_, Message> {
             container(
                 text(i18n::tr(en, fr))
                     .size(12)
-                    .color(theme::p().text_muted)
+                    .color(theme::p().text_2)
                     .wrapping(Wrapping::None),
             )
             .padding(Padding::from([4.0, 8.0]))
@@ -183,94 +258,116 @@ fn theme_grid(app: &App) -> Element<'_, Message> {
 fn display(app: &App) -> Element<'_, Message> {
     let split = app.diff_layout == DiffLayout::Split;
     let columns = app.conflicts_view == ConflictsView::Columns;
-    let changes_tree = app.changes_tree;
+    let tree = app.changes_tree;
+    let default_sizes = app.sizes == Sizes::default();
+    let reset = text_button(
+        i18n::tr("Reset", "Réinitialiser"),
+        theme::CONTROL_M,
+        (!default_sizes).then_some(Message::ResetSizes),
+    );
+    let reset: Element<'_, Message> = if default_sizes {
+        tip(reset, i18n::tr("Default sizes", "Tailles par défaut"))
+    } else {
+        reset.into()
+    };
     section(
         "Display",
         "Affichage",
         vec![
             switch(
-                i18n::tr(
-                    "Current branch only (Ctrl+H)",
-                    "Branche courante seule (Ctrl+H)",
-                ),
+                i18n::tr("Current branch only", "Branche courante seule"),
+                Some("Ctrl+H"),
                 i18n::tr(
                     "Graph: hide the branches that don't affect the current one.",
                     "Graphe\u{a0}: masquer les branches qui n'impactent pas la courante.",
                 ),
                 app.only_current,
-                |_| Message::ToggleOnlyCurrent,
+                Message::ToggleOnlyCurrent,
             ),
             switch(
-                i18n::tr("Branches pane (Ctrl+B)", "Volet des branches (Ctrl+B)"),
+                i18n::tr("Branches pane", "Volet des branches"),
+                Some("Ctrl+B"),
                 i18n::tr(
                     "Branches, tags and stashes on the left of the graph.",
                     "Branches, tags et stashes à gauche du graphe.",
                 ),
                 app.sidebar_open,
-                |_| Message::ToggleSidebar,
+                Message::ToggleSidebar,
             ),
             switch(
                 i18n::tr("On origin only", "Sur origin seulement"),
+                None,
                 i18n::tr(
                     "Branches pane: only the local branches also on the remote.",
                     "Volet des branches\u{a0}: seulement les branches locales aussi sur le remote.",
                 ),
                 app.only_origin,
-                |_| Message::ToggleOnlyOrigin,
+                Message::ToggleOnlyOrigin,
             ),
-            switch(
-                i18n::tr("Files as a tree", "Fichiers en arbre"),
+            setting(
+                i18n::tr("Changed files", "Fichiers modifiés"),
                 i18n::tr(
-                    "Changes: modified files by folder rather than as a list.",
-                    "Modifications\u{a0}: fichiers modifiés par dossier plutôt qu'en liste.",
+                    "Changes: full paths, or files grouped by folder.",
+                    "Modifications\u{a0}: chemins complets, ou fichiers rangés par dossier.",
                 ),
-                changes_tree,
-                Message::SetChangesTree,
+                segments(
+                    (
+                        i18n::tr("List", "Liste"),
+                        !tree,
+                        Message::SetChangesTree(false),
+                    ),
+                    (
+                        i18n::tr("Tree", "Arbre"),
+                        tree,
+                        Message::SetChangesTree(true),
+                    ),
+                ),
             ),
-            switch(
-                i18n::tr("Side-by-side diff", "Diff côte à côte"),
+            setting(
+                "Diff",
                 i18n::tr(
-                    "Full-window diff: old and new versions in two columns.",
-                    "Diff plein écran\u{a0}: ancienne et nouvelle version en deux colonnes.",
+                    "Full-window diff: lines stacked, or old and new side by side.",
+                    "Diff plein écran\u{a0}: lignes l'une sous l'autre, ou ancien et nouveau côte à côte.",
                 ),
-                split,
-                |on| {
-                    Message::SetDiffLayout(if on {
-                        DiffLayout::Split
-                    } else {
-                        DiffLayout::Unified
-                    })
-                },
+                segments(
+                    (
+                        i18n::tr("Unified", "Unifié"),
+                        !split,
+                        Message::SetDiffLayout(DiffLayout::Unified),
+                    ),
+                    (
+                        i18n::tr("Side by side", "Côte à côte"),
+                        split,
+                        Message::SetDiffLayout(DiffLayout::Split),
+                    ),
+                ),
             ),
-            switch(
-                i18n::tr("Conflicts in three columns", "Conflits en trois colonnes"),
+            setting(
+                i18n::tr("Merge conflicts", "Conflits de fusion"),
                 i18n::tr(
-                    "Merge conflicts: whole file (ours, result, theirs) rather than one card per conflict.",
-                    "Conflits de fusion\u{a0}: fichier entier (ma version, résultat, leur version) plutôt qu'un bloc par conflit.",
+                    "One card per conflict, or the whole file (ours, result, theirs).",
+                    "Un bloc par conflit, ou le fichier entier (ma version, résultat, leur version).",
                 ),
-                columns,
-                |on| {
-                    Message::SetConflictsView(if on {
-                        ConflictsView::Columns
-                    } else {
-                        ConflictsView::Stacked
-                    })
-                },
+                segments(
+                    (
+                        i18n::tr("Blocks", "Blocs"),
+                        !columns,
+                        Message::SetConflictsView(ConflictsView::Stacked),
+                    ),
+                    (
+                        i18n::tr("Three columns", "Trois colonnes"),
+                        columns,
+                        Message::SetConflictsView(ConflictsView::Columns),
+                    ),
+                ),
             ),
             setting(
                 i18n::tr("Panel and column sizes", "Taille des volets et colonnes"),
                 i18n::tr(
-                    "Set by dragging their dividers (double-click resets one).",
-                    "Réglées en glissant leurs séparateurs (double-clic\u{a0}: une seule).",
+                    "Double-click a divider to reset just that one.",
+                    "Double-cliquer sur un séparateur rétablit sa taille par défaut.",
                 ),
-                text_button(
-                    i18n::tr(
-                        "Reset panel and column sizes",
-                        "Réinitialiser la taille des volets et colonnes",
-                    ),
-                    theme::CONTROL_M,
-                    Some(Message::ResetSizes),
-                ),
+                reset,
             ),
         ],
     )
@@ -290,20 +387,29 @@ fn about<'a>() -> Element<'a, Message> {
     );
     let path = column![
         text(i18n::tr("Settings file", "Fichier des réglages")).size(13),
-        text(path_text)
+        text(path_text.clone())
             .size(12)
             .font(theme::MONO)
             .color(theme::p().text_muted),
     ]
     .spacing(4)
     .width(Fill);
+    let copy = tip(
+        button(container(icon(Icon::Copy, 14.0)).center(Fill))
+            .width(theme::CONTROL_M)
+            .height(theme::CONTROL_M)
+            .padding(0)
+            .style(theme::button_secondary)
+            .on_press_maybe(file.is_some().then_some(Message::CopyText(path_text))),
+        i18n::tr("Copy path", "Copier le chemin"),
+    );
     section(
         "About",
         "À propos",
         vec![
             setting(
                 "Version",
-                i18n::tr("Version of Oxtree running.", "Version d'Oxtree en cours."),
+                "",
                 text(env!("CARGO_PKG_VERSION"))
                     .size(13)
                     .font(theme::MONO)
@@ -311,13 +417,14 @@ fn about<'a>() -> Element<'a, Message> {
             ),
             row![
                 path,
+                copy,
                 text_button(
                     i18n::tr("Open folder", "Ouvrir le dossier"),
                     theme::CONTROL_M,
                     file.is_some().then_some(Message::OpenSettingsFolder),
                 ),
             ]
-            .spacing(16)
+            .spacing(8)
             .align_y(Alignment::Center)
             .into(),
         ],
