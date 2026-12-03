@@ -297,6 +297,11 @@ pub struct App {
     pub projects: Vec<PathBuf>,
     /// "Projets" screen open over a loaded repository.
     pub projects_open: bool,
+    /// "Settings" screen open (over any screen with the top bar).
+    pub settings_open: bool,
+    /// Why the last save of the settings failed (shown on that screen);
+    /// cleared by the next successful save.
+    pub settings_error: Option<String>,
     /// Why the last project could not be opened (shown on that screen).
     pub projects_error: Option<String>,
     /// Projects whose folder no longer exists (checked when the screen opens).
@@ -527,6 +532,14 @@ pub enum Message {
     ToggleOnlyOrigin,
     ToggleOnlyCurrent,
     SettingsSaved(Result<(), String>),
+    /// Opens or closes the "Settings" screen (gear, Ctrl+,).
+    ToggleSettings,
+    CloseSettings,
+    /// Every panel and column back to its default size.
+    ResetSizes,
+    /// Shows the folder of `settings.ini` in the file manager.
+    OpenSettingsFolder,
+    SettingsFolderFailed(String),
     OpenInputChanged(String),
     OpenRepo,
     OpenProjects,
@@ -808,6 +821,8 @@ impl App {
             implicit,
             projects: saved.projects,
             projects_open: false,
+            settings_open: false,
+            settings_error: None,
             projects_error: None,
             projects_missing: HashSet::new(),
             picking: false,
@@ -967,6 +982,12 @@ impl App {
                         Some(Message::ToggleChanges)
                     }
                     Key::Named(Named::F5) => Some(Message::Reload),
+                    // Only when no text field took the key (no "," typed).
+                    Key::Character(",")
+                        if modifiers.command() && status == event::Status::Ignored =>
+                    {
+                        Some(Message::ToggleSettings)
+                    }
                     _ if status == event::Status::Ignored => Some(Message::Key(key, modifiers)),
                     _ => None,
                 }
@@ -1299,6 +1320,7 @@ impl App {
             | Message::ToggleSidebar
             | Message::ToggleOnlyCurrent
             | Message::ToggleChanges
+            | Message::ToggleSettings
             | Message::Reload => true,
             _ => false,
         };
@@ -1423,10 +1445,16 @@ impl App {
             Message::SelectCommit(commit) => {
                 // "Aller à HEAD" from another screen: back to the graph.
                 self.projects_open = false;
+                self.settings_open = false;
                 self.select(commit, true)
             }
             Message::Key(..) if self.conflicts_open && self.merge.is_some() => Task::none(),
-            Message::Key(..) if self.changes_open || self.pr_open || self.projects_open => {
+            Message::Key(..)
+                if self.changes_open
+                    || self.pr_open
+                    || self.projects_open
+                    || self.settings_open =>
+            {
                 Task::none()
             }
             Message::Key(key, modifiers) if self.diff_full => self.diff_key(&key, modifiers),
@@ -1475,6 +1503,8 @@ impl App {
                 } else if self.remote_notice.is_some() {
                     self.remote_notice = None;
                     self.notice_action = None;
+                } else if self.settings_open {
+                    self.settings_open = false;
                 } else if self.projects_open {
                     return self.update(Message::CloseProjects);
                 } else if self.pr_open && self.remote_busy.is_none() {
@@ -1543,6 +1573,7 @@ impl App {
             }
             Message::OpenConflicts => {
                 self.projects_open = false;
+                self.settings_open = false;
                 self.conflicts_open = self.merge.is_some();
                 // From the Modifications screen: back there afterwards.
                 if self.conflicts_open {
@@ -1754,6 +1785,7 @@ impl App {
                 self.pr_open = true;
                 self.changes_open = false;
                 self.projects_open = false;
+                self.settings_open = false;
                 let branch = match self.loaded().map(|l| &l.data.head) {
                     Some(HeadState::Branch { name, .. }) => name.clone(),
                     _ => String::new(),
@@ -1812,6 +1844,7 @@ impl App {
                 self.changes_open = true;
                 self.pr_open = false;
                 self.projects_open = false;
+                self.settings_open = false;
                 self.changes_error = None;
                 Task::batch([self.refresh_changes(), operation::focus(Id::new(COMMIT_ID))])
             }
@@ -2305,7 +2338,52 @@ impl App {
                 let toggled = self.set_only_current(!self.only_current);
                 Task::batch([toggled, self.save_settings()])
             }
-            Message::SettingsSaved(Ok(())) => Task::none(),
+            Message::SettingsSaved(Ok(())) => {
+                self.settings_error = None;
+                Task::none()
+            }
+            // No top bar over the conflict screen: no way in from there.
+            Message::ToggleSettings if self.conflicts_open && self.merge.is_some() => Task::none(),
+            Message::ToggleSettings if self.settings_open => self.update(Message::CloseSettings),
+            Message::ToggleSettings => {
+                // Like the other full-window screens: one at a time.
+                self.settings_open = true;
+                self.projects_open = false;
+                self.projects_error = None;
+                self.pr_open = false;
+                self.changes_open = false;
+                Task::none()
+            }
+            Message::CloseSettings => {
+                self.settings_open = false;
+                Task::none()
+            }
+            Message::ResetSizes => {
+                self.drag = None;
+                self.sizes.reset_all();
+                self.save_settings()
+            }
+            Message::OpenSettingsFolder => {
+                let Some(dir) = settings::path().and_then(|p| p.parent().map(Path::to_path_buf))
+                else {
+                    return Task::none();
+                };
+                Task::perform(background(move || remote::open_folder(&dir)), |r| match r {
+                    Some(Err(e)) => Message::SettingsFolderFailed(e),
+                    _ => Message::Noop,
+                })
+            }
+            Message::SettingsFolderFailed(e) => {
+                self.remote_notice = Some((
+                    false,
+                    format!(
+                        "{}\n{e}",
+                        i18n::tr("Could not open folder", "Impossible d'ouvrir le dossier")
+                    ),
+                ));
+                self.notice_action = None;
+                self.arm_notice()
+            }
             Message::OpenInputChanged(s) => {
                 self.open_input = s;
                 Task::none()
@@ -2322,6 +2400,7 @@ impl App {
             Message::OpenProjects => {
                 let worktrees = if self.loaded().is_some() {
                     self.projects_open = true;
+                    self.settings_open = false;
                     self.wt_notice = None;
                     self.wt_confirm = None;
                     self.load_worktrees()
@@ -2407,7 +2486,13 @@ impl App {
                 self.projects_missing.remove(&path);
                 self.save_settings()
             }
+            // Shown at the bottom of the Settings screen while it is open.
+            Message::SettingsSaved(Err(e)) if self.settings_open => {
+                self.settings_error = Some(e);
+                Task::none()
+            }
             Message::SettingsSaved(Err(e)) => {
+                self.settings_error = Some(e.clone());
                 self.remote_notice = Some((
                     false,
                     format!(
@@ -2587,7 +2672,8 @@ impl App {
             }
             Message::ToggleSearch => {
                 // Over another screen the button shows "closed": it opens.
-                let covered = self.changes_open || self.pr_open || self.projects_open;
+                let covered =
+                    self.changes_open || self.pr_open || self.projects_open || self.settings_open;
                 if self.search.open && !covered {
                     self.update(Message::CloseSearch)
                 } else {
@@ -2600,6 +2686,7 @@ impl App {
                 self.changes_open = false;
                 self.pr_open = false;
                 self.projects_open = false;
+                self.settings_open = false;
                 self.search.open = true;
                 operation::focus(Id::new(SEARCH_ID))
             }

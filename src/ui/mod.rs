@@ -10,6 +10,7 @@ mod minimap;
 mod pr;
 mod projects;
 mod search;
+mod settings;
 mod sidebar;
 
 use iced::widget::text::Wrapping;
@@ -205,6 +206,8 @@ pub(crate) fn column_handle<'a>(app: &App, divider: Divider) -> Element<'a, Mess
 
 pub fn view(app: &App) -> Element<'_, Message> {
     let body: Element<'_, Message> = match &app.state {
+        // Over any screen with the top bar, the welcome screen included.
+        _ if app.settings_open => settings::view(app),
         LoadState::Loading => centered(
             column![
                 text(i18n::tr("Loading history…", "Chargement de l'historique…"))
@@ -257,8 +260,10 @@ pub fn view(app: &App) -> Element<'_, Message> {
     // The theme menu floats over the window, above the status bar. Its layer
     // is always there (empty when closed): the screen below keeps its state.
     // Screens with the status bar: the graph and Modifications.
-    let with_status =
-        matches!(app.state, LoadState::Ready(_)) && !app.projects_open && !app.pr_open;
+    let with_status = matches!(app.state, LoadState::Ready(_))
+        && !app.projects_open
+        && !app.pr_open
+        && !app.settings_open;
     let menu: Element<'_, Message> = if app.theme_menu && with_status {
         theme_menu(app)
     } else {
@@ -483,11 +488,26 @@ pub(crate) fn label_w(label: &str, size: f32) -> f32 {
     theme::mono_width(label.chars().count(), size)
 }
 
+/// Vertical line between groups of the top bar: 1 px and 4 px on each side.
+fn bar_separator<'a>() -> Element<'a, Message> {
+    container(
+        container(Space::new())
+            .width(1)
+            .height(24)
+            .style(theme::divider),
+    )
+    .padding(Padding::from([0.0, 4.0]))
+    .into()
+}
+
+/// Width of `bar_separator`.
+const BAR_SEPARATOR_W: f32 = 9.0;
+
 /// Right part of the top bar and its width (upper bound): it is laid out
 /// first and keeps its width, whatever the window.
 fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
     let loaded = app.loaded();
-    let other_screen = app.changes_open || app.pr_open || app.projects_open;
+    let other_screen = app.changes_open || app.pr_open || app.projects_open || app.settings_open;
     // Every control of the bar is 28 px high, like the project and branch
     // buttons (issue #5); 13 px labels, 12 px paddings.
     let button_w = |label: &str| label_w(label, 13.0) + 24.0;
@@ -606,16 +626,8 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
         ));
 
         // Sync group, after a separator.
-        actions = actions.push(
-            container(
-                container(Space::new())
-                    .width(1)
-                    .height(24)
-                    .style(theme::divider),
-            )
-            .padding(Padding::from([0.0, 4.0])),
-        );
-        width += 9.0;
+        actions = actions.push(bar_separator());
+        width += BAR_SEPARATOR_W;
         count += 1;
     }
 
@@ -718,8 +730,49 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
             "Créer une pull request GitHub pour la branche courante",
         ),
     ));
+    // Settings, last and never hidden (any tier, with or without a
+    // repository), after the same separator. Room for T-012's editor
+    // choice is on that screen, not here.
+    actions = actions.push(bar_separator()).push(tip(
+        button(container(icon(Icon::Gear, 16.0)).center(Fill))
+            .width(theme::CONTROL_M)
+            .height(theme::CONTROL_M)
+            .padding(0)
+            .style(theme::button_item(app.settings_open))
+            .on_press(Message::ToggleSettings),
+        i18n::tr("Settings (Ctrl+,)", "Réglages (Ctrl+,)"),
+    ));
+    width += BAR_SEPARATOR_W + theme::CONTROL_M;
+    count += 2;
     width += 8.0 * (count - 1) as f32;
     (actions.into(), width)
+}
+
+/// Characters kept for the branch and the repository names: the tier's caps
+/// (`caps`), cut further, the longer first and down to 8 each, so that both
+/// buttons fit in `room` (the actions keep their width: in French, at the
+/// narrowest window, long names would be clipped otherwise).
+fn identity_caps(
+    (branch_cap, name_cap): (usize, usize),
+    (branch_len, name_len): (usize, usize),
+    room: f32,
+) -> (usize, usize) {
+    const MIN: usize = 8;
+    // Gap, branch icon, gap and paddings, switcher paddings, gap and chevron.
+    let fixed = 12.0 + 14.0 + 8.0 + 20.0 + 20.0 + 8.0 + 12.0;
+    let mut branch = branch_len.min(branch_cap);
+    let mut name = name_len.min(name_cap);
+    let fits = |b: usize, n: usize| {
+        theme::mono_width(b, 13.0) + theme::mono_width(n, 14.0) + fixed <= room
+    };
+    while !fits(branch, name) && (branch > MIN || name > MIN) {
+        if branch >= name && branch > MIN || name <= MIN {
+            branch -= 1;
+        } else {
+            name -= 1;
+        }
+    }
+    (branch, name)
 }
 
 fn top_bar(app: &App) -> Element<'_, Message> {
@@ -745,7 +798,6 @@ fn top_bar(app: &App) -> Element<'_, Message> {
 
     let mut identity = row![].spacing(12).align_y(Alignment::Center);
     if let Some(l) = app.loaded() {
-        let (branch_chars, name_chars) = tier.caps();
         let full = match &l.data.head {
             HeadState::Branch { name, .. } | HeadState::Unborn { name } => name.clone(),
             HeadState::Detached { target } => format!(
@@ -754,6 +806,11 @@ fn top_bar(app: &App) -> Element<'_, Message> {
                 l.data.commits[*target].short
             ),
         };
+        let (branch_chars, name_chars) = identity_caps(
+            tier.caps(),
+            (full.chars().count(), l.repo_name.chars().count()),
+            room,
+        );
         let shown = format::ellipsize(&full, branch_chars).into_owned();
         let name = format::ellipsize(&l.repo_name, name_chars);
         // Branch button: icon, gap, label, 10 px paddings. Project button:
@@ -1140,7 +1197,6 @@ pub(super) fn status_bar<'a>(app: &'a App, loaded: &'a Loaded) -> Element<'a, Me
         container(bar).width(Fill).clip(true),
         toggle,
         small(right),
-        lang_picker(app),
         theme_picker(app),
     ]
     .spacing(16)
@@ -1154,7 +1210,8 @@ pub(super) fn status_bar<'a>(app: &'a App, loaded: &'a Loaded) -> Element<'a, Me
         .into()
 }
 
-/// Compact language toggle (`EN` / `FR`) in the status bar and welcome screen.
+/// Compact language toggle (`EN` / `FR`) of the welcome screen (the
+/// "Settings" screen has the full choice).
 pub(crate) fn lang_picker(app: &App) -> Element<'_, Message> {
     let next = app.lang.toggle();
     let hint = match next {
@@ -1279,7 +1336,7 @@ fn theme_groups<'a>(
 
 /// One theme of the menu: a preview (its background and three branch
 /// colours), its name, a tick on the current one.
-fn theme_item<'a>(t: theme::ThemeName, current: bool) -> Element<'a, Message> {
+pub(crate) fn theme_item<'a>(t: theme::ThemeName, current: bool) -> Element<'a, Message> {
     let colors = t.palette();
     let dot = |c: iced::Color| {
         container(Space::new())
@@ -1479,4 +1536,49 @@ pub(crate) fn back_bar(title: &str, back: Message) -> Element<'_, Message> {
     .width(Fill)
     .style(theme::panel)
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Top bar actions at the narrowest window (French, tier S, repository
+    /// open), as `top_actions` counts them, gear included.
+    fn narrow_room() -> f32 {
+        let button_w = |l: &str| label_w(l, 13.0) + 24.0;
+        let actions = 14.0
+            + 8.0
+            + button_w("Modifications")
+            + 8.0
+            + label_w("!99+", theme::BADGE_TEXT)
+            + 10.0
+            + button_w("Rechercher")
+            + BAR_SEPARATOR_W
+            + button_w("Fetch…")
+            + button_w("Pull…")
+            + button_w("Publier")
+            + 1.0
+            + button_w("PR")
+            + BAR_SEPARATOR_W
+            + theme::CONTROL_M
+            + 8.0 * 7.0;
+        1060.0 - 2.0 * theme::PAD_X - theme::CONTROL_M - 18.0 - 3.0 * 12.0 - actions
+    }
+
+    #[test]
+    fn identity_fits_at_narrowest_window() {
+        let room = narrow_room();
+        let (b, n) = identity_caps(Tier::S.caps(), (40, 40), room);
+        assert!(b >= 8 && n >= 8);
+        let used = theme::mono_width(b, 13.0) + theme::mono_width(n, 14.0) + 94.0;
+        assert!(used <= room, "{used} > {room}");
+    }
+
+    #[test]
+    fn identity_keeps_short_names_and_caps() {
+        assert_eq!(identity_caps((14, 18), (5, 6), 300.0), (5, 6));
+        assert_eq!(identity_caps((28, 24), (40, 40), 2000.0), (28, 24));
+        // No room at all: never under 8 characters.
+        assert_eq!(identity_caps((14, 18), (40, 40), 0.0), (8, 8));
+    }
 }

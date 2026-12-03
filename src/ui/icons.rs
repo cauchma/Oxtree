@@ -51,6 +51,8 @@ pub enum Icon {
     /// A page with a "+" over a "−": the working tree changes (the
     /// "Changes" button).
     Changes,
+    /// Cog wheel: the "Settings" screen.
+    Gear,
 }
 
 /// Icon of a file of the changed files list, by type (issue #13): one hue
@@ -245,6 +247,24 @@ impl<Message> canvas::Program<Message> for Icon {
                 frame.stroke(&Path::line(p(9.0, 10.0), p(15.0, 10.0)), stroke(c, 1.8));
                 frame.stroke(&Path::line(p(12.0, 7.0), p(12.0, 13.0)), stroke(c, 1.8));
                 frame.stroke(&Path::line(p(9.0, 17.0), p(15.0, 17.0)), stroke(c, 1.8));
+            }
+            Icon::Gear => {
+                let c = theme::p().text_2;
+                let center = p(12.0, 12.0);
+                frame.stroke(&Path::circle(center, 6.5 * s), stroke(c, 2.0));
+                frame.stroke(&Path::circle(center, 2.5 * s), stroke(c, 1.8));
+                // Eight teeth around the wheel.
+                for k in 0..8u8 {
+                    let a = f32::from(k) * std::f32::consts::FRAC_PI_4;
+                    let (sin, cos) = a.sin_cos();
+                    frame.stroke(
+                        &Path::line(
+                            p(12.0 + 6.5 * cos, 12.0 + 6.5 * sin),
+                            p(12.0 + 9.5 * cos, 12.0 + 9.5 * sin),
+                        ),
+                        stroke(c, 2.6),
+                    );
+                }
             }
             Icon::Back => {
                 let c = theme::p().text_2;

@@ -131,6 +131,27 @@ pub fn open_url(url: &str) -> Result<(), String> {
     })
 }
 
+/// Shows a folder in the system's file manager (the settings folder). No
+/// network: it shares the launcher of `open_url`.
+pub(crate) fn open_folder(dir: &std::path::Path) -> Result<(), String> {
+    if !dir.is_dir() {
+        return Err(format!(
+            "{}: {}",
+            i18n::tr("folder not found", "dossier introuvable"),
+            dir.display()
+        ));
+    }
+    launch(dir.as_os_str()).map_err(|e| {
+        format!(
+            "{}: {e}",
+            i18n::tr(
+                "could not open file manager",
+                "impossible d'ouvrir le gestionnaire de fichiers"
+            )
+        )
+    })
+}
+
 /// Opens a file of the working tree in the user's editor (`editor`: git's
 /// editor command, `repo::editor`), else with the system's default
 /// application. No network: it sits here, next to `open_url`, which shares

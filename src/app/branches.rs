@@ -56,6 +56,7 @@ impl App {
     /// The graph screen is the one shown (the sidebar is on it).
     pub(super) fn graph_shown(&self) -> bool {
         !(self.projects_open
+            || self.settings_open
             || self.changes_open
             || self.pr_open
             || (self.conflicts_open && self.merge.is_some()))
