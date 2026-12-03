@@ -62,7 +62,7 @@ Prérequis : [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install 
 - **Branches & tags (`Ctrl+B`)** : barre latérale filtrable, avance/retard sur l'upstream, stashes, case « Sur origin seulement », mise en avant d'une lane au clic.
 - **Recherche & filtres (`Ctrl+F`)** : message, hash, auteur, filtres chemin et période, case « Masquer les non-correspondants », **F3 / Maj+F3** pour parcourir les résultats.
 - **Branche courante seule (`Ctrl+H`)** : isole l'historique de la branche courante et de son upstream dans un sous-graphe dédié.
-- **Modifications & staging partiel** : liste ou arbre de dossiers, indexation par fichier, dossier, bloc (`Indexer la section`) ou lignes cochées sans jamais toucher au fichier sur disque, commit (`Ctrl+Entrée`) et amend.
+- **Modifications & staging partiel (`Ctrl+Maj+G`)** : pastille du nombre de fichiers modifiés sur le bouton (rouge en cas de conflit), liste ou arbre de dossiers, indexation par fichier, dossier, bloc (`Indexer la section`) ou lignes cochées sans jamais toucher au fichier sur disque, commit (`Ctrl+Entrée`) et amend.
 - **Conflits de fusion** : résolution par **blocs** ou en **trois colonnes**, avec vérification des marqueurs restants.
 - **Projets & worktrees (`Ctrl+O`)** : dépôts récents, liste/ouverture/création/suppression sécurisée des worktrees.
 - **Synchronisation** : Fetch (`--all --prune`), Pull (`--ff-only`), Push (publie aussi une branche sans upstream) et Pull Request (via le CLI `gh`), toujours sur clic uniquement.
