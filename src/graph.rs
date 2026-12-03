@@ -340,6 +340,36 @@ pub fn branch_chain(
     (chain, None)
 }
 
+/// Number of commits reachable from `tip` and from none of `others` (the
+/// tips of every other ref, and HEAD): the commits deleting the ref at
+/// `tip` would drop from the graph.
+pub fn unique_commits(parents: &[Vec<usize>], tip: usize, others: &[usize]) -> usize {
+    let mut kept = vec![false; parents.len()];
+    let mut stack: Vec<usize> = others
+        .iter()
+        .copied()
+        .filter(|&c| c < parents.len())
+        .collect();
+    while let Some(c) = stack.pop() {
+        if !kept[c] {
+            kept[c] = true;
+            stack.extend(parents[c].iter().copied().filter(|&p| p < parents.len()));
+        }
+    }
+    let mut seen = vec![false; parents.len()];
+    let mut count = 0;
+    let mut stack = vec![tip];
+    while let Some(c) = stack.pop() {
+        if c >= parents.len() || kept[c] || seen[c] {
+            continue;
+        }
+        seen[c] = true;
+        count += 1;
+        stack.extend(parents[c].iter().copied());
+    }
+    count
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -533,5 +563,25 @@ mod tests {
         let (c, fork) = branch_chain(&parents, 0, &mainline, true);
         assert_eq!(c.len(), 4);
         assert_eq!(fork, None);
+    }
+
+    #[test]
+    fn unique_commits_of_a_branch() {
+        // 0 feature tip -> 1 -> 3 ; 2 main tip -> 3 -> 4
+        let parents = vec![vec![1], vec![3], vec![3], vec![4], vec![]];
+        // Branch ahead of main: its two own commits.
+        assert_eq!(unique_commits(&parents, 0, &[2]), 2);
+        // Merged branch (an ancestor of main): nothing lost.
+        assert_eq!(unique_commits(&parents, 3, &[2]), 0);
+        // Tip shared with its upstream: nothing lost.
+        assert_eq!(unique_commits(&parents, 0, &[0, 2]), 0);
+        // Upstream one commit behind the branch: one lost.
+        assert_eq!(unique_commits(&parents, 0, &[1, 2]), 1);
+        // A remote branch alone (no local branch on it).
+        assert_eq!(unique_commits(&parents, 0, &[2, 3]), 2);
+        // A merge commit brings both parents' history.
+        let merge = vec![vec![1, 2], vec![3], vec![3], vec![]];
+        assert_eq!(unique_commits(&merge, 0, &[3]), 3);
+        assert_eq!(unique_commits(&merge, 0, &[1]), 2);
     }
 }
