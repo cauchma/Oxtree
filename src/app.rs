@@ -363,7 +363,7 @@ pub struct App {
     /// Files changed and conflicted, of the last successful status read
     /// (the badge of the "Changes" button); `None` before it or after a
     /// failed read.
-    pub change_count: Option<ChangeCount>,
+    pub(crate) change_count: Option<ChangeCount>,
     /// Status reads: one at a time, later requests merged.
     changes_read: Reread,
     /// Selected file (path, staged?) and its diff.
@@ -612,6 +612,8 @@ pub enum Message {
     SubjectChanged(String),
     BodyAction(text_editor::Action),
     WindowFocused,
+    /// Nothing to do (a background task with no result to show).
+    Noop,
     NoticeExpired(u64),
     CopyText(String),
     OpenUrl(String),
@@ -676,6 +678,11 @@ impl Reread {
             self.running = true;
             true
         }
+    }
+
+    /// A read is running (or was just started by `finish`).
+    fn is_running(self) -> bool {
+        self.running
     }
 
     /// The running read is over: `true` if another must start now.
@@ -1507,7 +1514,7 @@ impl App {
             // Whatever the screen: the badge of "Changes" follows edits made
             // outside Oxtree (local read only, no network).
             Message::WindowFocused if self.loaded().is_some() => self.refresh_changes(),
-            Message::WindowFocused => Task::none(),
+            Message::WindowFocused | Message::Noop => Task::none(),
             Message::NoticeExpired(id) => {
                 if id == self.notice_id && self.remote_notice.as_ref().is_some_and(|(ok, _)| *ok) {
                     self.remote_notice = None;
@@ -1520,7 +1527,7 @@ impl App {
                 // Not a remote operation: a failure must not end one in progress.
                 Task::perform(background(move || remote::open_url(&url)), |r| match r {
                     Some(Err(e)) => Message::UrlFailed(e),
-                    _ => Message::WindowFocused,
+                    _ => Message::Noop,
                 })
             }
             Message::UrlFailed(e) => {
@@ -1813,7 +1820,15 @@ impl App {
                 Task::none()
             }
             // As the button of the top bar, shown once a repository is open.
-            Message::ToggleChanges if self.loaded().is_none() => Task::none(),
+            // Only where the button can be clicked: not over the conflict
+            // screen, nor behind a confirmation.
+            Message::ToggleChanges
+                if self.loaded().is_none()
+                    || (self.conflicts_open && self.merge.is_some())
+                    || self.confirm.is_some() =>
+            {
+                Task::none()
+            }
             Message::ToggleChanges if self.changes_open => self.update(Message::CloseChanges),
             Message::ToggleChanges => self.update(Message::OpenChanges),
             Message::ChangesLoaded(asked, result) => {
@@ -1822,8 +1837,9 @@ impl App {
                 } else {
                     Task::none()
                 };
-                // Read from the repository left since (switch of project).
-                if asked != self.path {
+                // Read from the repository left since (switch of project), or
+                // already outdated: another read follows.
+                if asked != self.path || self.changes_read.is_running() {
                     return next;
                 }
                 let shown = self.apply_changes(result);
@@ -2176,7 +2192,7 @@ impl App {
                     }),
                     |r| match r {
                         Some(Err(e)) => Message::FileOpenFailed(e),
-                        _ => Message::WindowFocused,
+                        _ => Message::Noop,
                     },
                 )
             }
@@ -2926,8 +2942,13 @@ impl App {
                 };
             }
             Err(e) => {
-                self.change_count = None;
-                self.changes_error = Some(e.to_string());
+                // The badge keeps the last count read (a passing error); it
+                // stays hidden if no read ever worked (bare repository).
+                // The error is only shown on the Modifications screen: read
+                // from elsewhere (window focus), it would hold Esc.
+                if self.changes_open {
+                    self.changes_error = Some(e.to_string());
+                }
                 // No new diff will come: the one shown answers again.
                 self.diff_stale = false;
             }
@@ -3217,8 +3238,11 @@ mod tests {
         assert!(!r.request());
         assert!(!r.request());
         assert!(r.finish());
+        // The result of the first read is outdated: the second one runs.
+        assert!(r.is_running());
         // That one over, nothing more.
         assert!(!r.finish());
+        assert!(!r.is_running());
         // Idle again: the next request starts at once.
         assert!(r.request());
         assert!(!r.finish());
