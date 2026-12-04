@@ -158,9 +158,7 @@ impl App {
                     return Task::none();
                 };
                 // A file written then edited again: back to "to stage".
-                for f in m.files.iter_mut().filter(|f| paths.contains(&f.path)) {
-                    f.written = false;
-                }
+                m.mark_changed(&paths);
                 // The file in view first.
                 let current = m
                     .files

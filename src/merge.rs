@@ -207,6 +207,15 @@ impl MergeState {
         self.files.iter().all(|f| f.is_resolved() && f.written)
     }
 
+    /// Files written by Oxtree then edited again outside (`paths`, from
+    /// `changed_on_disk`): back to "to stage", so that the merge is not
+    /// committed with the version Oxtree staged.
+    pub fn mark_changed(&mut self, paths: &[String]) {
+        for f in self.files.iter_mut().filter(|f| paths.contains(&f.path)) {
+            f.written = false;
+        }
+    }
+
     /// After a refresh (`self` read again): the choices made in `old` stay
     /// on the files still in conflict, a file reloaded from the editor stays
     /// whole (its blocks and `disk` go together), written files stay.
@@ -303,7 +312,9 @@ impl MergeState {
         })?;
         let full = root.join(&f.path);
         let now = std::fs::read(&full).ok();
-        if !force && now != f.disk {
+        // Edited outside since Oxtree read it, or before the screen opened
+        // (`edited`): only "Overwrite with my choices" (`force`) writes.
+        if !force && (now != f.disk || f.edited) {
             return Err(MergeError::Changed(f.path.clone()));
         }
         // Already as it should be (reloaded from the editor): staged as is.
@@ -376,6 +387,8 @@ pub fn reload_file(workdir: &Path, f: &mut ConflictFile) -> Result<(), MergeErro
 /// The file on disk holds the same conflicts as git's (same common lines,
 /// same sides; labels and the base may differ with the conflict style).
 fn same_conflicts(disk: &[u8], git: &[Segment]) -> bool {
+    // CRLF on disk (core.autocrlf) against LF from the index: not an edit.
+    let lf = |l: &str| l.replace("\r\n", "\n");
     let Some(on_disk) = std::str::from_utf8(disk)
         .ok()
         .and_then(|t| parse_markers(t, true))
@@ -386,12 +399,12 @@ fn same_conflicts(disk: &[u8], git: &[Segment]) -> bool {
         let mut out = Vec::new();
         for s in segs {
             match s {
-                Segment::Common(l) => out.extend(l.iter().cloned()),
+                Segment::Common(l) => out.extend(l.iter().map(|x| lf(x))),
                 Segment::Conflict(b) => {
                     out.push("<".into());
-                    out.extend(b.ours.iter().cloned());
+                    out.extend(b.ours.iter().map(|x| lf(x)));
                     out.push("=".into());
-                    out.extend(b.theirs.iter().cloned());
+                    out.extend(b.theirs.iter().map(|x| lf(x)));
                     out.push(">".into());
                 }
             }
@@ -971,9 +984,37 @@ mod tests {
             Err(MergeError::Invalid(_))
         ));
         assert!(!state.files[0].reloaded);
-        // Edited before loading: flagged.
-        let state = load(&dir.0).unwrap().unwrap();
+        // Edited before loading: flagged, and never written over without
+        // "Overwrite".
+        let mut state = load(&dir.0).unwrap().unwrap();
         assert!(state.files[0].edited);
+        state.set_choice(0, 0, vec![Side::Ours]);
+        state.set_choice(0, 1, vec![Side::Ours]);
+        assert!(matches!(
+            state.write_file(&dir.0, 0),
+            Err(MergeError::Changed(_))
+        ));
+        assert_eq!(
+            std::fs::read_to_string(dir.0.join("f.txt")).unwrap(),
+            "a\n<<<<<<< x\nb\n"
+        );
+    }
+
+    #[test]
+    fn written_file_edited_again_is_to_stage_again() {
+        let (dir, _repo) = conflicted();
+        let mut state = load(&dir.0).unwrap().unwrap();
+        state.set_choice(0, 0, vec![Side::Ours]);
+        state.set_choice(0, 1, vec![Side::Ours]);
+        state.write_file(&dir.0, 0).unwrap();
+        assert!(state.ready());
+        std::fs::write(dir.0.join("f.txt"), "edited after\n").unwrap();
+        let files = [(state.files[0].path.clone(), state.files[0].disk.clone())];
+        let changed = changed_on_disk(&dir.0, &files);
+        assert_eq!(changed, ["f.txt"]);
+        state.mark_changed(&changed);
+        assert!(!state.files[0].written);
+        assert!(!state.ready());
     }
 
     #[test]
@@ -983,6 +1024,7 @@ mod tests {
         std::fs::write(dir.0.join("f.txt"), "by hand\n").unwrap();
         reload_file(&dir.0, &mut old.files[0]).unwrap();
         let mut fresh = load(&dir.0).unwrap().unwrap();
+        assert!(fresh.files[0].edited, "no markers left on disk");
         fresh.carry_over(old);
         assert_eq!(fresh.files[0].block_count(), 0);
         assert_eq!(fresh.files[0].render().unwrap(), "by hand\n");

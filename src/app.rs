@@ -3813,14 +3813,19 @@ impl App {
 
     fn write_conflict_file(&mut self, file: usize) {
         let path = self.path.clone();
-        if let Some(m) = self.merge.as_mut()
-            && let Err(e) = m.write_file(&path, file)
-        {
-            if let merge::MergeError::Changed(p) = e {
-                self.editor.conflict_changed = Some(p);
-            } else {
-                self.merge_error = Some(e.to_string());
+        let Some(m) = self.merge.as_mut() else {
+            return;
+        };
+        match m.write_file(&path, file) {
+            // Written: no "edited in the editor" banner left for it.
+            Ok(()) => {
+                let written = m.files.get(file).map(|f| f.path.as_str());
+                if self.editor.conflict_changed.as_deref() == written {
+                    self.editor.conflict_changed = None;
+                }
             }
+            Err(merge::MergeError::Changed(p)) => self.editor.conflict_changed = Some(p),
+            Err(e) => self.merge_error = Some(e.to_string()),
         }
     }
 
