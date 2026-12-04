@@ -1072,14 +1072,37 @@ fn branch_banner<'a>(app: &'a App, loaded: &'a Loaded) -> Option<Element<'a, Mes
     let h = app.highlight.as_ref()?;
     let r = loaded.data.refs.get(h.ref_index)?;
     let color = theme::lane_color(app.color_of(loaded, r.target));
-    let banner = row![
-        text(i18n::tr("Highlighted branch:", "Branche mise en avant :"))
+    // An action bar: the actions follow the sentence, ✕ alone on the right.
+    // Short of room, "other rows dimmed" goes first; the actions stay whole.
+    let lead = i18n::tr("Highlighted branch:", "Branche mise en avant :");
+    let dimmed = i18n::tr("other rows dimmed", "autres lignes estompées");
+    let shown = crate::format::ellipsize(&r.name, BANNER_NAME_CHARS).into_owned();
+    let small_button = |l: &str| label_w(l, 12.0) + 20.0;
+    let switch_w = app
+        .switch_plan(h.ref_index)
+        .filter(|p| !p.current)
+        .map_or(0.0, |_| small_button(i18n::tr("Switch", "Basculer")) + 8.0);
+    let needed = 2.0 * theme::PAD_X
+        + label_w(lead, 12.0)
+        + 8.0
+        + theme::mono_width(shown.chars().count(), 11.0)
+        + 14.0
+        + 8.0
+        + label_w(dimmed, 12.0)
+        + 8.0
+        + switch_w
+        + small_button(i18n::tr("Merge…", "Fusionner…"))
+        + 8.0
+        + theme::CONTROL_S;
+    let mut banner = row![
+        text(lead)
             .size(12)
-            .color(theme::p().text_2),
-        // Cut (full name on hover): the actions and ✕ stay in sight.
+            .color(theme::p().text_2)
+            .wrapping(Wrapping::None),
+        // Cut (full name on hover).
         tip(
             container(
-                text(crate::format::ellipsize(&r.name, BANNER_NAME_CHARS).into_owned())
+                text(shown)
                     .size(11)
                     .font(theme::MONO)
                     .wrapping(Wrapping::None)
@@ -1088,17 +1111,17 @@ fn branch_banner<'a>(app: &'a App, loaded: &'a Loaded) -> Option<Element<'a, Mes
             .style(theme::label(color, false)),
             r.name.as_str(),
         ),
-        container(
-            text(i18n::tr("other rows dimmed", "autres lignes estompées"))
-                .size(12)
-                .color(theme::p().text_muted)
-                .wrapping(Wrapping::None)
-        )
-        .width(Fill)
-        .clip(true),
     ]
     .spacing(8)
     .align_y(Alignment::Center);
+    if needed <= list_width(app) {
+        banner = banner.push(
+            text(dimmed)
+                .size(12)
+                .color(theme::p().text_muted)
+                .wrapping(Wrapping::None),
+        );
+    }
     let merge_reason = app
         .merge
         .is_some()
@@ -1115,14 +1138,14 @@ fn branch_banner<'a>(app: &'a App, loaded: &'a Loaded) -> Option<Element<'a, Mes
     let merge_hint = merge_reason.unwrap_or_else(|| {
         if i18n::is_fr() {
             format!(
-                "Fusionner {} dans une autre branche\u{a0}: choix de la cible et aperçu ensuite, \
-                 rien n'est écrit avant le clic final",
+                "Fusionner {} dans une autre branche (Ctrl+Maj+M)\u{a0}: choix de la cible et \
+                 aperçu ensuite, rien n'est écrit avant le clic final",
                 r.name
             )
         } else {
             format!(
-                "Merge {} into another branch: pick the target and see a preview first, \
-                 nothing is written before the final click",
+                "Merge {} into another branch (Ctrl+Shift+M): pick the target and see a preview \
+                 first, nothing is written before the final click",
                 r.name
             )
         }
@@ -1139,6 +1162,7 @@ fn branch_banner<'a>(app: &'a App, loaded: &'a Loaded) -> Option<Element<'a, Mes
             ),
             merge_hint,
         ))
+        .push(Space::new().width(Fill))
         .push(tip(
             flat_icon_button(
                 "✕",
