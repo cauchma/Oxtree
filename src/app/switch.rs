@@ -364,10 +364,10 @@ impl App {
         if asked {
             return Task::none();
         }
-        // Another question, not confirmed yet: this one replaces it.
-        if self.branch_confirm.as_ref().is_some_and(|c| !c.running) {
-            self.branch_confirm = None;
-        }
+        // Another question, not confirmed yet: this one replaces it, but
+        // only once the switch is known to go ahead (a refused switch keeps
+        // it).
+        let replacing = self.branch_confirm.as_ref().is_some_and(|c| !c.running);
         let Some(loaded) = self.loaded() else {
             return Task::none();
         };
@@ -379,7 +379,12 @@ impl App {
                 None => Task::none(),
             };
         }
-        if let Some(reason) = self.switch_blocked(&plan.target) {
+        let blocked = if replacing {
+            self.switch_refused(&plan.target)
+        } else {
+            self.switch_blocked(&plan.target)
+        };
+        if let Some(reason) = blocked {
             let worktree = self
                 .worktrees
                 .as_ref()
@@ -406,6 +411,9 @@ impl App {
         };
         let carried = self.change_count.map_or(0, |c| c.files);
         if orphans == 0 && carried == 0 && plan.homonym.is_none() {
+            if replacing {
+                self.branch_confirm = None;
+            }
             return self.run_switch(plan.target);
         }
         let Some(tip) = data
@@ -430,17 +438,28 @@ impl App {
         });
         // Never a question out of sight ("Back to" with the sidebar hidden
         // or the row filtered out): its row is shown.
-        let shown = self.sidebar_open
-            && self
-                .loaded()
-                .and_then(|l| crate::ui::sidebar::row_y(self, l, index))
-                .is_some();
-        if !shown {
+        // One step at a time, the least intrusive first: "On origin only"
+        // (a saved setting) is turned off only if the row is still hidden.
+        if !self.ref_row_shown(index) {
             self.sidebar_open = true;
+        }
+        if !self.ref_row_shown(index) {
             self.ref_filter.clear();
+        }
+        if !self.ref_row_shown(index) {
             self.only_origin = false;
         }
         Task::none()
+    }
+
+    /// The row of the ref at `index` is in the sidebar (open, not filtered
+    /// out).
+    fn ref_row_shown(&self, index: usize) -> bool {
+        self.sidebar_open
+            && self
+                .loaded()
+                .and_then(|l| crate::ui::sidebar::row_y(self, l, index))
+                .is_some()
     }
 
     /// "Switch" of the question.
@@ -567,6 +586,9 @@ impl App {
                         .collect::<Vec<_>>()
                         .join("\n");
                 }
+                // git's warning or the hash of the commits left behind: the
+                // only trace, the notice stays until closed.
+                let keep = s.warning.is_some() || self.switch_orphans.is_some();
                 if let Some(hash) = self.switch_orphans.take() {
                     text.push('\n');
                     text.push_str(&if i18n::is_fr() {
@@ -577,7 +599,14 @@ impl App {
                 }
                 self.remote_notice = Some((true, text));
                 self.notice_action = prev.filter(|p| p != name).map(NoticeAction::SwitchBack);
-                Task::batch([self.reload(), self.arm_notice()])
+                let expire = if keep {
+                    // A new notice: an older timer must not close it.
+                    self.notice_id += 1;
+                    Task::none()
+                } else {
+                    self.arm_notice()
+                };
+                Task::batch([self.reload(), expire])
             }
             Err(e) => {
                 self.remote_notice = Some((false, refusal(name, &e)));
