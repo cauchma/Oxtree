@@ -492,11 +492,9 @@ impl App {
                 .position(|r| r.kind == RefKind::Local && r.name == name)
         });
         match index {
-            Some(i) => {
-                self.remote_notice = None;
-                self.notice_action = None;
-                Task::batch([self.ask_switch(i), self.reveal_question()])
-            }
+            // The notice stays: replaced by the switch's result, or kept
+            // (its button still there) if a question opens first.
+            Some(i) => Task::batch([self.ask_switch(i), self.reveal_question()]),
             None => {
                 self.remote_notice = Some((
                     false,
@@ -525,8 +523,7 @@ impl App {
         self.branch_busy = true;
         self.switching = true;
         self.switch_name = Some(target.local().to_string());
-        self.remote_notice = None;
-        self.notice_action = None;
+        self.hold_notice();
         let path = self.path.clone();
         let asked = path.clone();
         let name = target.local().to_string();

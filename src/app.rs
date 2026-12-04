@@ -1926,8 +1926,7 @@ impl App {
                     _ => op,
                 };
                 self.remote_busy = Some(op);
-                self.remote_notice = None;
-                self.notice_action = None;
+                self.hold_notice();
                 let path = self.path.clone();
                 let pr = (
                     self.pr_title.trim().to_string(),
@@ -3516,6 +3515,15 @@ impl App {
     }
 
     /// Starts the timer that closes a success notice (errors and links stay).
+    /// An operation starts whose result replaces the notice: the notice
+    /// stays where it is until then, without its action (nothing to start
+    /// from it meanwhile) and without its timer. Hidden then shown again, it
+    /// moved the whole screen up and down.
+    fn hold_notice(&mut self) {
+        self.notice_action = None;
+        self.notice_id += 1;
+    }
+
     fn arm_notice(&mut self) -> Task<Message> {
         self.notice_id += 1;
         let id = self.notice_id;
