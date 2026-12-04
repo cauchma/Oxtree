@@ -209,10 +209,13 @@ pub(super) fn bar<'a>(app: &'a App, bar: &'a MergeBar, width: f32) -> Element<'a
     };
     let narrow = width - 2.0 * theme::PAD_X < NARROW_W;
     // Drawn arrows, centred; filled when swapping is the thing to do.
+    // A canvas icon keeps its colour: muted by hand when disabled.
     let swap_color = if v.swap_primary {
         theme::p().primary_text
-    } else {
+    } else if bar.can_swap() && idle {
         theme::p().text_2
+    } else {
+        theme::p().text_muted
     };
     let swap = tip(
         button(container(icon(Icon::Swap(swap_color), 14.0)).center(Fill))

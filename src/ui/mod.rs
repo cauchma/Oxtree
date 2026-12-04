@@ -738,19 +738,36 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
                 )
                 .to_string()
             } else {
-                i18n::tr(
-                    "Merge a branch into another (Ctrl+Shift+M). The highlighted branch is \
-                     offered as the source.",
-                    "Fusionner une branche dans une autre (Ctrl+Maj+M). La branche mise en avant \
-                     est proposée comme source.",
-                )
-                .to_string()
+                // What the click opens with.
+                let fr = i18n::is_fr();
+                match app.merge_opening() {
+                    (source, _) if !source.is_empty() => {
+                        let s = crate::app::short_ref(&source);
+                        if fr {
+                            format!("Fusionner {s} dans une autre branche (Ctrl+Maj+M)")
+                        } else {
+                            format!("Merge {s} into another branch (Ctrl+Shift+M)")
+                        }
+                    }
+                    (_, Some(t)) if fr => format!("Fusionner une branche dans {t} (Ctrl+Maj+M)"),
+                    (_, Some(t)) => format!("Merge a branch into {t} (Ctrl+Shift+M)"),
+                    (_, None) => i18n::tr(
+                        "Merge a branch into another (Ctrl+Shift+M)",
+                        "Fusionner une branche dans une autre (Ctrl+Maj+M)",
+                    )
+                    .to_string(),
+                }
             }
         });
+        let merge_icon = if blocked.is_some() {
+            theme::p().text_muted
+        } else {
+            theme::p().text_2
+        };
         let merge_msg = blocked.is_none().then_some(Message::ToggleMergeBar);
         let merge_button = if tier == Tier::S {
             width += theme::CONTROL_M;
-            button(container(icon(Icon::Merge, 16.0)).center(Fill))
+            button(container(icon(Icon::Merge(merge_icon), 16.0)).center(Fill))
                 .width(theme::CONTROL_M)
                 .height(theme::CONTROL_M)
                 .padding(0)
@@ -758,7 +775,7 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
             width += 14.0 + 8.0 + button_w(merge_word);
             button(
                 row![
-                    icon(Icon::Merge, 14.0),
+                    icon(Icon::Merge(merge_icon), 14.0),
                     text(merge_word).size(13).wrapping(Wrapping::None)
                 ]
                 .spacing(8)
@@ -1173,37 +1190,29 @@ fn branch_banner<'a>(app: &'a App, loaded: &'a Loaded) -> Option<Element<'a, Mes
                 .wrapping(Wrapping::None),
         );
     }
-    let merge_reason = app
-        .merge
-        .is_some()
-        .then(crate::app::merge_busy_reason)
-        .or_else(|| {
-            app.switching.then(|| {
-                i18n::tr(
-                    "An operation is already in progress…",
-                    "Une opération est déjà en cours…",
-                )
-                .to_string()
-            })
-        });
+    // Same rule as the top bar's "Merge…".
+    let merge_reason = app.merge_bar_blocked();
+    let merge_msg =
+        merge_reason
+            .is_none()
+            .then_some(Message::MergeBar(crate::app::MergeBarMsg::Open(
+                h.ref_index,
+            )));
     let merge_hint = merge_reason.unwrap_or_else(|| {
         if i18n::is_fr() {
             format!(
-                "Fusionner {} dans une autre branche (Ctrl+Maj+M)\u{a0}: choix de la cible et \
-                 aperçu ensuite, rien n'est écrit avant le clic final",
+                "Fusionner {} dans une autre branche\u{a0}: choix de la cible et aperçu \
+                 ensuite, rien n'est écrit avant le clic final",
                 r.name
             )
         } else {
             format!(
-                "Merge {} into another branch (Ctrl+Shift+M): pick the target and see a preview \
-                 first, nothing is written before the final click",
+                "Merge {} into another branch: pick the target and see a preview first, \
+                 nothing is written before the final click",
                 r.name
             )
         }
     });
-    let merge_msg = (app.merge.is_none() && !app.switching).then_some(Message::MergeBar(
-        crate::app::MergeBarMsg::Open(h.ref_index),
-    ));
     let banner = branch_actions(app, banner, h.ref_index)
         .push(tip(
             text_button(

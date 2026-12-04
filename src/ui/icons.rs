@@ -23,8 +23,9 @@ pub enum Icon {
     Branch,
     /// Two arrows, top one right, bottom one left: swap (merge bar).
     Swap(Color),
-    /// Inverted "Y" with an arrow: two lines joining into one (merge).
-    Merge,
+    /// Inverted "Y" with an arrow: two lines joining into one (merge), in
+    /// that colour (muted when disabled).
+    Merge(Color),
     /// Window with a left panel (show/hide the branches pane).
     Sidebar,
     /// Four corners pointing out (full-window diff).
@@ -156,8 +157,7 @@ impl<Message> canvas::Program<Message> for Icon {
                 });
                 frame.stroke(&bottom, stroke(c, 2.0));
             }
-            Icon::Merge => {
-                let c = theme::p().text_2;
+            Icon::Merge(c) => {
                 let lines = Path::new(|b| {
                     b.move_to(p(6.0, 4.0));
                     b.line_to(p(12.0, 12.0));
