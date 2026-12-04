@@ -576,7 +576,7 @@ impl App {
                 .and_then(|t| self.other_worktree_of(t)),
             busy: self.branch_busy || self.remote_busy.is_some() || self.switching,
             confirm_open: self.branch_confirm.is_some(),
-            changed_files: self.change_count.map_or(0, |c| c.files),
+            changed_files: self.change_count.map_or(0, |c| c.tracked),
         }))
     }
 
@@ -1274,16 +1274,17 @@ impl App {
                         // conflicts screen commits or aborts it.
                         lines.push(
                             i18n::tr(
-                                "Merge stopped before its commit: commit or abort it (Conflicts screen)",
-                                "Fusion arrêtée avant son commit\u{a0}: validez-la ou annulez-la \
-                                 (écran Conflits)",
+                                "Merge not committed: git stopped before the commit. Commit or abort it.",
+                                "Fusion non validée\u{a0}: git s'est arrêté avant le commit. \
+                                 Validez-la ou annulez-la.",
                             )
                             .to_string(),
                         );
                         if !text.is_empty() {
                             lines.push(text);
                         }
-                        self.notice_action = None;
+                        // The hook's output, to fix it.
+                        self.notice_action = Some(NoticeAction::CopyMessage);
                         self.merge_return = switched;
                         self.conflicts_on_load = true;
                         self.select_head_on_load = true;

@@ -267,7 +267,7 @@ pub(super) fn bar<'a>(app: &'a App, bar: &'a MergeBar, width: f32) -> Element<'a
         (v.button.clone(), v.hint.clone())
     };
     // The sentence is cut with "…" where it would be clipped (estimated
-    // at 7 px a character), and always given whole on hover.
+    // at 7 px a character), given whole on hover.
     let button_w = super::label_w(&label, 12.0) + 24.0;
     let badge_w = v.badge.as_ref().map_or(0.0, |(_, b)| {
         theme::mono_width(b.chars().count(), 11.0) + 22.0
@@ -286,13 +286,17 @@ pub(super) fn bar<'a>(app: &'a App, bar: &'a MergeBar, width: f32) -> Element<'a
     if let Some((kind, label)) = v.badge.clone() {
         l2 = l2.push(badge(kind, label));
     }
+    // Whole on hover, only when cut.
+    let cut = phrase != v.phrase;
+    let sentence = container(text(phrase).size(13).wrapping(Wrapping::None))
+        .width(Fill)
+        .clip(true);
     l2 = l2
-        .push(tip(
-            container(text(phrase).size(13).wrapping(Wrapping::None))
-                .width(Fill)
-                .clip(true),
-            v.phrase.clone(),
-        ))
+        .push(if cut {
+            tip(sentence, v.phrase.clone())
+        } else {
+            sentence.into()
+        })
         .push(main);
 
     // Line 3: details, and an action always in sight on the right.

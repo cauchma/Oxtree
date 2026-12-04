@@ -99,11 +99,11 @@ pub fn start(
         .map(|c| c.id())
         .map_err(|e| StartError::Refused(e.message().to_string()))?;
     let target_ref = format!("refs/heads/{target}");
-    let head_is_branch = repo
+    let head_is_target = repo
         .head()
         .is_ok_and(|h| h.name().ok() == Some(target_ref.as_str()));
     let moved = expected.is_some_and(|e| e.source != source || e.target != head);
-    if moved || !head_is_branch {
+    if moved || !head_is_target {
         return Err(StartError::Changed);
     }
     let mut cmd = Command::new("git");

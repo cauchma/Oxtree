@@ -64,6 +64,9 @@ pub struct Changes {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct ChangeCount {
     pub files: usize,
+    /// Among `files`, those git tracks (untracked ones left out): what a
+    /// merge could lose on abort.
+    pub tracked: usize,
     pub conflicts: usize,
 }
 
@@ -77,12 +80,24 @@ impl Changes {
             .map(|c| c.path.as_str())
             .collect::<BTreeSet<_>>()
             .len();
+        let tracked = self
+            .staged
+            .iter()
+            .chain(&self.unstaged)
+            .filter(|c| c.kind != ChangeKind::Untracked)
+            .map(|c| c.path.as_str())
+            .collect::<BTreeSet<_>>()
+            .len();
         let conflicts = self
             .unstaged
             .iter()
             .filter(|c| c.kind == ChangeKind::Conflicted)
             .count();
-        ChangeCount { files, conflicts }
+        ChangeCount {
+            files,
+            tracked,
+            conflicts,
+        }
     }
 }
 
@@ -663,6 +678,7 @@ mod tests {
             c.count(),
             ChangeCount {
                 files: 3,
+                tracked: 2,
                 conflicts: 0
             }
         );
@@ -688,6 +704,7 @@ mod tests {
             c.count(),
             ChangeCount {
                 files: 3,
+                tracked: 3,
                 conflicts: 2
             }
         );
