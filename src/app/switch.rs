@@ -414,7 +414,7 @@ impl App {
             if replacing {
                 self.branch_confirm = None;
             }
-            return self.run_switch(plan.target);
+            return self.run_switch(plan.target, false);
         }
         let Some(tip) = data
             .refs
@@ -485,7 +485,7 @@ impl App {
         if let Some(c) = self.branch_confirm.as_mut() {
             c.running = true;
         }
-        self.run_switch(target)
+        self.run_switch(target, false)
     }
 
     /// "Back to x" of the notice: the same way as from the sidebar.
@@ -528,7 +528,9 @@ impl App {
         }
     }
 
-    pub(super) fn run_switch(&mut self, target: SwitchTarget) -> Task<Message> {
+    /// `clean_only`: refused (before git runs) when a tracked file has a
+    /// change: a switch that must carry nothing ("Switch and merge").
+    pub(super) fn run_switch(&mut self, target: SwitchTarget, clean_only: bool) -> Task<Message> {
         if self.branch_busy {
             return Task::none();
         }
@@ -550,7 +552,18 @@ impl App {
         let asked = path.clone();
         let name = target.local().to_string();
         Task::perform(
-            background(move || branch::switch(&path, &target)),
+            background(move || {
+                if clean_only {
+                    let dirty = crate::repo::tracked_changes_at(&path)
+                        .map_err(|e| SwitchError::Other(e.to_string()))?;
+                    if !dirty.is_empty() {
+                        return Err(SwitchError::Other(super::merge_bar::dirty_switch(
+                            target.local(),
+                        )));
+                    }
+                }
+                branch::switch(&path, &target)
+            }),
             move |r| {
                 Message::BranchSwitched(
                     asked.clone(),

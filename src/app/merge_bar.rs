@@ -62,6 +62,9 @@ pub struct MergeBar {
     no_ff_set: bool,
     pub running: Option<Running>,
     pending: Option<Pending>,
+    /// Commits of a detached HEAD on no branch and its short hash, read
+    /// from the graph when the bar opens and on each load.
+    pub orphans: (usize, Option<String>),
 }
 
 impl MergeBar {
@@ -101,6 +104,22 @@ impl std::fmt::Display for RefChoice {
     }
 }
 
+/// What `bar_view` reads besides the bar (a pure function of it).
+#[derive(Debug)]
+pub(crate) struct Ctx<'a> {
+    pub bar: &'a MergeBar,
+    pub merge_in_progress: bool,
+    /// Checked-out branch (`None`: detached or no repository).
+    pub head: Option<String>,
+    /// Other worktree where the target is checked out.
+    pub other_worktree: Option<PathBuf>,
+    /// A remote operation, a branch operation or a switch runs.
+    pub busy: bool,
+    pub confirm_open: bool,
+    /// Changed files (the "Changes" badge).
+    pub changed_files: usize,
+}
+
 /// What the merge did, as told by the notice.
 #[derive(Debug, Clone)]
 pub enum Outcome {
@@ -129,7 +148,14 @@ pub enum MergeBarMsg {
     DefaultTarget(u64, Option<String>),
     Run,
     /// (working tree, branch left by the switch, result).
-    Done(PathBuf, Option<String>, Result<Outcome, String>),
+    /// (working tree, branch left by the switch, source, target, result).
+    Done(
+        PathBuf,
+        Option<String>,
+        String,
+        String,
+        Result<Outcome, String>,
+    ),
 }
 
 /// Colour of the state label.
@@ -360,7 +386,9 @@ impl App {
                 }
             }
             MergeBarMsg::Run => self.run_merge(),
-            MergeBarMsg::Done(asked, prev, result) => self.merge_done(&asked, prev, result),
+            MergeBarMsg::Done(asked, prev, source, target, result) => {
+                self.merge_done(&asked, prev, &source, &target, result)
+            }
         }
     }
 
@@ -382,6 +410,7 @@ impl App {
             no_ff_set: false,
             running: None,
             pending: None,
+            orphans: self.detached_orphans(),
         });
         self.choose_target()
     }
@@ -503,6 +532,10 @@ impl App {
             self.merge_bar = None;
             return Task::none();
         }
+        let orphans = self.detached_orphans();
+        if let Some(b) = self.merge_bar.as_mut() {
+            b.orphans = orphans;
+        }
         let target_gone =
             target.is_some_and(|t| self.ref_index_of(&format!("refs/heads/{t}")).is_none());
         self.follow_source();
@@ -526,11 +559,28 @@ impl App {
 
     /// What the bar shows, from the state only.
     #[allow(clippy::too_many_lines)] // One state after the other, as in the spec.
+    /// What the bar shows (`bar_view` on the state; no I/O, no graph walk).
     pub fn merge_bar_view(&self) -> Option<BarView> {
         let bar = self.merge_bar.as_ref()?;
+        Some(Self::bar_view(&Ctx {
+            bar,
+            merge_in_progress: self.merge.is_some(),
+            head: self.head_branch(),
+            other_worktree: bar
+                .target
+                .as_deref()
+                .and_then(|t| self.other_worktree_of(t)),
+            busy: self.branch_busy || self.remote_busy.is_some() || self.switching,
+            confirm_open: self.branch_confirm.is_some(),
+            changed_files: self.change_count.map_or(0, |c| c.files),
+        }))
+    }
+
+    pub(crate) fn bar_view(c: &Ctx<'_>) -> BarView {
+        let bar = c.bar;
         let fr = i18n::is_fr();
         let s = cut(short_ref(&bar.source));
-        let cur = self.head_branch();
+        let cur = c.head.clone();
         let cur_label = cur.as_deref().map_or_else(
             || i18n::tr("a detached HEAD", "une HEAD détachée").to_string(),
             cut,
@@ -544,7 +594,7 @@ impl App {
             v.hint = Some(phrase.clone());
             v.phrase = phrase;
         };
-        if self.merge.is_some() && bar.running.is_none() {
+        if c.merge_in_progress && bar.running.is_none() {
             v.badge = Some((
                 Badge::Yellow,
                 i18n::tr("MERGE IN PROGRESS", "FUSION EN COURS").to_string(),
@@ -559,9 +609,9 @@ impl App {
                 i18n::tr("Resolve conflicts", "Résoudre les conflits").to_string(),
                 Message::OpenConflicts,
             ));
-            return Some(v);
+            return v;
         }
-        let (orphans, hash) = self.detached_orphans();
+        let (orphans, hash) = bar.orphans.clone();
         let orphans_block = |v: &mut BarView| {
             let hash = hash.clone().unwrap_or_default();
             let n = commits(orphans);
@@ -597,10 +647,10 @@ impl App {
                 .to_string();
                 v.hint = Some(v.phrase.clone());
             }
-            return Some(v);
+            return v;
         };
         let t = cut(target);
-        if let Some(path) = self.other_worktree_of(target) {
+        if let Some(path) = c.other_worktree.clone() {
             blocked(
                 &mut v,
                 if fr {
@@ -615,7 +665,7 @@ impl App {
                 i18n::tr("Open this worktree", "Ouvrir ce worktree").to_string(),
                 Message::OpenProject(path),
             ));
-            return Some(v);
+            return v;
         }
         let current = cur.as_deref() == Some(target);
         let preview = bar.preview.as_ref().filter(|p| {
@@ -648,27 +698,54 @@ impl App {
                 } else {
                     format!("Preview unavailable ({reason}).")
                 };
-                v.details = vec![(
-                    i18n::tr(
-                        "The merge is still possible; git will report conflicts.",
-                        "La fusion reste possible\u{a0}; git signalera les conflits.",
-                    )
-                    .to_string(),
-                    false,
-                )];
-                if current {
-                    v.go = Some(Action::Merge(MergeMode::Default));
-                } else {
+                if !current {
+                    // Never a blind switch.
+                    v.button = i18n::tr("Switch and merge", "Basculer et fusionner").to_string();
+                    let line = if fr {
+                        format!(
+                            "Basculez d'abord sur {t} (bouton Basculer) pour fusionner sans aperçu."
+                        )
+                    } else {
+                        format!("Switch to {t} first (Switch button) to merge without a preview.")
+                    };
+                    v.hint = Some(line.clone());
+                    v.details = vec![(line, false)];
+                } else if c.changed_files > 0 {
+                    // Aborting a blind merge could lose them.
                     v.hint = Some(
                         i18n::tr(
-                            "No preview: Oxtree does not switch branches blind",
-                            "Sans aperçu, Oxtree ne bascule pas à l'aveugle",
+                            "Uncommitted changes: without a preview, aborting the merge could \
+                             lose them. Commit them first.",
+                            "Modifications non commitées\u{a0}: sans aperçu, annuler la fusion \
+                             pourrait les perdre. Commitez-les d'abord.",
                         )
                         .to_string(),
                     );
+                    v.details = vec![(
+                        format!(
+                            "{} · {}",
+                            modified_files(c.changed_files),
+                            i18n::tr("commit them first.", "commitez-les d'abord.")
+                        ),
+                        false,
+                    )];
+                    v.link = Some((
+                        i18n::tr("View changes", "Voir les modifications").to_string(),
+                        Message::OpenChanges,
+                    ));
+                } else {
+                    v.details = vec![(
+                        i18n::tr(
+                            "The merge is still possible; git will report conflicts.",
+                            "La fusion reste possible\u{a0}; git signalera les conflits.",
+                        )
+                        .to_string(),
+                        false,
+                    )];
+                    v.go = Some(Action::Merge(MergeMode::Default));
                 }
             }
-            Some(Ok(p)) => self.preview_view(&mut v, bar, p, &s, &t, current, &cur_label),
+            Some(Ok(p)) => Self::preview_view(&mut v, bar, p, &s, &t, p.target_is_head, &cur_label),
         }
         if orphans > 0 && matches!(v.go, Some(Action::SwitchThenMerge(_))) {
             let button = v.button.clone();
@@ -687,9 +764,9 @@ impl App {
             }
             .to_string();
         } else if v.go.is_some() {
-            let reason = if self.branch_busy || self.remote_busy.is_some() || self.switching {
+            let reason = if c.busy {
                 Some(op_running())
-            } else if self.branch_confirm.is_some() {
+            } else if c.confirm_open {
                 Some(
                     i18n::tr(
                         "A confirmation is already open",
@@ -708,13 +785,12 @@ impl App {
                 v.link = None;
             }
         }
-        Some(v)
+        v
     }
 
     #[allow(clippy::too_many_arguments)] // Names already cut, passed along.
     #[allow(clippy::too_many_lines)] // The states of a ready preview.
     fn preview_view(
-        &self,
         v: &mut BarView,
         bar: &MergeBar,
         p: &MergePreview,
@@ -985,6 +1061,7 @@ impl App {
                 let path = self.path.clone();
                 let asked = path.clone();
                 let short = short_ref(&source).to_string();
+                let names = (source.clone(), target.clone());
                 Task::perform(
                     background(move || {
                         branch::fast_forward(&path, &target, &short, p.target_oid, p.source_oid)
@@ -998,6 +1075,8 @@ impl App {
                         Message::MergeBar(MergeBarMsg::Done(
                             asked.clone(),
                             None,
+                            names.0.clone(),
+                            names.1.clone(),
                             r.unwrap_or_else(|| Err(interrupted())),
                         ))
                     },
@@ -1006,14 +1085,14 @@ impl App {
             Action::Merge(mode) => {
                 self.leave_amend();
                 self.merging(&source, &target);
-                self.start_task(source, mode, expected, None)
+                self.start_task(source, target, mode, expected, None)
             }
             Action::SwitchThenMerge(mode) => {
                 if let Some(bar) = self.merge_bar.as_mut() {
                     bar.pending = Some(Pending { mode, expected });
                     bar.running = Some(Running::Switching);
                 }
-                self.run_switch(SwitchTarget::Local { name: target })
+                self.run_switch(SwitchTarget::Local { name: target }, true)
             }
         }
     }
@@ -1035,15 +1114,19 @@ impl App {
     fn start_task(
         &self,
         source: String,
+        target: String,
         mode: MergeMode,
         expected: Option<Expected>,
         prev: Option<String>,
     ) -> Task<Message> {
         let path = self.path.clone();
         let asked = path.clone();
+        let names = (source.clone(), target.clone());
         Task::perform(
             background(move || {
-                merge::start(&path, &source, mode, expected)
+                // The rules on local changes, checked again right before git.
+                recheck_changes(&path, &source, &target, mode)?;
+                merge::start(&path, &source, &target, mode, expected)
                     .map(Outcome::Started)
                     .map_err(|e| e.to_string())
             }),
@@ -1051,6 +1134,8 @@ impl App {
                 Message::MergeBar(MergeBarMsg::Done(
                     asked.clone(),
                     prev.clone(),
+                    names.0.clone(),
+                    names.1.clone(),
                     r.unwrap_or_else(|| Err(interrupted())),
                 ))
             },
@@ -1086,25 +1171,34 @@ impl App {
             return Task::none();
         };
         self.merging(&source, name);
-        self.start_task(source, pending.mode, pending.expected, prev)
+        self.start_task(
+            source,
+            name.to_string(),
+            pending.mode,
+            pending.expected,
+            prev,
+        )
     }
 
     fn merge_done(
         &mut self,
         asked: &Path,
         prev: Option<String>,
+        source: &str,
+        target: &str,
         result: Result<Outcome, String>,
     ) -> Task<Message> {
         if asked != self.path {
             return Task::none();
         }
         self.branch_busy = false;
-        let Some(bar) = self.merge_bar.as_mut() else {
-            return self.reload();
-        };
-        bar.running = None;
-        let s = short_ref(&bar.source).to_string();
-        let t = bar.target.clone().unwrap_or_default();
+        // The bar may have gone meanwhile: the names come with the result.
+        if let Some(bar) = self.merge_bar.as_mut() {
+            bar.running = None;
+        }
+        let tag = source.starts_with("refs/tags/");
+        let s = short_ref(source).to_string();
+        let t = target.to_string();
         let fr = i18n::is_fr();
         let switched = prev.clone().filter(|p| *p != t);
         let now_on = || {
@@ -1148,7 +1242,8 @@ impl App {
                     Outcome::Started(Started::Merged(oid)) => {
                         let short: String = oid.to_string().chars().take(7).collect();
                         lines.push(if fr {
-                            format!("{s} fusionnée dans {t} ({short})")
+                            let e = if tag { "" } else { "e" };
+                            format!("{s} fusionné{e} dans {t} ({short})")
                         } else {
                             format!("{s} merged into {t} ({short})")
                         });
@@ -1156,6 +1251,28 @@ impl App {
                             lines.push(now_on());
                         }
                         self.select_on_load = Some(oid);
+                    }
+                    Outcome::Started(Started::Stopped(text)) => {
+                        // A merge in progress, nothing to resolve: the
+                        // conflicts screen commits or aborts it.
+                        lines.push(
+                            i18n::tr(
+                                "Merge stopped before its commit: commit or abort it (Conflicts screen)",
+                                "Fusion arrêtée avant son commit\u{a0}: validez-la ou annulez-la \
+                                 (écran Conflits)",
+                            )
+                            .to_string(),
+                        );
+                        if !text.is_empty() {
+                            lines.push(text);
+                        }
+                        self.notice_action = None;
+                        self.merge_return = switched;
+                        self.conflicts_on_load = true;
+                        self.select_head_on_load = true;
+                        self.remote_notice = Some((false, lines.join("\n")));
+                        self.notice_id += 1;
+                        return self.reload();
                     }
                     Outcome::Started(Started::Conflicts(paths)) => {
                         let files = files_in_conflict(paths.len());
@@ -1216,6 +1333,63 @@ impl App {
     }
 }
 
+/// Refusal of a "Switch and merge" whose working tree is no longer clean.
+pub(super) fn dirty_switch(target: &str) -> String {
+    if i18n::is_fr() {
+        format!(
+            "Modifications non commitées\u{a0}: basculer sur {target} demande un dépôt propre. \
+             Commitez-les d'abord."
+        )
+    } else {
+        format!(
+            "Uncommitted changes: switching to {target} needs a clean working tree. \
+             Commit them first."
+        )
+    }
+}
+
+/// The rules on local changes, read again right before the merge (they may
+/// have changed since the preview): never a merge mixed with changes it
+/// touches, nor conflicts with changes an abort would lose; without a
+/// preview, a clean working tree only.
+fn recheck_changes(path: &Path, source: &str, target: &str, mode: MergeMode) -> Result<(), String> {
+    if mode == MergeMode::Default {
+        let dirty = repo::tracked_changes_at(path).map_err(|e| e.to_string())?;
+        if !dirty.is_empty() {
+            return Err(i18n::tr(
+                "Uncommitted changes: without a preview, aborting the merge could lose them. \
+                 Commit them first.",
+                "Modifications non commitées\u{a0}: sans aperçu, annuler la fusion pourrait \
+                 les perdre. Commitez-les d'abord.",
+            )
+            .to_string());
+        }
+        return Ok(());
+    }
+    let p = repo::merge_preview(path, source, target).map_err(|e| e.to_string())?;
+    if !p.overlap.is_empty() {
+        return Err(format!(
+            "{}\n{}",
+            i18n::tr(
+                "Uncommitted changes touch files of the merge: commit or discard them first.",
+                "Des modifications non commitées touchent des fichiers de la fusion\u{a0}: \
+                 commitez-les ou abandonnez-les d'abord.",
+            ),
+            paths_line(&p.overlap)
+        ));
+    }
+    if !p.conflicts.is_empty() && !p.dirty.is_empty() {
+        return Err(i18n::tr(
+            "Uncommitted changes and expected conflicts: aborting the merge could lose them. \
+             Commit them first.",
+            "Modifications non commitées et conflits prévus\u{a0}: annuler la fusion pourrait \
+             les perdre. Commitez-les d'abord.",
+        )
+        .to_string());
+    }
+    Ok(())
+}
+
 /// git's message for that source (`fmt-merge-msg`'s first words).
 fn git_message(full: &str) -> String {
     let name = short_ref(full);
@@ -1245,6 +1419,144 @@ fn interrupted() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn bar(target: &str, preview: Option<Result<MergePreview, String>>) -> MergeBar {
+        MergeBar {
+            source: "refs/heads/feat".to_string(),
+            target: Some(target.to_string()),
+            preview,
+            generation: 1,
+            slow: false,
+            no_ff: false,
+            no_ff_set: false,
+            running: None,
+            pending: None,
+            orphans: (0, None),
+        }
+    }
+
+    fn pv(
+        kind: MergeKind,
+        head: bool,
+        conflicts: &[&str],
+        dirty: &[&str],
+        overlap: &[&str],
+    ) -> MergePreview {
+        let v = |l: &[&str]| l.iter().map(ToString::to_string).collect();
+        MergePreview {
+            source: "refs/heads/feat".to_string(),
+            target: "main".to_string(),
+            source_oid: Oid::ZERO_SHA1,
+            target_oid: Oid::ZERO_SHA1,
+            kind,
+            incoming: 1,
+            reverse: 1,
+            conflicts: v(conflicts),
+            target_is_head: head,
+            dirty: v(dirty),
+            overlap: v(overlap),
+            no_ff: false,
+        }
+    }
+
+    fn ctx<'a>(bar: &'a MergeBar, head: &str) -> Ctx<'a> {
+        Ctx {
+            bar,
+            merge_in_progress: false,
+            head: Some(head.to_string()),
+            other_worktree: None,
+            busy: false,
+            confirm_open: false,
+            changed_files: 0,
+        }
+    }
+
+    fn go(b: &MergeBar, head: &str) -> Option<Action> {
+        App::bar_view(&ctx(b, head)).go
+    }
+
+    fn red(b: &MergeBar, head: &str) -> bool {
+        App::bar_view(&ctx(b, head))
+            .badge
+            .is_some_and(|(k, _)| k == Badge::Red)
+    }
+
+    #[test]
+    fn local_changes_block() {
+        use MergeKind::Merge;
+        // 8a: changes on a file of the merge.
+        let b = bar("main", Some(Ok(pv(Merge, true, &[], &["f"], &["f"]))));
+        assert_eq!(go(&b, "main"), None);
+        assert!(red(&b, "main"));
+        // Unrelated changes, no conflict: allowed.
+        let b = bar("main", Some(Ok(pv(Merge, true, &[], &["f"], &[]))));
+        assert_eq!(go(&b, "main"), Some(Action::Merge(MergeMode::MergeCommit)));
+        // 8b: conflicts expected and changes.
+        let b = bar("main", Some(Ok(pv(Merge, true, &["g"], &["f"], &[]))));
+        assert_eq!(go(&b, "main"), None);
+        assert!(red(&b, "main"));
+        // 8c: a switch is needed and the tree is not clean.
+        let b = bar("main", Some(Ok(pv(Merge, false, &[], &["f"], &[]))));
+        assert_eq!(go(&b, "feat"), None);
+        assert!(red(&b, "feat"));
+        let b = bar("main", Some(Ok(pv(Merge, false, &[], &[], &[]))));
+        assert_eq!(
+            go(&b, "feat"),
+            Some(Action::SwitchThenMerge(MergeMode::MergeCommit))
+        );
+    }
+
+    #[test]
+    fn fast_forward_moves_the_ref_or_merges() {
+        use MergeKind::FastForward;
+        let b = bar("main", Some(Ok(pv(FastForward, true, &[], &[], &[]))));
+        assert_eq!(
+            go(&b, "main"),
+            Some(Action::Merge(MergeMode::FastForwardOnly))
+        );
+        // Not checked out: the ref moves, local changes do not matter.
+        let mut b = bar("main", Some(Ok(pv(FastForward, false, &[], &["f"], &[]))));
+        assert_eq!(go(&b, "feat"), Some(Action::MoveRef));
+        // --no-ff: a merge commit, hence a switch (blocked: changes).
+        b.no_ff = true;
+        assert_eq!(go(&b, "feat"), None);
+        let mut b = bar("main", Some(Ok(pv(FastForward, false, &[], &[], &[]))));
+        b.no_ff = true;
+        assert_eq!(
+            go(&b, "feat"),
+            Some(Action::SwitchThenMerge(MergeMode::MergeCommit))
+        );
+    }
+
+    #[test]
+    fn no_preview_never_switches_blind() {
+        let b = bar("main", Some(Err("x".to_string())));
+        assert_eq!(go(&b, "feat"), None);
+        assert_eq!(go(&b, "main"), Some(Action::Merge(MergeMode::Default)));
+        let mut c = ctx(&b, "main");
+        c.changed_files = 2;
+        assert_eq!(App::bar_view(&c).go, None);
+        // Still analysing: nothing.
+        let b = bar("main", None);
+        assert_eq!(go(&b, "main"), None);
+    }
+
+    #[test]
+    fn nothing_starts_while_busy() {
+        let b = bar("main", Some(Ok(pv(MergeKind::Merge, true, &[], &[], &[]))));
+        let mut c = ctx(&b, "main");
+        c.busy = true;
+        assert_eq!(App::bar_view(&c).go, None);
+        let mut c = ctx(&b, "main");
+        c.confirm_open = true;
+        assert_eq!(App::bar_view(&c).go, None);
+        let mut c = ctx(&b, "main");
+        c.merge_in_progress = true;
+        assert_eq!(App::bar_view(&c).go, None);
+        let mut b2 = bar("main", Some(Ok(pv(MergeKind::Merge, true, &[], &[], &[]))));
+        b2.running = Some(Running::Merging);
+        assert_eq!(go(&b2, "main"), None);
+    }
 
     #[test]
     fn ref_names() {

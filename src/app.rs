@@ -3970,6 +3970,7 @@ impl App {
         let Some(mut new) = fresh else {
             self.editor.conflict_changed = None;
             self.merge = None;
+            self.merge_return = None;
             self.conflicts_open = false;
             return;
         };

@@ -28,6 +28,9 @@ pub enum Started {
     Merged(Oid),
     /// The merge stopped on these conflicted files (merge in progress).
     Conflicts(Vec<String>),
+    /// The merge stopped with nothing in conflict (a `pre-merge-commit` hook
+    /// failed, say): a merge in progress awaits its commit. Git's output.
+    Stopped(String),
 }
 
 /// Why nothing was merged.
@@ -65,6 +68,7 @@ pub struct Expected {
 pub fn start(
     workdir: &Path,
     source_ref: &str,
+    target: &str,
     mode: MergeMode,
     expected: Option<Expected>,
 ) -> Result<Started, StartError> {
@@ -94,7 +98,10 @@ pub fn start(
         .and_then(|h| h.peel_to_commit())
         .map(|c| c.id())
         .map_err(|e| StartError::Refused(e.message().to_string()))?;
-    let head_is_branch = repo.head().is_ok_and(|h| h.is_branch());
+    let target_ref = format!("refs/heads/{target}");
+    let head_is_branch = repo
+        .head()
+        .is_ok_and(|h| h.name().ok() == Some(target_ref.as_str()));
     let moved = expected.is_some_and(|e| e.source != source || e.target != head);
     if moved || !head_is_branch {
         return Err(StartError::Changed);
@@ -125,14 +132,18 @@ pub fn start(
     })?;
     // Read again: git changed the repository.
     let repo = repo::discover(workdir).map_err(refused)?;
-    if repo.state() == RepositoryState::Merge {
-        return Ok(Started::Conflicts(conflicted(&repo)));
-    }
     let text = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
+    if repo.state() == RepositoryState::Merge {
+        let paths = conflicted(&repo);
+        if paths.is_empty() {
+            return Ok(Started::Stopped(text.trim().to_string()));
+        }
+        return Ok(Started::Conflicts(paths));
+    }
     let now = repo
         .head()
         .and_then(|h| h.peel_to_commit())
@@ -229,6 +240,7 @@ mod tests {
         let r = start(
             &t.dir,
             "refs/heads/feat",
+            "main",
             MergeMode::FastForwardOnly,
             Some(exp),
         );
@@ -243,9 +255,13 @@ mod tests {
             source: c,
             target: b,
         };
-        let Ok(Started::Merged(m)) =
-            start(&t.dir, "refs/heads/feat", MergeMode::MergeCommit, Some(exp))
-        else {
+        let Ok(Started::Merged(m)) = start(
+            &t.dir,
+            "refs/heads/feat",
+            "main",
+            MergeMode::MergeCommit,
+            Some(exp),
+        ) else {
             panic!("merge commit expected");
         };
         let commit = t.repo.find_commit(m).expect("commit");
@@ -264,10 +280,85 @@ mod tests {
             source: c,
             target: d,
         };
-        let r = start(&t.dir, "refs/heads/feat", MergeMode::MergeCommit, Some(exp));
+        let r = start(
+            &t.dir,
+            "refs/heads/feat",
+            "main",
+            MergeMode::MergeCommit,
+            Some(exp),
+        );
         assert_eq!(r, Ok(Started::Conflicts(vec!["g".to_string()])));
         let state = crate::merge::load(&t.dir).expect("load").expect("merge");
         assert_eq!(state.theirs_name, "feat");
+    }
+
+    #[test]
+    fn default_mode_and_remote_source() {
+        let (t, b, c) = setup("st-default");
+        t.repo
+            .reference("refs/remotes/origin/feat", c, true, "test")
+            .expect("remote ref");
+        // No preview, no flag: git fast-forwards.
+        let r = start(
+            &t.dir,
+            "refs/remotes/origin/feat",
+            "main",
+            MergeMode::Default,
+            None,
+        );
+        assert_eq!(r, Ok(Started::FastForward { commits: 1, oid: c }));
+        assert_eq!(head(&t), c);
+        let _ = b;
+    }
+
+    #[test]
+    fn remote_source_merge_message() {
+        let (mut t, b, c) = setup("st-remote");
+        let d = t.commit(Some("refs/heads/main"), "d", &[b], &[("h", "1\n")]);
+        t.repo
+            .checkout_head(Some(git2::build::CheckoutBuilder::new().force()))
+            .expect("checkout");
+        t.repo
+            .reference("refs/remotes/origin/feat", c, true, "test")
+            .expect("remote ref");
+        let exp = Expected {
+            source: c,
+            target: d,
+        };
+        let Ok(Started::Merged(m)) = start(
+            &t.dir,
+            "refs/remotes/origin/feat",
+            "main",
+            MergeMode::MergeCommit,
+            Some(exp),
+        ) else {
+            panic!("merge commit expected");
+        };
+        let commit = t.repo.find_commit(m).expect("commit");
+        assert_eq!(
+            commit.summary().ok().flatten(),
+            Some("Merge remote-tracking branch 'origin/feat'")
+        );
+    }
+
+    #[test]
+    fn wrong_target_is_refused() {
+        let (t, b, c) = setup("st-target");
+        let exp = Expected {
+            source: c,
+            target: b,
+        };
+        let r = start(
+            &t.dir,
+            "refs/heads/feat",
+            "other",
+            MergeMode::MergeCommit,
+            Some(exp),
+        );
+        assert_eq!(r, Err(StartError::Changed));
+        let r = start(&t.dir, "refs/heads/feat", "other", MergeMode::Default, None);
+        assert_eq!(r, Err(StartError::Changed));
+        assert_eq!(head(&t), b);
     }
 
     #[test]
@@ -281,6 +372,7 @@ mod tests {
         let r = start(
             &t.dir,
             "refs/heads/feat",
+            "main",
             MergeMode::MergeCommit,
             Some(stale),
         );
@@ -295,6 +387,7 @@ mod tests {
         let r = start(
             &t.dir,
             "refs/heads/feat",
+            "main",
             MergeMode::FastForwardOnly,
             Some(exp),
         );

@@ -564,6 +564,19 @@ mod tests {
         assert!(fast_forward(&t.dir, "main", "feat", b, c).is_err());
     }
 
+    #[test]
+    fn fast_forward_refused_in_another_worktree() {
+        let (t, a, _, c) = setup("br-ff-wt");
+        let wt_dir = t.dir.with_extension("ffwt");
+        let _ = std::fs::remove_dir_all(&wt_dir);
+        worktree::create(&t.dir, &wt_dir, "merged").expect("worktree");
+        let e = fast_forward(&t.dir, "merged", "feat", a, c).expect_err("checked out elsewhere");
+        assert!(e.to_string().contains("worktree"), "{e}");
+        let r = t.repo.find_reference("refs/heads/merged").expect("ref");
+        assert_eq!(r.target(), Some(a));
+        let _ = std::fs::remove_dir_all(&wt_dir);
+    }
+
     mod switching {
         use super::super::*;
         use std::fs;

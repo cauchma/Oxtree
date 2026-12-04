@@ -135,6 +135,12 @@ pub fn default_branch(workdir: &Path) -> Option<String> {
         })
 }
 
+/// Tracked files of the working tree at `workdir` with a change, staged or
+/// not (untracked ones aside).
+pub fn tracked_changes_at(workdir: &Path) -> Result<Vec<String>, RepoError> {
+    tracked_changes(&discover(workdir)?)
+}
+
 /// `merge.ff` set to false (git's boolean spellings).
 fn no_ff(repo: &Repository) -> bool {
     repo.config()
