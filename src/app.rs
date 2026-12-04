@@ -1544,6 +1544,7 @@ impl App {
             | Message::ToggleSidebar
             | Message::ToggleOnlyCurrent
             | Message::ToggleChanges
+            | Message::ToggleMergeBar
             | Message::ToggleSettings
             | Message::Reload => true,
             _ => false,
@@ -3539,6 +3540,7 @@ impl App {
             | Message::OpenPr
             | Message::OpenChanges
             | Message::ToggleChanges
+            | Message::ToggleMergeBar
             | Message::CloseChanges
             | Message::OpenProjects
             | Message::OpenProject(_)

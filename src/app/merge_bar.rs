@@ -448,6 +448,8 @@ impl App {
             pending: None,
             orphans: self.detached_orphans(),
         });
+        // The highlight follows the source (none while it is to choose).
+        self.follow_source();
         if has_target {
             self.start_preview()
         } else {
@@ -457,48 +459,79 @@ impl App {
 
     /// "Merge…" of the top bar (Ctrl+Shift+M): opens the bar, or closes it.
     pub(super) fn toggle_merge_bar(&mut self) -> Task<Message> {
-        let covered = self.changes_open || self.pr_open || self.settings_open || self.projects_open;
-        if let Some(b) = &self.merge_bar {
-            if covered {
-                // Hidden under another screen: back to it.
-                self.changes_open = false;
-                self.pr_open = false;
-                self.settings_open = false;
-                self.projects_open = false;
-            } else if b.running.is_none() {
-                self.merge_bar = None;
-            }
-            return Task::none();
-        }
         if self.merge_bar_blocked().is_some() || self.loaded().is_none() {
             return Task::none();
         }
-        // Back to the graph first.
+        if self.merge_bar_covered() {
+            // Hidden under another screen: back to it.
+            return self.back_to_graph();
+        }
+        if self.merge_bar.is_some() {
+            self.merge_bar = None;
+            return Task::none();
+        }
+        let back = self.back_to_graph();
+        let (source, target) = self.merge_opening();
+        Task::batch([back, self.open_bar(source, target)])
+    }
+
+    /// Another screen covers the graph (and the bar).
+    fn merge_bar_covered(&self) -> bool {
+        self.changes_open || self.pr_open || self.settings_open || self.projects_open
+    }
+
+    /// Closes the screens over the graph; the list, rebuilt, goes back where
+    /// it was (as "Close settings" / "Close projects" do).
+    fn back_to_graph(&mut self) -> Task<Message> {
+        let rebuilt = self.settings_open || self.projects_open;
         self.changes_open = false;
         self.pr_open = false;
         self.settings_open = false;
         self.projects_open = false;
+        self.projects_error = None;
+        if rebuilt {
+            iced::widget::operation::scroll_to(
+                iced::widget::Id::new(super::LIST_ID),
+                iced::widget::scrollable::AbsoluteOffset {
+                    x: None,
+                    y: Some(self.scroll_y),
+                },
+            )
+        } else {
+            Task::none()
+        }
+    }
+
+    /// Source and target the top bar's "Merge…" would open with.
+    pub(crate) fn merge_opening(&self) -> (String, Option<String>) {
         let highlighted = self.highlight.as_ref().and_then(|h| {
             self.loaded()
                 .and_then(|l| l.data.refs.get(h.ref_index))
                 .map(|r| (full_ref(r), r.kind))
         });
         let head = self.head_branch();
-        let (source, target) = opening_choice(
+        opening_choice(
             highlighted.as_ref().map(|(f, k)| (f.as_str(), *k)),
             head.as_deref(),
-        );
-        self.open_bar(source, target)
+        )
     }
 
-    /// Why the top bar's "Merge…" is disabled.
+    /// Why "Merge…" (top bar or highlight bar) cannot be used now.
     pub(crate) fn merge_bar_blocked(&self) -> Option<String> {
+        if let Some(b) = &self.merge_bar {
+            // Open: it closes, unless its merge runs in sight.
+            return (b.running.is_some() && !self.merge_bar_covered()).then(|| {
+                i18n::tr(
+                    "Wait for the merge to finish",
+                    "Attendez la fin de la fusion",
+                )
+                .to_string()
+            });
+        }
         if self.merge.is_some() {
             return Some(busy_reason("merge"));
         }
-        if self.merge_bar.is_none()
-            && (self.branch_busy || self.remote_busy.is_some() || self.switching)
-        {
+        if self.branch_busy || self.remote_busy.is_some() || self.switching {
             return Some(op_running());
         }
         None
@@ -735,8 +768,10 @@ impl App {
             };
             v.details = vec![(
                 i18n::tr(
-                    "Source: a local branch, a remote one (origin/…) or a tag.",
-                    "Source\u{a0}: une branche locale, distante (origin/…) ou un tag.",
+                    "Source: pick it in the menu or click a branch on the left (local, remote \
+                     or tag).",
+                    "Source\u{a0}: choisissez-la dans le menu ou cliquez sur une branche à gauche \
+                     (locale, distante ou tag).",
                 )
                 .to_string(),
                 false,
