@@ -25,7 +25,7 @@ use super::{CONFLICT_ROW_H, back_button, flat_icon_button, hline, repo_label, te
 
 /// Colours of the merge screen, from the theme in use: the two sides take
 /// the first two lane colours; tints are mixes with the background.
-mod colors {
+pub(super) mod colors {
     use iced::Color;
 
     use crate::theme::{mix, p};

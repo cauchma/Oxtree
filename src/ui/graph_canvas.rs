@@ -20,6 +20,8 @@ use crate::theme::{self, alpha, lane_color};
 pub struct Emphasis<'a> {
     pub chain: &'a HashSet<usize>,
     pub fork: Option<usize>,
+    /// Also at full strength: the merge target's tip (merge bar open).
+    pub also: Option<usize>,
 }
 
 /// One displayed row of the list.
@@ -67,7 +69,7 @@ impl GraphLayer<'_> {
     fn node_emphasized(&self, index: usize) -> bool {
         match &self.emphasis {
             None => true,
-            Some(e) => e.chain.contains(&index) || e.fork == Some(index),
+            Some(e) => e.chain.contains(&index) || e.fork == Some(index) || e.also == Some(index),
         }
     }
 

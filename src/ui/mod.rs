@@ -6,6 +6,7 @@ mod conflicts;
 mod detail;
 mod graph_canvas;
 mod icons;
+mod merge_bar;
 mod minimap;
 mod pr;
 mod projects;
@@ -1098,14 +1099,42 @@ fn branch_banner<'a>(app: &'a App, loaded: &'a Loaded) -> Option<Element<'a, Mes
     ]
     .spacing(8)
     .align_y(Alignment::Center);
-    let banner = branch_actions(app, banner, h.ref_index).push(tip(
-        flat_icon_button(
-            "✕",
-            theme::CONTROL_S,
-            (!app.switching).then_some(Message::ClearHighlight),
-        ),
-        i18n::tr("Clear highlight (Esc)", "Retirer la mise en avant (Échap)"),
+    let merge_reason = app.merge.is_some().then(crate::app::merge_busy_reason);
+    let merge_hint = merge_reason.unwrap_or_else(|| {
+        if i18n::is_fr() {
+            format!(
+                "Fusionner {} dans une autre branche\u{a0}: choix de la cible et aperçu ensuite, \
+                 rien n'est écrit avant le clic final",
+                r.name
+            )
+        } else {
+            format!(
+                "Merge {} into another branch: pick the target and see a preview first, \
+                 nothing is written before the final click",
+                r.name
+            )
+        }
+    });
+    let merge_msg = (app.merge.is_none() && !app.switching).then_some(Message::MergeBar(
+        crate::app::MergeBarMsg::Open(h.ref_index),
     ));
+    let banner = branch_actions(app, banner, h.ref_index)
+        .push(tip(
+            text_button(
+                i18n::tr("Merge…", "Fusionner…"),
+                theme::CONTROL_S,
+                merge_msg,
+            ),
+            merge_hint,
+        ))
+        .push(tip(
+            flat_icon_button(
+                "✕",
+                theme::CONTROL_S,
+                (!app.switching).then_some(Message::ClearHighlight),
+            ),
+            i18n::tr("Clear highlight (Esc)", "Retirer la mise en avant (Échap)"),
+        ));
     Some(
         container(banner)
             .padding(Padding::from([0.0, theme::PAD_X]))
@@ -1131,7 +1160,11 @@ fn main_screen<'a>(app: &'a App, loaded: &'a Loaded) -> Element<'a, Message> {
     let detail_w = current_size(app, Divider::Detail);
     let cols = commit_list::columns(app, list_width(app));
 
-    let (banner, banner_line) = match branch_banner(app, loaded) {
+    let banner = match &app.merge_bar {
+        Some(b) => Some(merge_bar::bar(app, b, list_width(app))),
+        None => branch_banner(app, loaded),
+    };
+    let (banner, banner_line) = match banner {
         Some(b) => (b, hline()),
         None => (empty(), empty()),
     };

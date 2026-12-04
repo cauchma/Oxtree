@@ -415,7 +415,8 @@ fn row_opacity(app: &App, commit: usize) -> f32 {
     let in_branch = app
         .highlight
         .as_ref()
-        .is_none_or(|h| h.chain.contains(&commit) || h.fork == Some(commit));
+        .is_none_or(|h| h.chain.contains(&commit) || h.fork == Some(commit))
+        || app.merge_target_tip() == Some(commit);
     if matches && in_branch {
         1.0
     } else {
@@ -600,6 +601,7 @@ pub fn list<'a>(app: &'a App, loaded: &'a Loaded, cols: &Columns) -> Element<'a,
         emphasis: app.highlight.as_ref().map(|h| Emphasis {
             chain: &h.chain,
             fork: h.fork,
+            also: app.merge_target_tip(),
         }),
     })
     .width(Fill)

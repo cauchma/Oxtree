@@ -1,0 +1,285 @@
+//! Merge bar (T-014): three fixed lines (36 + 36 + 28 px) in place of the
+//! highlight bar, above the commit list. Everything shown comes from
+//! `App::merge_bar_view` (no I/O here).
+
+use iced::widget::pick_list::{self as pl, Handle};
+use iced::widget::text::Wrapping;
+use iced::widget::{Space, button, checkbox, column, container, pick_list, row, text};
+use iced::{Alignment, Border, Element, Fill, Padding, Theme};
+
+use super::conflicts::colors;
+use super::{flat_icon_button, primary_button, text_button, tip};
+use crate::app::{App, Badge, MergeBar, MergeBarMsg, Message, RefChoice};
+use crate::i18n;
+use crate::theme;
+
+/// Inner width under which "Switch and merge" reads "Merge…".
+const NARROW_W: f32 = 560.0;
+
+fn bar_msg(m: MergeBarMsg) -> Message {
+    Message::MergeBar(m)
+}
+
+/// Pill of a branch: `theirs` colours for the source, `ours` for the target.
+fn pill_style(source: bool) -> impl Fn(&Theme, pl::Status) -> pl::Style {
+    move |_, status| {
+        let (edge, fg, bg) = if source {
+            (colors::theirs(), colors::theirs_text(), colors::theirs_bg())
+        } else {
+            (colors::ours(), colors::ours_text(), colors::ours_bg())
+        };
+        let edge = match status {
+            pl::Status::Active => edge,
+            _ => theme::mix(edge, theme::p().text, 0.25),
+        };
+        pl::Style {
+            text_color: fg,
+            placeholder_color: theme::p().text_2,
+            handle_color: fg,
+            background: bg.into(),
+            border: Border {
+                color: edge,
+                width: 1.0,
+                radius: theme::RADIUS.into(),
+            },
+        }
+    }
+}
+
+/// A branch menu, or a still pill while the merge runs.
+fn pill<'a>(
+    options: Vec<RefChoice>,
+    selected: Option<RefChoice>,
+    source: bool,
+    enabled: bool,
+    on: fn(RefChoice) -> MergeBarMsg,
+) -> Element<'a, Message> {
+    let full = selected.as_ref().map(|c| c.name.clone());
+    let menu: Element<'a, Message> = if enabled {
+        pick_list(options, selected, move |c| bar_msg(on(c)))
+            .placeholder(i18n::tr("Choose…", "Choisir…"))
+            .font(theme::MONO)
+            .text_size(11)
+            .text_line_height(theme::lh(14.0))
+            .padding(Padding::from([4.0, 8.0]))
+            .handle(Handle::Arrow {
+                size: Some(10.into()),
+            })
+            .style(pill_style(source))
+            .into()
+    } else {
+        let label = selected.map_or_else(
+            || i18n::tr("Choose…", "Choisir…").to_string(),
+            |c| format!("{c} ▾"),
+        );
+        let style = pill_style(source);
+        container(
+            text(label)
+                .font(theme::MONO)
+                .size(11)
+                .wrapping(Wrapping::None),
+        )
+        .height(theme::CONTROL_S)
+        .center_y(theme::CONTROL_S)
+        .padding(Padding::from([0.0, 8.0]))
+        .style(move |t: &Theme| {
+            let s = style(t, pl::Status::Active);
+            container::Style {
+                text_color: Some(theme::alpha(s.text_color, 0.6)),
+                background: Some(s.background),
+                border: s.border,
+                ..container::Style::default()
+            }
+        })
+        .into()
+    };
+    match full {
+        Some(f) => tip(menu, f),
+        None => menu,
+    }
+}
+
+fn badge<'a>(kind: Badge, label: String) -> Element<'a, Message> {
+    let pal = theme::p();
+    let (fg, bg) = match kind {
+        Badge::Green => (
+            theme::mix(pal.text, pal.add, 0.6),
+            theme::mix(pal.app_bg, pal.add, 0.18),
+        ),
+        Badge::Yellow => (colors::pending_text(), colors::pending_badge_bg()),
+        Badge::Red => (pal.error_text, pal.del_gutter),
+        Badge::Neutral => (pal.text_muted, pal.button_bg),
+    };
+    container(
+        text(label)
+            .size(11)
+            .font(theme::MONO_BOLD)
+            .color(fg)
+            .wrapping(Wrapping::None),
+    )
+    .padding(Padding::from([1.0, 7.0]))
+    .style(move |_: &Theme| container::Style {
+        background: Some(bg.into()),
+        border: Border::default().rounded(theme::LABEL_RADIUS),
+        ..container::Style::default()
+    })
+    .into()
+}
+
+fn line<'a>(content: impl Into<Element<'a, Message>>, height: f32) -> Element<'a, Message> {
+    container(content)
+        .padding(Padding::from([0.0, theme::PAD_X]))
+        .height(height)
+        .center_y(height)
+        .width(Fill)
+        .into()
+}
+
+/// The bar, `width` px wide (the list column).
+pub(super) fn bar<'a>(app: &'a App, bar: &'a MergeBar, width: f32) -> Element<'a, Message> {
+    let Some(v) = app.merge_bar_view() else {
+        return Space::new().into();
+    };
+    let idle = bar.running.is_none();
+    let muted = theme::p().text_2;
+    let word = |s: &'static str| text(s).size(12).color(muted).wrapping(Wrapping::None);
+
+    // Line 1: Merge [source ▾] ⇄ into [target ▾] … ✕
+    let sources = app.merge_source_choices();
+    let targets = app.merge_target_choices();
+    let selected_source = sources.iter().find(|c| c.full == bar.source).cloned();
+    let selected_target = bar
+        .target
+        .as_ref()
+        .and_then(|t| targets.iter().find(|c| c.name == *t).cloned());
+    let source_name = crate::app::short_ref(&bar.source).to_string();
+    let swap_hint = match (
+        &bar.target,
+        bar.source.starts_with("refs/heads/"),
+        i18n::is_fr(),
+    ) {
+        (_, false, true) => format!(
+            "{} ne peut pas recevoir de fusion\u{a0}: ce n'est pas une branche locale",
+            source_name
+        ),
+        (_, false, false) => format!("{source_name} cannot receive a merge: not a local branch"),
+        (Some(t), true, true) => format!("Inverser\u{a0}: fusionner {t} dans {source_name}"),
+        (Some(t), true, false) => format!("Swap: merge {t} into {source_name}"),
+        (None, true, _) => i18n::tr("Choose a target first", "Choisissez d'abord une cible").into(),
+    };
+    let swap = tip(
+        text_button(
+            "⇄",
+            theme::CONTROL_S,
+            bar.can_swap().then(|| bar_msg(MergeBarMsg::Swap)),
+        )
+        .width(theme::CONTROL_S)
+        .padding(0),
+        swap_hint,
+    );
+    let close = tip(
+        flat_icon_button(
+            "✕",
+            theme::CONTROL_S,
+            idle.then(|| bar_msg(MergeBarMsg::Close)),
+        ),
+        i18n::tr("Close (Esc)", "Fermer (Échap)"),
+    );
+    let l1 = row![
+        word(i18n::tr("Merge", "Fusionner")),
+        pill(sources, selected_source, true, idle, MergeBarMsg::SetSource),
+        swap,
+        word(i18n::tr("into", "dans")),
+        pill(
+            targets,
+            selected_target,
+            false,
+            idle,
+            MergeBarMsg::SetTarget
+        ),
+        Space::new().width(Fill),
+        close,
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+
+    // Line 2: label · sentence · the one main button.
+    let narrow = width - 2.0 * theme::PAD_X < NARROW_W;
+    let switch_label = i18n::tr("Switch and merge", "Basculer et fusionner");
+    let (label, hint) = if narrow && v.button == switch_label {
+        let full = v.hint.clone().unwrap_or_default();
+        (
+            i18n::tr("Merge…", "Fusionner…").to_string(),
+            Some(format!("{switch_label} · {full}")),
+        )
+    } else {
+        (v.button.clone(), v.hint.clone())
+    };
+    let go = v.go.map(|_| bar_msg(MergeBarMsg::Run));
+    let main: Element<'a, Message> = primary_button(label, theme::CONTROL_S, go).into();
+    let main = match hint {
+        Some(h) => tip(main, h),
+        None => main,
+    };
+    let mut l2 = row![].spacing(8).align_y(Alignment::Center);
+    if let Some((kind, label)) = v.badge.clone() {
+        l2 = l2.push(badge(kind, label));
+    }
+    l2 = l2
+        .push(
+            container(text(v.phrase.clone()).size(13).wrapping(Wrapping::None))
+                .width(Fill)
+                .clip(true),
+        )
+        .push(main);
+
+    // Line 3: details, and an action always in sight on the right.
+    let mut details = row![].align_y(Alignment::Center);
+    for (t, mono) in &v.details {
+        let t = text(t.clone())
+            .wrapping(Wrapping::None)
+            .color(theme::p().text_muted);
+        details = details.push(if *mono {
+            t.font(theme::MONO).size(11)
+        } else {
+            t.size(12)
+        });
+    }
+    let details: Element<'a, Message> = container(details).width(Fill).clip(true).into();
+    let details = match v.details_tip.clone() {
+        Some(t) => tip(details, t),
+        None => details,
+    };
+    let mut l3 = row![details].spacing(8).align_y(Alignment::Center);
+    if let Some(on) = v.no_ff {
+        l3 = l3.push(
+            checkbox(on)
+                .label(i18n::tr(
+                    "Create a merge commit anyway (--no-ff)",
+                    "Créer quand même un commit de fusion (--no-ff)",
+                ))
+                .on_toggle_maybe(idle.then_some(|b| bar_msg(MergeBarMsg::ToggleNoFf(b))))
+                .size(12)
+                .spacing(6)
+                .text_size(12)
+                .text_wrapping(Wrapping::None)
+                .style(theme::checkbox_style),
+        );
+    }
+    if let Some((label, msg)) = v.link.clone() {
+        l3 = l3.push(
+            button(text(label).size(12).wrapping(Wrapping::None))
+                .padding(0)
+                .style(theme::button_link)
+                .on_press_maybe(idle.then_some(msg)),
+        );
+    }
+    container(column![
+        line(l1, theme::BAR_H),
+        line(l2, theme::BAR_H),
+        line(l3, theme::ITEM_H)
+    ])
+    .width(Fill)
+    .style(theme::panel)
+    .into()
+}

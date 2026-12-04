@@ -33,8 +33,15 @@ mod merge_bar;
 mod switch;
 pub use branches::{BranchConfirm, BranchTarget};
 pub use editor::{EditorMsg, EditorState};
-pub use merge_bar::{Action, Badge, BarView, MergeBar, MergeBarMsg, Outcome, RefChoice, Running};
+pub use merge_bar::{
+    Action, Badge, BarView, MergeBar, MergeBarMsg, Outcome, RefChoice, Running, short_ref,
+};
 pub(crate) use switch::modified_files;
+
+/// Why nothing can start while a merge is in progress.
+pub(crate) fn merge_busy_reason() -> String {
+    switch::busy_reason("merge")
+}
 pub use switch::{SwitchAsk, SwitchPlan};
 
 pub const LIST_ID: &str = "commit-list";
