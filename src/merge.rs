@@ -115,6 +115,12 @@ pub struct ConflictFile {
     pub disk: Option<Vec<u8>>,
     /// A side is binary: nothing to open in an editor.
     pub binary: bool,
+    /// Read again from disk ("Reload from disk"): its blocks are the
+    /// editor's, a refresh keeps them (and `disk`) as they are.
+    pub reloaded: bool,
+    /// On load, the file on disk was not git's conflict file any more
+    /// (edited before the screen opened).
+    pub edited: bool,
 }
 
 impl ConflictFile {
@@ -201,6 +207,38 @@ impl MergeState {
         self.files.iter().all(|f| f.is_resolved() && f.written)
     }
 
+    /// After a refresh (`self` read again): the choices made in `old` stay
+    /// on the files still in conflict, a file reloaded from the editor stays
+    /// whole (its blocks and `disk` go together), written files stay.
+    pub fn carry_over(&mut self, old: MergeState) {
+        let mut files = Vec::new();
+        for f in old.files {
+            match self.files.iter().position(|n| n.path == f.path) {
+                Some(i) if f.reloaded => {
+                    self.files.remove(i);
+                    files.push(f);
+                }
+                Some(i) => {
+                    let mut n = self.files.remove(i);
+                    // What Oxtree last saw: an edit outside stays detected.
+                    n.disk.clone_from(&f.disk);
+                    if n.block_count() == f.block_count() {
+                        for (a, b) in f.blocks().zip(0..) {
+                            if let Some(nb) = n.block_mut(b) {
+                                nb.choice = a.choice.clone();
+                            }
+                        }
+                    }
+                    files.push(n);
+                }
+                None if f.written => files.push(f),
+                None => {}
+            }
+        }
+        files.append(&mut self.files);
+        self.files = files;
+    }
+
     /// Replaces the choice of a block. The file is no longer in sync with disk.
     pub fn set_choice(&mut self, file: usize, block: usize, choice: Vec<Side>) {
         if let Some(f) = self.files.get_mut(file)
@@ -273,6 +311,7 @@ impl MergeState {
             std::fs::write(&full, &content)?;
         }
         f.disk = Some(content.into_bytes());
+        f.edited = false;
         let mut index = repo.index()?;
         index.add_path(Path::new(&f.path))?;
         index.write()?;
@@ -295,21 +334,71 @@ pub fn reload_file(workdir: &Path, f: &mut ConflictFile) -> Result<(), MergeErro
             .into(),
         )
     })?;
-    let bytes = std::fs::read(root.join(&f.path))?;
+    let bytes = std::fs::read(root.join(&f.path)).map_err(|e| {
+        MergeError::Invalid(if i18n::is_fr() {
+            format!("Impossible de lire «\u{a0}{}\u{a0}» ({e})", f.path)
+        } else {
+            format!("Could not read \"{}\" ({e})", f.path)
+        })
+    })?;
     let text = String::from_utf8(bytes.clone()).map_err(|_| {
         MergeError::Invalid(
             i18n::tr(
-                "non-UTF-8 file: resolve it in your editor or with Git",
-                "fichier non UTF-8 : à résoudre dans votre éditeur ou avec git",
+                "non-UTF-8 file: resolve it in your editor, then stage it with git add",
+                "fichier non UTF-8 : résolvez-le dans votre éditeur, puis indexez-le avec git add",
             )
             .into(),
         )
     })?;
-    f.segments = parse_markers(&text);
+    // A block left half-edited would be cut from the file: refused.
+    let segments = parse_markers(&text, true).ok_or_else(|| {
+        MergeError::Invalid(if i18n::is_fr() {
+            format!(
+                "Marqueurs de conflit incomplets dans «\u{a0}{}\u{a0}»\u{a0}: corrigez-les dans l'éditeur.",
+                f.path
+            )
+        } else {
+            format!(
+                "Incomplete conflict markers in \"{}\": fix them in the editor.",
+                f.path
+            )
+        })
+    })?;
+    f.segments = segments;
     f.unsupported = None;
     f.written = false;
     f.disk = Some(bytes);
+    f.reloaded = true;
+    f.edited = false;
     Ok(())
+}
+
+/// The file on disk holds the same conflicts as git's (same common lines,
+/// same sides; labels and the base may differ with the conflict style).
+fn same_conflicts(disk: &[u8], git: &[Segment]) -> bool {
+    let Some(on_disk) = std::str::from_utf8(disk)
+        .ok()
+        .and_then(|t| parse_markers(t, true))
+    else {
+        return false;
+    };
+    let flat = |segs: &[Segment]| -> Vec<String> {
+        let mut out = Vec::new();
+        for s in segs {
+            match s {
+                Segment::Common(l) => out.extend(l.iter().cloned()),
+                Segment::Conflict(b) => {
+                    out.push("<".into());
+                    out.extend(b.ours.iter().cloned());
+                    out.push("=".into());
+                    out.extend(b.theirs.iter().cloned());
+                    out.push(">".into());
+                }
+            }
+        }
+        out
+    };
+    flat(&on_disk) == flat(git)
 }
 
 /// Paths of `files` (path, content Oxtree last read or wrote) whose file on
@@ -329,7 +418,9 @@ pub fn changed_on_disk(workdir: &Path, files: &[(String, Option<Vec<u8>>)]) -> V
 }
 
 /// Splits a diff3-style merge result into common lines and conflict blocks.
-fn parse_markers(content: &str) -> Vec<Segment> {
+/// `strict` (a file from an editor): `None` for an unclosed block or a
+/// marker out of place.
+fn parse_markers(content: &str, strict: bool) -> Option<Vec<Segment>> {
     #[derive(PartialEq)]
     enum Zone {
         Common,
@@ -350,6 +441,21 @@ fn parse_markers(content: &str) -> Vec<Segment> {
     let mut ours_line = 1;
     for line in content.split_inclusive('\n') {
         let bare = line.trim_end_matches(['\r', '\n']);
+        let (open, base, mid, close) = (
+            bare.starts_with("<<<<<<<"),
+            bare.starts_with("|||||||"),
+            bare == "=======",
+            bare.starts_with(">>>>>>>"),
+        );
+        let misplaced = match zone {
+            Zone::Common => base || mid || close,
+            Zone::Ours => open || close,
+            Zone::Base => open || base || close,
+            Zone::Theirs => open || base || mid,
+        };
+        if strict && misplaced {
+            return None;
+        }
         match zone {
             Zone::Common if bare.starts_with("<<<<<<<") => {
                 if !common.is_empty() {
@@ -384,10 +490,13 @@ fn parse_markers(content: &str) -> Vec<Segment> {
             Zone::Theirs => block.theirs.push(line.to_string()),
         }
     }
+    if strict && zone != Zone::Common {
+        return None;
+    }
     if !common.is_empty() {
         segments.push(Segment::Common(common));
     }
-    segments
+    Some(segments)
 }
 
 fn blob_text(
@@ -434,8 +543,8 @@ fn read_conflict(
         } else if std::str::from_utf8(b).is_err() {
             Some(
                 i18n::tr(
-                    "non-UTF-8 file: resolve it in your editor or with Git",
-                    "fichier non UTF-8 : à résoudre dans votre éditeur ou avec git",
+                    "non-UTF-8 file: resolve it in your editor, then stage it with git add",
+                    "fichier non UTF-8 : résolvez-le dans votre éditeur, puis indexez-le avec git add",
                 )
                 .to_string(),
             )
@@ -451,6 +560,8 @@ fn read_conflict(
             written: false,
             disk,
             binary,
+            reloaded: false,
+            edited: false,
         });
     }
 
@@ -469,13 +580,19 @@ fn read_conflict(
         Some(&mut opts),
     )?;
     let text = String::from_utf8_lossy(merged.content()).into_owned();
+    let segments = parse_markers(&text, false).unwrap_or_default();
+    let edited = disk
+        .as_deref()
+        .is_some_and(|d| !same_conflicts(d, &segments));
     Ok(ConflictFile {
         path,
-        segments: parse_markers(&text),
+        segments,
         unsupported: None,
         written: false,
         disk,
         binary: false,
+        reloaded: false,
+        edited,
     })
 }
 
@@ -836,6 +953,47 @@ mod tests {
     }
 
     #[test]
+    fn incomplete_markers_are_refused() {
+        for text in [
+            "a\n<<<<<<< x\nb\n",
+            "a\n=======\nb\n",
+            "a\n>>>>>>> z\n",
+            "<<<<<<< x\na\n<<<<<<< y\n=======\nb\n>>>>>>> z\n",
+        ] {
+            assert!(parse_markers(text, true).is_none(), "{text:?}");
+        }
+        let (dir, _repo) = conflicted();
+        let mut state = load(&dir.0).unwrap().unwrap();
+        assert!(!state.files[0].edited, "git's file as written by the merge");
+        std::fs::write(dir.0.join("f.txt"), "a\n<<<<<<< x\nb\n").unwrap();
+        assert!(matches!(
+            reload_file(&dir.0, &mut state.files[0]),
+            Err(MergeError::Invalid(_))
+        ));
+        assert!(!state.files[0].reloaded);
+        // Edited before loading: flagged.
+        let state = load(&dir.0).unwrap().unwrap();
+        assert!(state.files[0].edited);
+    }
+
+    #[test]
+    fn refresh_keeps_a_reloaded_file_whole() {
+        let (dir, _repo) = conflicted();
+        let mut old = load(&dir.0).unwrap().unwrap();
+        std::fs::write(dir.0.join("f.txt"), "by hand\n").unwrap();
+        reload_file(&dir.0, &mut old.files[0]).unwrap();
+        let mut fresh = load(&dir.0).unwrap().unwrap();
+        fresh.carry_over(old);
+        assert_eq!(fresh.files[0].block_count(), 0);
+        assert_eq!(fresh.files[0].render().unwrap(), "by hand\n");
+        fresh.write_file(&dir.0, 0).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.0.join("f.txt")).unwrap(),
+            "by hand\n"
+        );
+    }
+
+    #[test]
     fn abort_restores_head() {
         let (dir, repo) = conflicted();
         abort(&dir.0).unwrap();
@@ -849,7 +1007,11 @@ mod tests {
 
     #[test]
     fn marker_parser_handles_missing_trailing_newline() {
-        let segs = parse_markers("a\n<<<<<<< x\nb\n||||||| y\nc\n=======\nd\n>>>>>>> z\ne");
+        let segs = parse_markers(
+            "a\n<<<<<<< x\nb\n||||||| y\nc\n=======\nd\n>>>>>>> z\ne",
+            true,
+        )
+        .unwrap();
         assert_eq!(segs.len(), 3);
         let file = ConflictFile {
             path: "f".into(),
@@ -858,6 +1020,8 @@ mod tests {
             written: false,
             disk: None,
             binary: false,
+            reloaded: false,
+            edited: false,
         };
         let mut file = file;
         if let Some(b) = file.block_mut(0) {

@@ -30,7 +30,7 @@ pub struct EditorState {
     pub present: HashMap<String, bool>,
     /// Conflict screen: this file was edited outside since Oxtree read or
     /// wrote it (nothing written: reload it or overwrite it).
-    pub conflict_changed: Option<usize>,
+    pub conflict_changed: Option<String>,
 }
 
 impl EditorState {
@@ -151,14 +151,25 @@ impl App {
                 Task::none()
             }
             EditorMsg::DiskChanged(dir, paths) => {
-                let Some(m) = self.merge.as_ref().filter(|_| dir == self.path) else {
+                if dir != self.path {
+                    return Task::none();
+                }
+                let Some(m) = self.merge.as_mut() else {
                     return Task::none();
                 };
+                // A file written then edited again: back to "to stage".
+                for f in m.files.iter_mut().filter(|f| paths.contains(&f.path)) {
+                    f.written = false;
+                }
                 // The file in view first.
-                let changed = |i: &usize| m.files.get(*i).is_some_and(|f| paths.contains(&f.path));
-                self.editor.conflict_changed = Some(self.conflict_file)
-                    .filter(changed)
-                    .or_else(|| (0..m.files.len()).find(changed));
+                let current = m
+                    .files
+                    .get(self.conflict_file)
+                    .map(|f| f.path.clone())
+                    .filter(|p| paths.contains(p));
+                if let Some(p) = current.or_else(|| paths.first().cloned()) {
+                    self.editor.conflict_changed = Some(p);
+                }
                 Task::none()
             }
             EditorMsg::Open(..)
@@ -225,7 +236,6 @@ impl App {
         let files: Vec<(String, Option<Vec<u8>>)> = m
             .files
             .iter()
-            .filter(|f| !f.written)
             .map(|f| (f.path.clone(), f.disk.clone()))
             .collect();
         let dir = self.path.clone();

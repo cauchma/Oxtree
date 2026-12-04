@@ -442,7 +442,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
     if let Some(f) = app
         .editor
         .conflict_changed
-        .and_then(|i| m.files.get(i).map(|f| (i, f)))
+        .as_ref()
+        .and_then(|p| m.files.iter().enumerate().find(|(_, f)| f.path == *p))
     {
         let (i, f) = f;
         let msg = crate::merge::MergeError::Changed(f.path.clone()).to_string();

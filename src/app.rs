@@ -1645,7 +1645,7 @@ impl App {
                     self.confirm = None;
                 } else if self.projects_open && !self.settings_open && self.wt_confirm.is_some() {
                     self.wt_confirm = None;
-                } else if self.merge_error.is_some() {
+                } else if self.merge_error.is_some() && !self.settings_open {
                     self.merge_error = None;
                 } else if self.branch_confirm.is_some() && self.graph_shown() {
                     self.cancel_delete_branch();
@@ -3784,6 +3784,7 @@ impl App {
     /// and files already written are kept.
     fn apply_merge(&mut self, fresh: Option<MergeState>, refresh: bool) {
         let Some(mut new) = fresh else {
+            self.editor.conflict_changed = None;
             self.merge = None;
             self.conflicts_open = false;
             return;
@@ -3791,31 +3792,21 @@ impl App {
         // A merge found on load is not opened: the graph comes first, with
         // its "FUSION EN COURS" banner (issue #6).
         if let Some(old) = self.merge.take().filter(|_| refresh) {
-            let mut files = Vec::new();
-            for mut f in old.files {
-                match new.files.iter().position(|n| n.path == f.path) {
-                    Some(i) => {
-                        let mut n = new.files.remove(i);
-                        // What Oxtree last saw: an edit outside stays detected.
-                        n.disk.clone_from(&f.disk);
-                        if n.block_count() == f.block_count() {
-                            for (a, b) in f.blocks().zip(0..) {
-                                if let Some(nb) = n.block_mut(b) {
-                                    nb.choice = a.choice.clone();
-                                }
-                            }
-                        }
-                        files.push(n);
-                    }
-                    None if f.written => files.push(f),
-                    None => {
-                        f.written = false;
-                    }
-                }
-            }
-            files.append(&mut new.files);
-            new.files = files;
+            new.carry_over(old);
         }
+        // The banner names a file of this merge: one edited before the
+        // screen opened, else the one already shown, if still there.
+        let shown = self
+            .editor
+            .conflict_changed
+            .take()
+            .filter(|p| new.files.iter().any(|f| f.path == *p));
+        self.editor.conflict_changed = shown.or_else(|| {
+            new.files
+                .iter()
+                .find(|f| f.edited && !f.reloaded)
+                .map(|f| f.path.clone())
+        });
         self.conflict_file = self.conflict_file.min(new.files.len().saturating_sub(1));
         self.merge = Some(new);
     }
@@ -3825,8 +3816,8 @@ impl App {
         if let Some(m) = self.merge.as_mut()
             && let Err(e) = m.write_file(&path, file)
         {
-            if matches!(e, merge::MergeError::Changed(_)) {
-                self.editor.conflict_changed = Some(file);
+            if let merge::MergeError::Changed(p) = e {
+                self.editor.conflict_changed = Some(p);
             } else {
                 self.merge_error = Some(e.to_string());
             }
