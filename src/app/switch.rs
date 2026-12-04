@@ -440,6 +440,7 @@ impl App {
         // or the row filtered out): its row is shown.
         // One step at a time, the least intrusive first: "On origin only"
         // (a saved setting) is turned off only if the row is still hidden.
+        let saved = (self.sidebar_open, self.only_origin);
         if !self.ref_row_shown(index) {
             self.sidebar_open = true;
         }
@@ -449,7 +450,11 @@ impl App {
         if !self.ref_row_shown(index) {
             self.only_origin = false;
         }
-        Task::none()
+        if saved == (self.sidebar_open, self.only_origin) {
+            Task::none()
+        } else {
+            self.save_settings()
+        }
     }
 
     /// The row of the ref at `index` is in the sidebar (open, not filtered

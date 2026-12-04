@@ -3527,7 +3527,6 @@ impl App {
         })
     }
 
-    /// Starts the timer that closes a success notice (errors and links stay).
     /// An operation starts whose result replaces the notice: a notice shown
     /// keeps its place (and height) until then, saying what runs (`label`)
     /// instead of an old result, without its action or timer. Hidden then
@@ -3551,6 +3550,7 @@ impl App {
             .map(|(_, label)| label.as_str())
     }
 
+    /// Starts the timer that closes a success notice (errors and links stay).
     fn arm_notice(&mut self) -> Task<Message> {
         self.notice_id += 1;
         let id = self.notice_id;

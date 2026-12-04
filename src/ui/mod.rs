@@ -1037,7 +1037,8 @@ fn branch_actions<'a>(
     let Some(plan) = app.switch_plan(index).filter(|p| !p.current) else {
         return bar;
     };
-    let blocked = app.switch_blocked(&plan.target);
+    // As the double-click: an open question is replaced, not a refusal.
+    let blocked = app.switch_refused(&plan.target);
     let label = if app.switch_name.as_deref() == Some(plan.target.local()) {
         i18n::tr("Switching…", "Bascule…")
     } else {
@@ -1613,9 +1614,6 @@ pub fn conflict_offset(file: &crate::merge::ConflictFile, n: usize) -> f32 {
     rows as f32 * CONFLICT_ROW_H
 }
 
-/// Result of the last remote operation or commit: a headline, the end of
-/// git's output in small print, and the next useful action. Fixed height
-/// (`notice_height`): long lines are cut, never wrapped.
 /// The notice and its line, or nothing: always one child of the screen's
 /// column, so that the screen below keeps its index there and its state
 /// (iced matches children by position; an inserted notice reset the graph's
@@ -1627,6 +1625,9 @@ fn notice_slot(app: &App) -> Element<'_, Message> {
     }
 }
 
+/// Result of the last remote operation or commit: a headline, the end of
+/// git's output in small print, and the next useful action. Fixed height
+/// (`notice_height`): long lines are cut, never wrapped.
 fn remote_notice(app: &App) -> Option<Element<'_, Message>> {
     let (ok, msg) = app.remote_notice.as_ref()?;
     if let Some(label) = app.notice_waiting() {
