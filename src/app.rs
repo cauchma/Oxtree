@@ -33,7 +33,7 @@ mod merge_bar;
 mod switch;
 pub use branches::{BranchConfirm, BranchTarget};
 pub use editor::{EditorMsg, EditorState};
-pub(crate) use merge_bar::{Badge, MergeBar, short_ref};
+pub(crate) use merge_bar::{Badge, MergeBar, no_source, short_ref};
 pub use merge_bar::{MergeBarMsg, Outcome, RefChoice};
 pub(crate) use switch::modified_files;
 
@@ -772,6 +772,8 @@ pub enum Message {
     SwitchBack(String),
     /// Merge bar (T-014).
     MergeBar(MergeBarMsg),
+    /// "Merge…" of the top bar (Ctrl+Shift+M): opens or closes the bar.
+    ToggleMergeBar,
 }
 
 impl std::fmt::Debug for Loaded {
@@ -1166,6 +1168,9 @@ impl App {
                     Key::Character("h") if modifiers.command() => Some(Message::ToggleOnlyCurrent),
                     Key::Character("r") if modifiers.command() => Some(Message::Reload),
                     // With Shift, the key may come as "G" (VS Code's shortcut).
+                    Key::Character("m" | "M") if modifiers.command() && modifiers.shift() => {
+                        Some(Message::ToggleMergeBar)
+                    }
                     Key::Character("g" | "G") if modifiers.command() && modifiers.shift() => {
                         Some(Message::ToggleChanges)
                     }
@@ -3176,6 +3181,7 @@ impl App {
                 self.branch_switched(&asked, &name, prev, result)
             }
             Message::MergeBar(m) => self.merge_bar_update(m),
+            Message::ToggleMergeBar => self.toggle_merge_bar(),
             Message::SwitchBack(name) => self.switch_back(&name),
             Message::RefRowHover(i, true) => {
                 self.ref_row_hover = Some(i);

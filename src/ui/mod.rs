@@ -725,6 +725,57 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
             hint,
         ));
 
+        // Merge bar (T-014): a toggle, pressed while the bar is open; icon
+        // only in tier S, like the gear.
+        let merge_open = app.merge_bar.is_some() && !other_screen;
+        let merge_word = i18n::tr("Merge…", "Fusionner…");
+        let blocked = app.merge_bar_blocked();
+        let merge_hint = blocked.clone().unwrap_or_else(|| {
+            if merge_open {
+                i18n::tr(
+                    "Close the merge bar (Esc)",
+                    "Fermer la barre de fusion (Échap)",
+                )
+                .to_string()
+            } else {
+                i18n::tr(
+                    "Merge a branch into another (Ctrl+Shift+M). The highlighted branch is \
+                     offered as the source.",
+                    "Fusionner une branche dans une autre (Ctrl+Maj+M). La branche mise en avant \
+                     est proposée comme source.",
+                )
+                .to_string()
+            }
+        });
+        let merge_msg = blocked.is_none().then_some(Message::ToggleMergeBar);
+        let merge_button = if tier == Tier::S {
+            width += theme::CONTROL_M;
+            button(container(icon(Icon::Merge, 16.0)).center(Fill))
+                .width(theme::CONTROL_M)
+                .height(theme::CONTROL_M)
+                .padding(0)
+        } else {
+            width += 14.0 + 8.0 + button_w(merge_word);
+            button(
+                row![
+                    icon(Icon::Merge, 14.0),
+                    text(merge_word).size(13).wrapping(Wrapping::None)
+                ]
+                .spacing(8)
+                .height(Fill)
+                .align_y(Alignment::Center),
+            )
+            .height(theme::CONTROL_M)
+            .padding(Padding::from([0.0, 12.0]))
+        };
+        count += 1;
+        actions = actions.push(tip(
+            merge_button
+                .style(theme::button_toggle(merge_open))
+                .on_press_maybe(merge_msg),
+            merge_hint,
+        ));
+
         // A toggle: shown pressed while the search bar is open.
         let open = app.search.open && !other_screen;
         let search_word = i18n::tr("Search", "Rechercher");
@@ -1900,6 +1951,7 @@ mod tests {
             + 8.0
             + label_w("!99+", theme::BADGE_TEXT)
             + 10.0
+            + theme::CONTROL_M
             + button_w("Rechercher")
             + BAR_SEPARATOR_W
             + button_w("Fetch…")
@@ -1908,7 +1960,7 @@ mod tests {
             + 1.0
             + button_w("PR")
             + theme::CONTROL_M
-            + 8.0 * 6.0;
+            + 8.0 * 7.0;
         1060.0 - 2.0 * theme::PAD_X - theme::CONTROL_M - 18.0 - 3.0 * 12.0 - actions
     }
 

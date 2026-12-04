@@ -21,6 +21,10 @@ pub enum Icon {
     Stash,
     /// Branch symbol for the current branch button.
     Branch,
+    /// Two arrows, top one right, bottom one left: swap (merge bar).
+    Swap(Color),
+    /// Inverted "Y" with an arrow: two lines joining into one (merge).
+    Merge,
     /// Window with a left panel (show/hide the branches pane).
     Sidebar,
     /// Four corners pointing out (full-window diff).
@@ -135,6 +139,39 @@ impl<Message> canvas::Program<Message> for Icon {
                     b.bezier_curve_to(p(18.0, 14.5), p(12.0, 13.5), p(6.0, 15.5));
                 });
                 frame.stroke(&curve, stroke(c, 2.0));
+            }
+            Icon::Swap(c) => {
+                frame.stroke(&Path::line(p(5.0, 8.0), p(19.0, 8.0)), stroke(c, 2.0));
+                let top = Path::new(|b| {
+                    b.move_to(p(15.0, 4.0));
+                    b.line_to(p(19.0, 8.0));
+                    b.line_to(p(15.0, 12.0));
+                });
+                frame.stroke(&top, stroke(c, 2.0));
+                frame.stroke(&Path::line(p(19.0, 16.0), p(5.0, 16.0)), stroke(c, 2.0));
+                let bottom = Path::new(|b| {
+                    b.move_to(p(9.0, 12.0));
+                    b.line_to(p(5.0, 16.0));
+                    b.line_to(p(9.0, 20.0));
+                });
+                frame.stroke(&bottom, stroke(c, 2.0));
+            }
+            Icon::Merge => {
+                let c = theme::p().text_2;
+                let lines = Path::new(|b| {
+                    b.move_to(p(6.0, 4.0));
+                    b.line_to(p(12.0, 12.0));
+                    b.move_to(p(18.0, 4.0));
+                    b.line_to(p(12.0, 12.0));
+                    b.line_to(p(12.0, 20.0));
+                });
+                frame.stroke(&lines, stroke(c, 2.0));
+                let head = Path::new(|b| {
+                    b.move_to(p(9.0, 17.0));
+                    b.line_to(p(12.0, 20.0));
+                    b.line_to(p(15.0, 17.0));
+                });
+                frame.stroke(&head, stroke(c, 2.0));
             }
             Icon::Chevron => {
                 let v = Path::new(|b| {

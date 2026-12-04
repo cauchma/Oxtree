@@ -8,7 +8,8 @@ use iced::widget::{Space, button, checkbox, column, container, pick_list, row, t
 use iced::{Alignment, Border, Element, Fill, Padding, Theme};
 
 use super::conflicts::colors;
-use super::{flat_icon_button, primary_button, text_button, tip};
+use super::icons::{Icon, icon};
+use super::{flat_icon_button, primary_button, tip};
 use crate::app::{App, Badge, MergeBar, MergeBarMsg, Message, RefChoice};
 use crate::i18n;
 use crate::theme;
@@ -23,16 +24,10 @@ fn bar_msg(m: MergeBarMsg) -> Message {
 }
 
 /// Pill of a branch: `theirs` colours for the source, `ours` for the target.
-/// `empty`: no branch chosen ("Choose…"), drawn neutral.
+/// `empty`: no branch chosen: same outline, muted placeholder.
 fn pill_style(source: bool, empty: bool) -> impl Fn(&Theme, pl::Status) -> pl::Style {
     move |_, status| {
-        let (edge, fg, bg) = if empty {
-            (
-                theme::p().control_border,
-                theme::p().text_2,
-                theme::p().button_bg,
-            )
-        } else if source {
+        let (edge, fg, bg) = if source {
             (colors::theirs(), colors::theirs_text(), colors::theirs_bg())
         } else {
             (colors::ours(), colors::ours_text(), colors::ours_bg())
@@ -41,9 +36,10 @@ fn pill_style(source: bool, empty: bool) -> impl Fn(&Theme, pl::Status) -> pl::S
             pl::Status::Active => edge,
             _ => theme::mix(edge, theme::p().text, 0.25),
         };
+        let fg = if empty { theme::p().text_muted } else { fg };
         pl::Style {
             text_color: fg,
-            placeholder_color: theme::p().text_2,
+            placeholder_color: theme::p().text_muted,
             handle_color: fg,
             background: bg.into(),
             border: Border {
@@ -64,6 +60,11 @@ fn pill<'a>(
     narrow: bool,
     on: fn(RefChoice) -> MergeBarMsg,
 ) -> Element<'a, Message> {
+    let placeholder = if source {
+        i18n::tr("Choose a branch…", "Choisir une branche…")
+    } else {
+        i18n::tr("Choose…", "Choisir…")
+    };
     let full = selected.as_ref().map(|c| c.name.clone());
     let empty = selected.is_none();
     // Narrow: a shorter name, no "— checked out" in the pill (the menu keeps it).
@@ -80,7 +81,7 @@ fn pill<'a>(
     });
     let menu: Element<'a, Message> = if enabled {
         pick_list(options, selected, move |c| bar_msg(on(c)))
-            .placeholder(i18n::tr("Choose…", "Choisir…"))
+            .placeholder(placeholder)
             .font(theme::MONO)
             .text_size(11)
             .text_line_height(theme::lh(14.0))
@@ -91,10 +92,7 @@ fn pill<'a>(
             .style(pill_style(source, empty))
             .into()
     } else {
-        let label = selected.map_or_else(
-            || i18n::tr("Choose…", "Choisir…").to_string(),
-            |c| format!("{c} ▾"),
-        );
+        let label = selected.map_or_else(|| placeholder.to_string(), |c| format!("{c} ▾"));
         let style = pill_style(source, empty);
         container(
             text(label)
@@ -199,20 +197,34 @@ pub(super) fn bar<'a>(app: &'a App, bar: &'a MergeBar, width: f32) -> Element<'a
         (Some(t), true, false) => format!("Swap: merge {t} into {source_name}"),
         (None, true, _) => i18n::tr("Choose a target first", "Choisissez d'abord une cible").into(),
     };
+    let swap_hint = if bar.source.is_empty() {
+        crate::app::no_source().to_string()
+    } else {
+        swap_hint
+    };
     let swap_hint = if idle {
         swap_hint
     } else {
         wait_hint().to_string()
     };
     let narrow = width - 2.0 * theme::PAD_X < NARROW_W;
+    // Drawn arrows, centred; filled when swapping is the thing to do.
+    let swap_color = if v.swap_primary {
+        theme::p().primary_text
+    } else {
+        theme::p().text_2
+    };
     let swap = tip(
-        text_button(
-            "⇄",
-            theme::CONTROL_S,
-            bar.can_swap().then(|| bar_msg(MergeBarMsg::Swap)),
-        )
-        .width(theme::CONTROL_S)
-        .padding(0),
+        button(container(icon(Icon::Swap(swap_color), 14.0)).center(Fill))
+            .width(theme::CONTROL_S)
+            .height(theme::CONTROL_S)
+            .padding(0)
+            .style(if v.swap_primary {
+                theme::button_primary
+            } else {
+                theme::button_secondary
+            })
+            .on_press_maybe(bar.can_swap().then(|| bar_msg(MergeBarMsg::Swap))),
         swap_hint,
     );
     let close = tip(

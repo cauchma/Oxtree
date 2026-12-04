@@ -186,6 +186,8 @@ pub(crate) struct BarView {
     pub link: Option<(String, Message)>,
     /// The "--no-ff" box, ticked?
     pub no_ff: Option<bool>,
+    /// ⇄ is the action to take (up to date, the reverse brings commits).
+    pub swap_primary: bool,
 }
 
 /// "feat" from "refs/heads/feat", "origin/x" from "refs/remotes/origin/x".
@@ -228,6 +230,29 @@ fn op_running() -> String {
         "Une opération est déjà en cours…",
     )
     .to_string()
+}
+
+/// Why nothing can be done with no source.
+pub(crate) fn no_source() -> &'static str {
+    i18n::tr("Choose a source first", "Choisissez d'abord une source")
+}
+
+/// Source and target of a bar opened from the top bar: the highlighted
+/// branch (`highlighted`, a full ref) unless it is the checked-out one
+/// (`head`) or a tag, else no source and the checked-out branch as target.
+/// `None` target with a source: the default one is looked for.
+pub(crate) fn opening_choice(
+    highlighted: Option<(&str, RefKind)>,
+    head: Option<&str>,
+) -> (String, Option<String>) {
+    match highlighted {
+        Some((full, kind))
+            if kind != RefKind::Tag && head.is_none_or(|h| full != format!("refs/heads/{h}")) =>
+        {
+            (full.to_string(), None)
+        }
+        _ => (String::new(), head.map(str::to_string)),
+    }
 }
 
 /// Paths joined for the third line.
@@ -404,9 +429,16 @@ impl App {
             return Task::none();
         };
         let source = full_ref(r);
+        self.open_bar(source, None)
+    }
+
+    /// Opens the bar on `source` (empty: to choose) and `target` (`None`:
+    /// the default one, when there is a source).
+    fn open_bar(&mut self, source: String, target: Option<String>) -> Task<Message> {
+        let has_target = target.is_some();
         self.merge_bar = Some(MergeBar {
             source,
-            target: None,
+            target,
             preview: None,
             generation: 0,
             slow: false,
@@ -416,7 +448,60 @@ impl App {
             pending: None,
             orphans: self.detached_orphans(),
         });
-        self.choose_target()
+        if has_target {
+            self.start_preview()
+        } else {
+            self.choose_target()
+        }
+    }
+
+    /// "Merge…" of the top bar (Ctrl+Shift+M): opens the bar, or closes it.
+    pub(super) fn toggle_merge_bar(&mut self) -> Task<Message> {
+        let covered = self.changes_open || self.pr_open || self.settings_open || self.projects_open;
+        if let Some(b) = &self.merge_bar {
+            if covered {
+                // Hidden under another screen: back to it.
+                self.changes_open = false;
+                self.pr_open = false;
+                self.settings_open = false;
+                self.projects_open = false;
+            } else if b.running.is_none() {
+                self.merge_bar = None;
+            }
+            return Task::none();
+        }
+        if self.merge_bar_blocked().is_some() || self.loaded().is_none() {
+            return Task::none();
+        }
+        // Back to the graph first.
+        self.changes_open = false;
+        self.pr_open = false;
+        self.settings_open = false;
+        self.projects_open = false;
+        let highlighted = self.highlight.as_ref().and_then(|h| {
+            self.loaded()
+                .and_then(|l| l.data.refs.get(h.ref_index))
+                .map(|r| (full_ref(r), r.kind))
+        });
+        let head = self.head_branch();
+        let (source, target) = opening_choice(
+            highlighted.as_ref().map(|(f, k)| (f.as_str(), *k)),
+            head.as_deref(),
+        );
+        self.open_bar(source, target)
+    }
+
+    /// Why the top bar's "Merge…" is disabled.
+    pub(crate) fn merge_bar_blocked(&self) -> Option<String> {
+        if self.merge.is_some() {
+            return Some(busy_reason("merge"));
+        }
+        if self.merge_bar.is_none()
+            && (self.branch_busy || self.remote_busy.is_some() || self.switching)
+        {
+            return Some(op_running());
+        }
+        None
     }
 
     /// Default target: the checked-out branch unless it is the source, else
@@ -499,7 +584,7 @@ impl App {
         bar.preview = None;
         bar.slow = false;
         let g = bar.generation;
-        let Some(target) = bar.target.clone() else {
+        let Some(target) = bar.target.clone().filter(|_| !bar.source.is_empty()) else {
             return Task::none();
         };
         let source = bar.source.clone();
@@ -532,7 +617,7 @@ impl App {
         }
         let source = bar.source.clone();
         let target = bar.target.clone();
-        if self.ref_index_of(&source).is_none() {
+        if !source.is_empty() && self.ref_index_of(&source).is_none() {
             self.merge_bar = None;
             return Task::none();
         }
@@ -636,6 +721,28 @@ impl App {
                 false,
             )];
         };
+        if bar.source.is_empty() {
+            // Opened from the top bar with nothing highlighted.
+            v.hint = Some(no_source().to_string());
+            v.phrase = match (bar.target.as_deref(), fr) {
+                (Some(t), true) => format!("Choisissez la branche à fusionner dans {}.", cut(t)),
+                (Some(t), false) => format!("Choose the branch to merge into {}.", cut(t)),
+                (None, _) => i18n::tr(
+                    "Choose the branch to merge.",
+                    "Choisissez la branche à fusionner.",
+                )
+                .to_string(),
+            };
+            v.details = vec![(
+                i18n::tr(
+                    "Source: a local branch, a remote one (origin/…) or a tag.",
+                    "Source\u{a0}: une branche locale, distante (origin/…) ou un tag.",
+                )
+                .to_string(),
+                false,
+            )];
+            return v;
+        }
         let Some(target) = bar.target.as_deref() else {
             if orphans > 0 {
                 orphans_block(&mut v);
@@ -811,23 +918,26 @@ impl App {
             } else {
                 format!("{t} already contains {s}: nothing to merge.")
             };
-            v.hint = Some(i18n::tr("Nothing to merge", "Rien à fusionner").to_string());
+            v.hint = Some(if fr {
+                format!("Rien à fusionner\u{a0}: {t} contient déjà {s}")
+            } else {
+                format!("Nothing to merge: {t} already contains {s}")
+            });
             if p.reverse > 0 {
                 let n = commits(p.reverse);
+                // ⇄ is then the only useful action: drawn as the main one.
+                v.swap_primary = bar.can_swap();
                 v.details = vec![(
-                    if fr {
-                        format!("L'inverse apporte {n}.")
-                    } else {
-                        format!("The other way round brings {n}.")
+                    match (fr, v.swap_primary) {
+                        (true, true) => format!(
+                            "L'inverse apporte {n} à {s}\u{a0}: cliquez sur ⇄ pour inverser."
+                        ),
+                        (true, false) => format!("L'inverse apporte {n} à {s}."),
+                        (false, true) => format!("The reverse brings {n} to {s}: click ⇄ to swap."),
+                        (false, false) => format!("The reverse brings {n} to {s}."),
                     },
                     false,
                 )];
-                if bar.can_swap() {
-                    v.link = Some((
-                        i18n::tr("Swap", "Inverser").to_string(),
-                        Message::MergeBar(MergeBarMsg::Swap),
-                    ));
-                }
             }
             return;
         }
@@ -1574,6 +1684,60 @@ mod tests {
         let mut b2 = bar("main", Some(Ok(pv(MergeKind::Merge, true, &[], &[], &[]))));
         b2.running = Some(Running::Merging);
         assert_eq!(go(&b2, "main"), None);
+    }
+
+    #[test]
+    fn top_bar_opening() {
+        let local = Some(("refs/heads/feat", RefKind::Local));
+        // Another branch highlighted: it is the source, target by default.
+        assert_eq!(
+            opening_choice(local, Some("main")),
+            ("refs/heads/feat".to_string(), None)
+        );
+        let remote = Some(("refs/remotes/origin/x", RefKind::Remote));
+        assert_eq!(
+            opening_choice(remote, Some("main")).0,
+            "refs/remotes/origin/x"
+        );
+        // The current branch, a tag or nothing: source to choose, target
+        // the current branch (none when detached).
+        let current = Some(("refs/heads/main", RefKind::Local));
+        assert_eq!(
+            opening_choice(current, Some("main")),
+            (String::new(), Some("main".to_string()))
+        );
+        let tag = Some(("refs/tags/v1", RefKind::Tag));
+        assert_eq!(opening_choice(tag, Some("main")).0, "");
+        assert_eq!(
+            opening_choice(None, Some("main")),
+            (String::new(), Some("main".to_string()))
+        );
+        assert_eq!(opening_choice(None, None), (String::new(), None));
+        // Detached HEAD with a branch highlighted: that branch.
+        assert_eq!(opening_choice(local, None).0, "refs/heads/feat");
+    }
+
+    #[test]
+    fn no_source_blocks_without_badge() {
+        let mut b = bar("main", None);
+        b.source = String::new();
+        let v = App::bar_view(&ctx(&b, "main"));
+        assert_eq!(v.go, None);
+        assert!(v.badge.is_none());
+        assert!(v.hint.is_some());
+        assert!(!b.can_swap());
+    }
+
+    #[test]
+    fn up_to_date_with_commits_the_other_way_highlights_swap() {
+        let b = bar(
+            "main",
+            Some(Ok(pv(MergeKind::UpToDate, true, &[], &[], &[]))),
+        );
+        let v = App::bar_view(&ctx(&b, "main"));
+        assert_eq!(v.go, None);
+        assert!(v.swap_primary);
+        assert!(v.link.is_none());
     }
 
     #[test]
