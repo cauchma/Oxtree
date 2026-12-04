@@ -12,6 +12,9 @@ use crate::i18n;
 
 use git2::{BranchType, Delta, DiffFindOptions, DiffOptions, Oid, Repository, Sort};
 
+mod preview;
+pub use preview::{MergeKind, MergePreview, default_branch, merge_preview};
+
 /// Errors surfaced to the user.
 #[derive(Debug, Clone)]
 pub enum RepoError {
