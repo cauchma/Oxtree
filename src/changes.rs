@@ -420,7 +420,7 @@ pub fn apply_lines(
         return Err(RepoError::Git(
             i18n::tr(
                 "file is in conflict: resolve it in the merge screen",
-                "fichier en conflit : résolvez-le dans l'écran de fusion",
+                "fichier en conflit : résolvez-le dans l'écran de merge",
             )
             .into(),
         ));
@@ -447,7 +447,7 @@ pub fn apply_lines(
         RepoError::Git(
             i18n::tr(
                 "binary file, symlink or submodule: stage the whole file",
-                "fichier binaire, lien ou sous-module : indexez-le en entier",
+                "fichier binaire, lien ou sous-module : stagez-le en entier",
             )
             .into(),
         )
@@ -596,7 +596,7 @@ pub fn commit(workdir: &Path, message: &str, amend: bool) -> Result<Oid, RepoErr
         return Err(RepoError::Git(
             i18n::tr(
                 "a merge or rebase is in progress: finish it first",
-                "une fusion ou un rebase est en cours : terminez-le d'abord",
+                "un merge ou un rebase est en cours : terminez-le d'abord",
             )
             .into(),
         ));
@@ -623,7 +623,7 @@ pub fn commit(workdir: &Path, message: &str, amend: bool) -> Result<Oid, RepoErr
         return Err(RepoError::Git(
             i18n::tr(
                 "nothing is staged: stage files first",
-                "rien n'est indexé : indexez des fichiers",
+                "rien n'est stagé : stagez des fichiers",
             )
             .into(),
         ));

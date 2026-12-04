@@ -264,7 +264,7 @@ fn file_actions(c: &Change, staged: bool) -> Vec<Action> {
             open,
             (
                 Icon::Minus,
-                i18n::tr("Unstage", "Désindexer"),
+                i18n::tr("Unstage", "Unstage"),
                 Some(Message::Unstage(one())),
             ),
         ];
@@ -276,7 +276,7 @@ fn file_actions(c: &Change, staged: bool) -> Vec<Action> {
                 Icon::Plus,
                 i18n::tr(
                     "Mark as resolved (stage file as is)",
-                    "Marquer comme résolu (indexer le fichier tel qu'il est)",
+                    "Marquer comme résolu (stager le fichier tel qu'il est)",
                 ),
                 Some(Message::MarkResolved(c.path.clone())),
             ),
@@ -301,7 +301,7 @@ fn file_actions(c: &Change, staged: bool) -> Vec<Action> {
             Icon::Plus,
             i18n::tr(
                 "Stage (include in next commit)",
-                "Indexer (inclure dans le prochain commit)",
+                "Stage (inclure dans le prochain commit)",
             ),
             Some(Message::Stage(one())),
         ),
@@ -531,7 +531,7 @@ fn folder_row<'a>(
     } else if staged {
         vec![(
             Icon::Minus,
-            i18n::tr("Unstage folder", "Désindexer le dossier"),
+            i18n::tr("Unstage folder", "Unstager le dossier"),
             Some(Message::Unstage(paths)),
         )]
     } else {
@@ -546,7 +546,7 @@ fn folder_row<'a>(
             ),
             (
                 Icon::Plus,
-                i18n::tr("Stage folder", "Indexer le dossier"),
+                i18n::tr("Stage folder", "Stager le dossier"),
                 Some(Message::Stage(paths)),
             ),
         ]
@@ -759,11 +759,11 @@ fn file_lists(app: &App) -> Element<'_, Message> {
     col = col.push(section_header(
         i18n::tr(
             "STAGED · in next commit",
-            "INDEXÉS · dans le prochain commit",
+            "STAGED · dans le prochain commit",
         ),
         ch.staged.len(),
         small_action(
-            i18n::tr("Unstage all", "Tout désindexer").to_string(),
+            i18n::tr("Unstage all", "Tout unstager").to_string(),
             (!ch.staged.is_empty())
                 .then(|| Message::Unstage(ch.staged.iter().map(|c| c.path.clone()).collect())),
         ),
@@ -773,7 +773,7 @@ fn file_lists(app: &App) -> Element<'_, Message> {
             container(
                 text(i18n::tr(
                     "Nothing staged: use \"+\" on a file below.",
-                    "Rien d'indexé : utilisez « + » sur un fichier ci-dessous.",
+                    "Rien de stagé : utilisez « + » sur un fichier ci-dessous.",
                 ))
                 .size(12)
                 .color(theme::p().text_muted),
@@ -792,12 +792,12 @@ fn file_lists(app: &App) -> Element<'_, Message> {
         .map(|c| c.path.clone())
         .collect();
     col = col.push(section_header(
-        i18n::tr("UNSTAGED", "NON INDEXÉS"),
+        i18n::tr("UNSTAGED", "UNSTAGED"),
         ch.unstaged.len(),
         small_action(
             format!(
                 "{} ({})",
-                i18n::tr("Stage all", "Tout indexer"),
+                i18n::tr("Stage all", "Tout stager"),
                 stageable.len()
             ),
             (!stageable.is_empty()).then(|| Message::Stage(stageable)),
@@ -844,17 +844,17 @@ fn commit_form(app: &App) -> Element<'_, Message> {
     let hint: &str = if busy {
         i18n::tr(
             "Merge or rebase in progress: finish it first.",
-            "Fusion ou rebase en cours\u{a0}: terminez-le d'abord.",
+            "Merge ou rebase en cours\u{a0}: terminez-le d'abord.",
         )
     } else if app.switching {
         i18n::tr(
             "Switching branches: wait for it to finish.",
-            "Bascule de branche en cours\u{a0}: attendez la fin.",
+            "Switch de branche en cours\u{a0}: attendez la fin.",
         )
     } else if app.commit_subject.trim().is_empty() {
         i18n::tr(
             "Enter a commit message to continue.",
-            "Saisissez un message pour pouvoir valider.",
+            "Saisissez un message pour pouvoir committer.",
         )
     } else if ghost.is_some() && app.commit_subject.contains('(') {
         i18n::tr("Tab completes the scope.", "Tab complète la portée.")
@@ -868,15 +868,15 @@ fn commit_form(app: &App) -> Element<'_, Message> {
     } else if staged == 0 && !app.amend {
         i18n::tr(
             "Stage at least one file (\"+\" button).",
-            "Indexez au moins un fichier (bouton «\u{a0}+\u{a0}»).",
+            "Stagez au moins un fichier (bouton «\u{a0}+\u{a0}»).",
         )
     } else if level == Level::Warning && has_problems {
         i18n::tr(
             "Committing stays possible. Ctrl+Enter to commit",
-            "Le commit reste possible. Ctrl+Entrée pour valider",
+            "Le commit reste possible. Ctrl+Entrée pour committer",
         )
     } else {
-        i18n::tr("Ctrl+Enter to commit", "Ctrl+Entrée pour valider")
+        i18n::tr("Ctrl+Enter to commit", "Ctrl+Entrée pour committer")
     };
     // Short window: a 3-line description instead of 4.
     let body_lines = if app.window.height < 640.0 { 3.0 } else { 4.0 };
@@ -999,7 +999,7 @@ fn commit_form(app: &App) -> Element<'_, Message> {
             } else {
                 i18n::tr(
                     "Rewrites the last commit (stage files to add them to it).",
-                    "Réécrit le dernier commit (indexez des fichiers pour les y ajouter).",
+                    "Réécrit le dernier commit (stagez des fichiers pour les y ajouter).",
                 )
             })
             .size(12)
@@ -1207,10 +1207,10 @@ fn diff_pane(app: &App) -> Element<'_, Message> {
     let state = if *staged {
         i18n::tr(
             "Staged · in next commit",
-            "Indexé · dans le prochain commit",
+            "Staged · dans le prochain commit",
         )
     } else {
-        i18n::tr("Unstaged", "Non indexé")
+        i18n::tr("Unstaged", "Unstaged")
     };
     // Minus the state label and the "Unifié | Côte à côte" switch.
     let path_w = app.window.width
@@ -1347,7 +1347,7 @@ fn conflict_bar<'a>(app: &'a App, path: &str) -> Element<'a, Message> {
         (
             i18n::tr(
                 "This file still contains conflict markers (<<<<<<< or >>>>>>>). Stage anyway?",
-                "Ce fichier contient encore des marqueurs de conflit (<<<<<<< ou >>>>>>>). L'indexer quand même ?",
+                "Ce fichier contient encore des marqueurs de conflit (<<<<<<< ou >>>>>>>). Le stager quand même ?",
             ),
             theme::p().del,
         )
@@ -1379,7 +1379,7 @@ fn conflict_bar<'a>(app: &'a App, path: &str) -> Element<'a, Message> {
                 Some(Message::CancelMarkResolved),
             ))
             .push(primary_button(
-                i18n::tr("Stage anyway", "Indexer quand même"),
+                i18n::tr("Stage anyway", "Stager quand même"),
                 theme::CONTROL_S,
                 Some(Message::MarkResolvedAnyway(path.to_string())),
             ));
@@ -1390,7 +1390,7 @@ fn conflict_bar<'a>(app: &'a App, path: &str) -> Element<'a, Message> {
                 theme::CONTROL_S,
                 Some(Message::MarkResolved(path.to_string())),
             ),
-            i18n::tr("Stage file as is", "Indexer le fichier tel qu'il est"),
+            i18n::tr("Stage file as is", "Stager le fichier tel qu'il est"),
         ));
         if in_merge {
             bar = bar.push(primary_button(
@@ -1416,12 +1416,12 @@ fn pick_bar(app: &App, staged: bool) -> Element<'_, Message> {
             text(if staged {
                 i18n::tr(
                     "Hover a block to unstage it in one click, or click line numbers (Shift+click: range)",
-                    "Survolez un bloc pour le désindexer d'un clic, ou cliquez les numéros des lignes (Maj+clic : une plage)",
+                    "Survolez un bloc pour l'unstager d'un clic, ou cliquez les numéros des lignes (Maj+clic : une plage)",
                 )
             } else {
                 i18n::tr(
                     "Hover a block to stage it in one click, or click line numbers (Shift+click: range)",
-                    "Survolez un bloc pour l'indexer d'un clic, ou cliquez les numéros des lignes (Maj+clic : une plage)",
+                    "Survolez un bloc pour le stager d'un clic, ou cliquez les numéros des lignes (Maj+clic : une plage)",
                 )
             })
             .size(12)
@@ -1431,7 +1431,7 @@ fn pick_bar(app: &App, staged: bool) -> Element<'_, Message> {
         );
     } else {
         let (selected_label, apply_label) = if i18n::is_fr() {
-            let verb = if staged { "Désindexer" } else { "Indexer" };
+            let verb = if staged { "Unstager" } else { "Stager" };
             let lines = if n > 1 { "lignes" } else { "ligne" };
             (
                 format!("{n} {lines} sélectionnée{}", if n > 1 { "s" } else { "" }),

@@ -658,7 +658,7 @@ pub enum Message {
     /// the anchor line).
     PickLine(usize),
     /// The cursor enters / leaves that changed line: its block lights up and
-    /// shows its "Indexer ces N lignes" button.
+    /// shows its "Stager ces N lignes" button.
     PickHover(usize),
     PickUnhover(usize),
     ClearPick,
@@ -1119,7 +1119,7 @@ impl App {
             HeadState::Detached { .. } => i18n::tr("detached HEAD", "HEAD détachée"),
         };
         let merging = if self.merge.is_some() {
-            i18n::tr(" · merge in progress", " · fusion en cours")
+            i18n::tr(" · merge in progress", " · merge en cours")
         } else {
             ""
         };

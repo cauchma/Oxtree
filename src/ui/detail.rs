@@ -444,7 +444,7 @@ pub(super) fn open_at_button<'a>(
             None,
             i18n::tr(
                 "File no longer in working tree",
-                "Fichier absent du répertoire de travail",
+                "Fichier absent du working tree",
             )
             .to_string(),
         )
@@ -731,8 +731,8 @@ pub(super) struct Pick<'a> {
 /// and the width of that bar.
 const HANDLE_W: f32 = 12.0;
 const HANDLE_BAR: f32 = 4.0;
-/// Compact buttons inside a diff line of `DIFF_LINE_H` ("Indexer la
-/// section", "Indexer ces N lignes").
+/// Compact buttons inside a diff line of `DIFF_LINE_H` ("Stager la
+/// section", "Stager ces N lignes").
 const SECTION_BUTTON_H: f32 = 16.0;
 
 fn is_change(line: &DiffLine) -> bool {
@@ -796,7 +796,7 @@ fn block_bar<'a>(lit: bool, first: bool, last: bool) -> Element<'a, Message> {
     .into()
 }
 
-/// "Indexer ces N lignes" (or "Désindexer…"), laid over the right end of the
+/// "Stager ces N lignes" (or "Unstager…"), laid over the right end of the
 /// block's first row: it stages the block at once. `None` when the block is
 /// cut by the display limit (it is not staged blind).
 fn block_button<'a>(
@@ -816,7 +816,7 @@ fn block_button<'a>(
         return None;
     }
     let label = if i18n::is_fr() {
-        let verb = if staged { "Désindexer" } else { "Indexer" };
+        let verb = if staged { "Unstager" } else { "Stager" };
         match refs.len() {
             1 => format!("{verb} cette ligne"),
             n => format!("{verb} ces {n} lignes"),
@@ -916,13 +916,13 @@ fn hunk_row<'a>(
             };
             if p.staged {
                 (
-                    "Désindexer la section",
+                    "Unstager la section",
                     format!("Retirer maintenant de l'index les {n} {lines} de cette section"),
                 )
             } else {
                 (
-                    "Indexer la section",
-                    format!("Indexer maintenant les {n} {lines} de cette section"),
+                    "Stager la section",
+                    format!("Stager maintenant les {n} {lines} de cette section"),
                 )
             }
         } else {
@@ -943,7 +943,7 @@ fn hunk_row<'a>(
         let hint = if refs.is_none() {
             i18n::tr(
                 "Hunk cut off by display limit: stage the whole file",
-                "Section coupée par la limite d'affichage : indexez le fichier entier",
+                "Section coupée par la limite d'affichage : stagez le fichier entier",
             )
             .to_string()
         } else {
