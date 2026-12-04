@@ -10,6 +10,9 @@ use git2::{MergeFileInput, MergeFileOptions, ObjectType, Oid, RepositoryState, R
 use crate::i18n;
 use crate::repo::{self, lossy};
 
+mod start;
+pub use start::{Expected, MergeMode, StartError, Started, start};
+
 #[derive(Debug, Clone)]
 pub enum MergeError {
     Git(String),

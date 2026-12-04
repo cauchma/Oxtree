@@ -145,6 +145,61 @@ pub fn restore(
     Ok(())
 }
 
+/// Moves the local branch `name`, checked out nowhere, from `old` to `new`
+/// (a fast-forward merge of `source` without switching): a conditional
+/// update, refused if the branch moved since the preview or `new` does not
+/// descend from `old`. Returns the commits added.
+pub fn fast_forward(
+    workdir: &Path,
+    name: &str,
+    source: &str,
+    old: Oid,
+    new: Oid,
+) -> Result<usize, RepoError> {
+    let repo = repo::discover(workdir)?;
+    for w in worktree::list(workdir)? {
+        if w.head == name {
+            return Err(err(if i18n::is_fr() {
+                format!("{name} est extraite dans le worktree {}", w.path.display())
+            } else {
+                format!("{name} is checked out in worktree {}", w.path.display())
+            }));
+        }
+    }
+    if repo
+        .head()
+        .is_ok_and(|h| h.name().ok() == Some(format!("refs/heads/{name}").as_str()))
+    {
+        return Err(err(if i18n::is_fr() {
+            format!("{name} est la branche extraite")
+        } else {
+            format!("{name} is the checked-out branch")
+        }));
+    }
+    if !repo.graph_descendant_of(new, old)? {
+        return Err(err(i18n::tr(
+            "not a fast-forward",
+            "ce n'est pas une avance rapide",
+        )));
+    }
+    let refname = format!("refs/heads/{name}");
+    let current = repo.find_reference(&refname)?.target();
+    if current != Some(old) {
+        return Err(err(i18n::tr(
+            "The repository changed since the preview: check, then try again",
+            "Le dépôt a changé depuis l'aperçu\u{a0}: vérifiez puis recommencez",
+        )));
+    }
+    repo.reference_matching(
+        &refname,
+        new,
+        true,
+        old,
+        &format!("merge {source}: Fast-forward"),
+    )?;
+    Ok(repo.graph_ahead_behind(new, old)?.0)
+}
+
 /// Branch to switch to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SwitchTarget {
@@ -491,6 +546,22 @@ mod tests {
         assert!(e.to_string().contains("worktree"), "{e}");
         assert!(t.repo.find_branch("feat", BranchType::Local).is_ok());
         let _ = std::fs::remove_dir_all(&wt_dir);
+    }
+
+    #[test]
+    fn fast_forward_moves_a_branch_not_checked_out() {
+        let (t, a, b, c) = setup("br-ff");
+        // merged (at a) catches up with feat (at c): 2 commits.
+        assert!(
+            fast_forward(&t.dir, "merged", "feat", b, c).is_err(),
+            "moved"
+        );
+        assert_eq!(fast_forward(&t.dir, "merged", "feat", a, c).ok(), Some(2));
+        let r = t.repo.find_reference("refs/heads/merged").expect("ref");
+        assert_eq!(r.target(), Some(c));
+        // Not a descendant, or the checked-out branch: refused.
+        assert!(fast_forward(&t.dir, "merged", "x", c, a).is_err());
+        assert!(fast_forward(&t.dir, "main", "feat", b, c).is_err());
     }
 
     mod switching {
