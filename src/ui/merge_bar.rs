@@ -15,15 +15,24 @@ use crate::theme;
 
 /// Inner width under which "Switch and merge" reads "Merge…".
 const NARROW_W: f32 = 560.0;
+/// Characters of a pill's name under `NARROW_W`.
+const NARROW_CHARS: usize = 14;
 
 fn bar_msg(m: MergeBarMsg) -> Message {
     Message::MergeBar(m)
 }
 
 /// Pill of a branch: `theirs` colours for the source, `ours` for the target.
-fn pill_style(source: bool) -> impl Fn(&Theme, pl::Status) -> pl::Style {
+/// `empty`: no branch chosen ("Choose…"), drawn neutral.
+fn pill_style(source: bool, empty: bool) -> impl Fn(&Theme, pl::Status) -> pl::Style {
     move |_, status| {
-        let (edge, fg, bg) = if source {
+        let (edge, fg, bg) = if empty {
+            (
+                theme::p().control_border,
+                theme::p().text_2,
+                theme::p().button_bg,
+            )
+        } else if source {
             (colors::theirs(), colors::theirs_text(), colors::theirs_bg())
         } else {
             (colors::ours(), colors::ours_text(), colors::ours_bg())
@@ -52,27 +61,41 @@ fn pill<'a>(
     selected: Option<RefChoice>,
     source: bool,
     enabled: bool,
+    narrow: bool,
     on: fn(RefChoice) -> MergeBarMsg,
 ) -> Element<'a, Message> {
     let full = selected.as_ref().map(|c| c.name.clone());
+    let empty = selected.is_none();
+    // Narrow: a shorter name, no "— checked out" in the pill (the menu keeps it).
+    let selected = selected.map(|c| {
+        if narrow {
+            RefChoice {
+                chars: NARROW_CHARS,
+                note: None,
+                ..c
+            }
+        } else {
+            RefChoice { note: None, ..c }
+        }
+    });
     let menu: Element<'a, Message> = if enabled {
         pick_list(options, selected, move |c| bar_msg(on(c)))
             .placeholder(i18n::tr("Choose…", "Choisir…"))
             .font(theme::MONO)
             .text_size(11)
             .text_line_height(theme::lh(14.0))
-            .padding(Padding::from([4.0, 8.0]))
+            .padding(Padding::from([5.0, 8.0]))
             .handle(Handle::Arrow {
                 size: Some(10.into()),
             })
-            .style(pill_style(source))
+            .style(pill_style(source, empty))
             .into()
     } else {
         let label = selected.map_or_else(
             || i18n::tr("Choose…", "Choisir…").to_string(),
             |c| format!("{c} ▾"),
         );
-        let style = pill_style(source);
+        let style = pill_style(source, empty);
         container(
             text(label)
                 .font(theme::MONO)
@@ -93,10 +116,19 @@ fn pill<'a>(
         })
         .into()
     };
-    match full {
-        Some(f) => tip(menu, f),
-        None => menu,
+    match (full, enabled) {
+        (_, false) => tip(menu, wait_hint()),
+        (Some(f), true) => tip(menu, f),
+        (None, true) => menu,
     }
+}
+
+/// Tooltip of the controls frozen while the merge runs.
+fn wait_hint() -> &'static str {
+    i18n::tr(
+        "Wait for the merge to finish",
+        "Attendez la fin de la fusion",
+    )
 }
 
 fn badge<'a>(kind: Badge, label: String) -> Element<'a, Message> {
@@ -167,6 +199,12 @@ pub(super) fn bar<'a>(app: &'a App, bar: &'a MergeBar, width: f32) -> Element<'a
         (Some(t), true, false) => format!("Swap: merge {t} into {source_name}"),
         (None, true, _) => i18n::tr("Choose a target first", "Choisissez d'abord une cible").into(),
     };
+    let swap_hint = if idle {
+        swap_hint
+    } else {
+        wait_hint().to_string()
+    };
+    let narrow = width - 2.0 * theme::PAD_X < NARROW_W;
     let swap = tip(
         text_button(
             "⇄",
@@ -183,11 +221,23 @@ pub(super) fn bar<'a>(app: &'a App, bar: &'a MergeBar, width: f32) -> Element<'a
             theme::CONTROL_S,
             idle.then(|| bar_msg(MergeBarMsg::Close)),
         ),
-        i18n::tr("Close (Esc)", "Fermer (Échap)"),
+        if idle {
+            i18n::tr("Close (Esc)", "Fermer (Échap)")
+        } else {
+            wait_hint()
+        },
     );
-    let l1 = row![
+    // The names give way first: ✕ always shows.
+    let names = row![
         word(i18n::tr("Merge", "Fusionner")),
-        pill(sources, selected_source, true, idle, MergeBarMsg::SetSource),
+        pill(
+            sources,
+            selected_source,
+            true,
+            idle,
+            narrow,
+            MergeBarMsg::SetSource
+        ),
         swap,
         word(i18n::tr("into", "dans")),
         pill(
@@ -195,16 +245,17 @@ pub(super) fn bar<'a>(app: &'a App, bar: &'a MergeBar, width: f32) -> Element<'a
             selected_target,
             false,
             idle,
+            narrow,
             MergeBarMsg::SetTarget
         ),
-        Space::new().width(Fill),
-        close,
     ]
     .spacing(8)
     .align_y(Alignment::Center);
+    let l1 = row![container(names).width(Fill).clip(true), close]
+        .spacing(8)
+        .align_y(Alignment::Center);
 
     // Line 2: label · sentence · the one main button.
-    let narrow = width - 2.0 * theme::PAD_X < NARROW_W;
     let switch_label = i18n::tr("Switch and merge", "Basculer et fusionner");
     let (label, hint) = if narrow && v.button == switch_label {
         let full = v.hint.clone().unwrap_or_default();
@@ -215,6 +266,16 @@ pub(super) fn bar<'a>(app: &'a App, bar: &'a MergeBar, width: f32) -> Element<'a
     } else {
         (v.button.clone(), v.hint.clone())
     };
+    // The sentence is cut with "…" where it would be clipped (estimated
+    // at 7 px a character), and always given whole on hover.
+    let button_w = super::label_w(&label, 12.0) + 24.0;
+    let badge_w = v.badge.as_ref().map_or(0.0, |(_, b)| {
+        theme::mono_width(b.chars().count(), 11.0) + 22.0
+    });
+    let free = (width - 2.0 * theme::PAD_X - button_w - badge_w - 16.0).max(0.0);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // A small positive width.
+    let chars = ((free / 7.0).floor() as usize).max(8);
+    let phrase = crate::format::ellipsize(&v.phrase, chars).into_owned();
     let go = v.go.map(|_| bar_msg(MergeBarMsg::Run));
     let main: Element<'a, Message> = primary_button(label, theme::CONTROL_S, go).into();
     let main = match hint {
@@ -226,11 +287,12 @@ pub(super) fn bar<'a>(app: &'a App, bar: &'a MergeBar, width: f32) -> Element<'a
         l2 = l2.push(badge(kind, label));
     }
     l2 = l2
-        .push(
-            container(text(v.phrase.clone()).size(13).wrapping(Wrapping::None))
+        .push(tip(
+            container(text(phrase).size(13).wrapping(Wrapping::None))
                 .width(Fill)
                 .clip(true),
-        )
+            v.phrase.clone(),
+        ))
         .push(main);
 
     // Line 3: details, and an action always in sight on the right.
@@ -252,24 +314,25 @@ pub(super) fn bar<'a>(app: &'a App, bar: &'a MergeBar, width: f32) -> Element<'a
     };
     let mut l3 = row![details].spacing(8).align_y(Alignment::Center);
     if let Some(on) = v.no_ff {
-        l3 = l3.push(
-            checkbox(on)
-                .label(i18n::tr(
-                    "Create a merge commit anyway (--no-ff)",
-                    "Créer quand même un commit de fusion (--no-ff)",
-                ))
-                .on_toggle_maybe(idle.then_some(|b| bar_msg(MergeBarMsg::ToggleNoFf(b))))
-                .size(12)
-                .spacing(6)
-                .text_size(12)
-                .text_wrapping(Wrapping::None)
-                .style(theme::checkbox_style),
+        let full = i18n::tr(
+            "Create a merge commit anyway (--no-ff)",
+            "Créer quand même un commit de fusion (--no-ff)",
         );
+        let short = i18n::tr("Merge commit (--no-ff)", "Commit de fusion (--no-ff)");
+        let b = checkbox(on)
+            .label(if narrow { short } else { full })
+            .on_toggle_maybe(idle.then_some(|b| bar_msg(MergeBarMsg::ToggleNoFf(b))))
+            .size(12)
+            .spacing(6)
+            .text_size(12)
+            .text_wrapping(Wrapping::None)
+            .style(theme::checkbox_style);
+        l3 = l3.push(if narrow { tip(b, full) } else { b.into() });
     }
     if let Some((label, msg)) = v.link.clone() {
         l3 = l3.push(
             button(text(label).size(12).wrapping(Wrapping::None))
-                .padding(0)
+                .padding(Padding::from([4.0, 0.0]))
                 .style(theme::button_link)
                 .on_press_maybe(idle.then_some(msg)),
         );

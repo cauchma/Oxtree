@@ -33,9 +33,8 @@ mod merge_bar;
 mod switch;
 pub use branches::{BranchConfirm, BranchTarget};
 pub use editor::{EditorMsg, EditorState};
-pub use merge_bar::{
-    Action, Badge, BarView, MergeBar, MergeBarMsg, Outcome, RefChoice, Running, short_ref,
-};
+pub(crate) use merge_bar::{Badge, MergeBar, short_ref};
+pub use merge_bar::{MergeBarMsg, Outcome, RefChoice};
 pub(crate) use switch::modified_files;
 
 /// Why nothing can start while a merge is in progress.
@@ -1774,8 +1773,11 @@ impl App {
                     return self.update(Message::CloseConflicts);
                 } else if self.diff_full {
                     self.diff_full = false;
-                } else if self.merge_bar.as_ref().is_some_and(|b| b.running.is_none()) {
-                    self.merge_bar = None;
+                } else if let Some(b) = &self.merge_bar {
+                    // While it runs, Esc does nothing (the bar stays).
+                    if b.running.is_none() {
+                        self.merge_bar = None;
+                    }
                 } else if self.search.open {
                     if self.search.query.is_empty() {
                         // Closing also drops the filters: none stays active unseen.

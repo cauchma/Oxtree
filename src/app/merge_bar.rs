@@ -17,18 +17,18 @@ use crate::merge::{self, Expected, MergeMode, Started};
 use crate::repo::{self, HeadState, MergeKind, MergePreview, RefInfo, RefKind};
 
 /// Names are cut to this many characters (pills and sentences).
-pub const NAME_CHARS: usize = 24;
+pub(crate) const NAME_CHARS: usize = 24;
 
 /// What the merge bar runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Running {
+pub(crate) enum Running {
     Switching,
     Merging,
 }
 
 /// What the main button does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Action {
+pub(crate) enum Action {
     /// Fast-forward of a branch checked out nowhere: its ref moves.
     MoveRef,
     /// `git merge` into the checked-out branch.
@@ -46,7 +46,7 @@ struct Pending {
 
 /// State of the open merge bar.
 #[derive(Debug)]
-pub struct MergeBar {
+pub(crate) struct MergeBar {
     /// Full ref name of the source ("refs/heads/x", "refs/remotes/o/x", "refs/tags/v").
     pub source: String,
     /// Local branch receiving the merge (`None`: "Choose…").
@@ -69,12 +69,12 @@ pub struct MergeBar {
 
 impl MergeBar {
     /// A switch started by "Switch and merge" is running.
-    pub fn waits_for_switch(&self) -> bool {
+    pub(crate) fn waits_for_switch(&self) -> bool {
         self.pending.is_some() && self.running == Some(Running::Switching)
     }
 
     /// The source is a local branch (it can receive the swapped merge).
-    pub fn can_swap(&self) -> bool {
+    pub(crate) fn can_swap(&self) -> bool {
         self.source.starts_with("refs/heads/") && self.target.is_some() && self.running.is_none()
     }
 }
@@ -84,6 +84,8 @@ impl MergeBar {
 pub struct RefChoice {
     pub full: String,
     pub name: String,
+    /// Characters shown of the name (shorter in a narrow bar).
+    pub chars: usize,
     /// "— checked out", "— other worktree".
     pub note: Option<String>,
 }
@@ -96,7 +98,7 @@ impl PartialEq for RefChoice {
 
 impl std::fmt::Display for RefChoice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&ellipsize(&self.name, NAME_CHARS))?;
+        f.write_str(&ellipsize(&self.name, self.chars))?;
         if let Some(n) = &self.note {
             write!(f, " {n}")?;
         }
@@ -160,7 +162,7 @@ pub enum MergeBarMsg {
 
 /// Colour of the state label.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Badge {
+pub(crate) enum Badge {
     Green,
     Yellow,
     Red,
@@ -170,7 +172,7 @@ pub enum Badge {
 /// Everything the bar shows below its first line, computed from the state
 /// (no I/O).
 #[derive(Debug, Clone, Default)]
-pub struct BarView {
+pub(crate) struct BarView {
     pub badge: Option<(Badge, String)>,
     pub phrase: String,
     pub button: String,
@@ -187,14 +189,14 @@ pub struct BarView {
 }
 
 /// "feat" from "refs/heads/feat", "origin/x" from "refs/remotes/origin/x".
-pub fn short_ref(full: &str) -> &str {
+pub(crate) fn short_ref(full: &str) -> &str {
     ["refs/heads/", "refs/remotes/", "refs/tags/"]
         .iter()
         .find_map(|p| full.strip_prefix(p))
         .unwrap_or(full)
 }
 
-pub fn full_ref(r: &RefInfo) -> String {
+pub(crate) fn full_ref(r: &RefInfo) -> String {
     match r.kind {
         RefKind::Local => format!("refs/heads/{}", r.name),
         RefKind::Remote => format!("refs/remotes/{}", r.name),
@@ -242,7 +244,7 @@ impl App {
     }
 
     /// Commit of the target's tip: not dimmed while the bar is open.
-    pub fn merge_target_tip(&self) -> Option<usize> {
+    pub(crate) fn merge_target_tip(&self) -> Option<usize> {
         let t = self.merge_bar.as_ref()?.target.as_deref()?;
         self.loaded()?
             .data
@@ -271,7 +273,7 @@ impl App {
     }
 
     /// Source menu: local branches, remote ones, then tags; the target aside.
-    pub fn merge_source_choices(&self) -> Vec<RefChoice> {
+    pub(crate) fn merge_source_choices(&self) -> Vec<RefChoice> {
         let Some(l) = self.loaded() else {
             return Vec::new();
         };
@@ -285,6 +287,7 @@ impl App {
                 out.push(RefChoice {
                     full: full_ref(r),
                     name: r.name.clone(),
+                    chars: NAME_CHARS,
                     note: None,
                 });
             }
@@ -293,7 +296,7 @@ impl App {
     }
 
     /// Target menu: local branches, the source aside.
-    pub fn merge_target_choices(&self) -> Vec<RefChoice> {
+    pub(crate) fn merge_target_choices(&self) -> Vec<RefChoice> {
         let Some(l) = self.loaded() else {
             return Vec::new();
         };
@@ -306,6 +309,7 @@ impl App {
             .map(|r| RefChoice {
                 full: full_ref(r),
                 name: r.name.clone(),
+                chars: NAME_CHARS,
                 note: if head.as_deref() == Some(r.name.as_str()) {
                     Some(i18n::tr("— checked out", "— extraite").to_string())
                 } else if self.other_worktree_of(&r.name).is_some() {
@@ -560,7 +564,7 @@ impl App {
     /// What the bar shows, from the state only.
     #[allow(clippy::too_many_lines)] // One state after the other, as in the spec.
     /// What the bar shows (`bar_view` on the state; no I/O, no graph walk).
-    pub fn merge_bar_view(&self) -> Option<BarView> {
+    pub(crate) fn merge_bar_view(&self) -> Option<BarView> {
         let bar = self.merge_bar.as_ref()?;
         Some(Self::bar_view(&Ctx {
             bar,
@@ -889,7 +893,13 @@ impl App {
                 )
                 .to_string();
                 v.badge = Some((Badge::Red, i18n::tr("BLOCKED", "BLOQUÉ").to_string()));
-                v.hint = Some(phrase.clone());
+                v.hint = Some(format!(
+                    "{phrase}\n{}",
+                    i18n::tr(
+                        "— commit or discard them first.",
+                        "— commitez-les ou abandonnez-les d'abord.",
+                    )
+                ));
                 v.phrase = phrase;
                 v.details = vec![
                     (paths_line(&p.overlap), true),
@@ -937,11 +947,16 @@ impl App {
                     (
                         if fr {
                             format!(
-                                "{} de {s} entrent dans {t} · message\u{a0}: ",
-                                commits(p.incoming)
+                                "{} de {s} {} dans {t} · message\u{a0}: ",
+                                commits(p.incoming),
+                                if p.incoming > 1 { "entrent" } else { "entre" }
                             )
                         } else {
-                            format!("{} of {s} enter {t} · message: ", commits(p.incoming))
+                            format!(
+                                "{} of {s} {} {t} · message: ",
+                                commits(p.incoming),
+                                if p.incoming > 1 { "enter" } else { "enters" }
+                            )
                         },
                         false,
                     ),
@@ -1022,13 +1037,15 @@ impl App {
             vec![(
                 if fr {
                     format!(
-                        "{} entrent dans {t} · bascule d'abord sur {t} (vous êtes sur {cur_label})",
-                        commits(p.incoming)
+                        "{} {} dans {t} · bascule d'abord sur {t} (vous êtes sur {cur_label})",
+                        commits(p.incoming),
+                        if p.incoming > 1 { "entrent" } else { "entre" }
                     )
                 } else {
                     format!(
-                        "{} enter {t} · switches to {t} first (you are on {cur_label})",
-                        commits(p.incoming)
+                        "{} {} {t} · switches to {t} first (you are on {cur_label})",
+                        commits(p.incoming),
+                        if p.incoming > 1 { "enter" } else { "enters" }
                     )
                 },
                 false,

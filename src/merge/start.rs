@@ -172,6 +172,8 @@ fn spelled(repo: &git2::Repository, full: &str, oid: Oid) -> String {
     match short {
         Some(s)
             if !s.starts_with('-')
+                && (!full.starts_with("refs/heads/")
+                    || repo.find_reference(&format!("refs/tags/{s}")).is_err())
                 && repo
                     .revparse_single(&s)
                     .and_then(|o| o.peel_to_commit())

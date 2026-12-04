@@ -1099,7 +1099,19 @@ fn branch_banner<'a>(app: &'a App, loaded: &'a Loaded) -> Option<Element<'a, Mes
     ]
     .spacing(8)
     .align_y(Alignment::Center);
-    let merge_reason = app.merge.is_some().then(crate::app::merge_busy_reason);
+    let merge_reason = app
+        .merge
+        .is_some()
+        .then(crate::app::merge_busy_reason)
+        .or_else(|| {
+            app.switching.then(|| {
+                i18n::tr(
+                    "An operation is already in progress…",
+                    "Une opération est déjà en cours…",
+                )
+                .to_string()
+            })
+        });
     let merge_hint = merge_reason.unwrap_or_else(|| {
         if i18n::is_fr() {
             format!(
