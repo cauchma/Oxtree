@@ -86,7 +86,7 @@ fn refusal(name: &str, e: &SwitchError) -> String {
             );
             if fr {
                 format!(
-                    "Impossible de basculer sur {name}{nb}: vos modifications de {n} \
+                    "Switch impossible vers {name}{nb}: vos modifications de {n} \
                      seraient écrasées\n{}\n{advice}",
                     file_list(files)
                 )
@@ -109,7 +109,7 @@ fn refusal(name: &str, e: &SwitchError) -> String {
                 } else {
                     ("", "serait écrasé")
                 };
-                format!("Impossible de basculer sur {name}{nb}: {n} fichier{s} non suivi{s} {ont}")
+                format!("Switch impossible vers {name}{nb}: {n} fichier{s} non suivi{s} {ont}")
             } else {
                 let s = if n == 1 { "" } else { "s" };
                 format!("Could not switch to {name}: {n} untracked file{s} would be overwritten")
@@ -132,7 +132,7 @@ fn refusal(name: &str, e: &SwitchError) -> String {
         }
         SwitchError::Other(text) => {
             if fr {
-                format!("Impossible de basculer sur {name}\n{text}")
+                format!("Switch impossible vers {name}\n{text}")
             } else {
                 format!("Could not switch to {name}\n{text}")
             }
@@ -142,7 +142,7 @@ fn refusal(name: &str, e: &SwitchError) -> String {
 
 pub(super) fn worktree_reason(name: &str, path: &Path) -> String {
     if i18n::is_fr() {
-        format!("{name} est extraite dans le worktree {}", path.display())
+        format!("{name} est en checkout dans le worktree {}", path.display())
     } else {
         format!("{name} is checked out in worktree {}", path.display())
     }
@@ -152,7 +152,7 @@ pub(super) fn busy_reason(op: &str) -> String {
     if op == "merge" {
         i18n::tr(
             "A merge is in progress: finish or abort it first (Conflicts screen)",
-            "Fusion en cours\u{a0}: terminez-la ou annulez-la d'abord (écran Conflits)",
+            "Merge en cours\u{a0}: terminez-le ou annulez-le d'abord (écran Conflits)",
         )
         .to_string()
     } else if i18n::is_fr() {
@@ -166,14 +166,14 @@ pub(super) fn busy_reason(op: &str) -> String {
 fn success(name: &str, s: &Switched) -> String {
     let fr = i18n::is_fr();
     let mut lines = vec![if fr {
-        format!("Basculé sur {name}")
+        format!("Vous êtes maintenant sur {name}")
     } else {
         format!("Switched to {name}")
     }];
     if s.created {
         let up = s.upstream.as_deref().unwrap_or_default();
         lines.push(if fr {
-            format!("Branche {name} créée, elle suit {up}")
+            format!("Branche {name} créée, upstream {up}")
         } else {
             format!("Branch {name} created, tracking {up}")
         });
@@ -544,7 +544,7 @@ impl App {
         self.switching = true;
         self.switch_name = Some(target.local().to_string());
         self.hold_notice(if i18n::is_fr() {
-            format!("Bascule sur {}…", target.local())
+            format!("Switch vers {}…", target.local())
         } else {
             format!("Switching to {}…", target.local())
         });

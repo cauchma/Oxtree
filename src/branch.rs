@@ -62,14 +62,14 @@ pub fn delete(
     if branch.is_head() {
         return Err(err(i18n::tr(
             "Checked-out branch (HEAD): cannot be deleted",
-            "Branche extraite (HEAD)\u{a0}: suppression impossible",
+            "Branche en checkout (HEAD)\u{a0}: suppression impossible",
         )));
     }
     for w in worktree::list(workdir)? {
         if !w.current && w.head == name {
             return Err(err(if i18n::is_fr() {
                 format!(
-                    "{name} est extraite dans le worktree {}\u{a0}: supprimez ce worktree \
+                    "{name} est en checkout dans le worktree {}\u{a0}: supprimez ce worktree \
                      ou changez sa branche d'abord",
                     w.path.display()
                 )
@@ -160,7 +160,10 @@ pub fn fast_forward(
     for w in worktree::list(workdir)? {
         if w.head == name {
             return Err(err(if i18n::is_fr() {
-                format!("{name} est extraite dans le worktree {}", w.path.display())
+                format!(
+                    "{name} est en checkout dans le worktree {}",
+                    w.path.display()
+                )
             } else {
                 format!("{name} is checked out in worktree {}", w.path.display())
             }));
@@ -171,7 +174,7 @@ pub fn fast_forward(
         .is_ok_and(|h| h.name().ok() == Some(format!("refs/heads/{name}").as_str()))
     {
         return Err(err(if i18n::is_fr() {
-            format!("{name} est la branche extraite")
+            format!("{name} est la branche en checkout")
         } else {
             format!("{name} is the checked-out branch")
         }));
@@ -179,7 +182,7 @@ pub fn fast_forward(
     if !repo.graph_descendant_of(new, old)? {
         return Err(err(i18n::tr(
             "not a fast-forward",
-            "ce n'est pas une avance rapide",
+            "ce n'est pas un fast-forward",
         )));
     }
     let refname = format!("refs/heads/{name}");

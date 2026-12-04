@@ -119,10 +119,10 @@ fn vline<'a>() -> Element<'a, Message> {
         .into()
 }
 
-/// "MERGE IN PROGRESS" / "FUSION EN COURS" label (top bar and main screen banner).
+/// "MERGE IN PROGRESS" / "MERGE EN COURS" label (top bar and main screen banner).
 fn merge_badge<'a>() -> Element<'a, Message> {
     container(
-        text(i18n::tr("MERGE IN PROGRESS", "FUSION EN COURS"))
+        text(i18n::tr("MERGE IN PROGRESS", "MERGE EN COURS"))
             .size(11)
             .font(theme::MONO_BOLD)
             .color(colors::pending_text()),
@@ -250,7 +250,7 @@ pub fn top_bar<'a>(loaded: &'a Loaded, from_changes: bool) -> Element<'a, Messag
         Space::new().width(Fill),
         tip(
             text_button(
-                i18n::tr("Abort merge", "Annuler la fusion"),
+                i18n::tr("Abort merge", "Annuler le merge"),
                 theme::CONTROL_M,
                 Some(Message::AskAbort)
             ),
@@ -330,7 +330,7 @@ fn summary<'a>(app: &'a App, m: &'a MergeState) -> Element<'a, Message> {
     let total = m.total_blocks();
     let done = m.resolved_blocks();
     let title: [Span<'a, std::convert::Infallible, Font>; 4] = [
-        span(i18n::tr("Merging ", "Fusion de ")),
+        span(i18n::tr("Merging ", "Merge de ")),
         span(m.theirs_name.as_str())
             .font(theme::MONO)
             .color(colors::theirs()),
@@ -345,9 +345,9 @@ fn summary<'a>(app: &'a App, m: &'a MergeState) -> Element<'a, Message> {
             plural(total, "conflict", "conflicts", "conflit", "conflits"),
             plural(m.files.len(), "file", "files", "fichier", "fichiers"),
             if m.auto_merged > 1 {
-                format!("{} fichiers fusionnés", m.auto_merged)
+                format!("{} fichiers mergés", m.auto_merged)
             } else {
-                format!("{} fichier fusionné", m.auto_merged)
+                format!("{} fichier mergé", m.auto_merged)
             }
         )
     } else {
@@ -509,15 +509,15 @@ pub fn confirmation_overlay(app: &App) -> Option<Element<'_, Message>> {
 fn confirmation(m: &MergeState, confirm: Confirm) -> Element<'_, Message> {
     let (title, lines, yes, color) = match confirm {
         Confirm::Commit => (
-            i18n::tr("Commit merge?", "Valider la fusion ?"),
+            i18n::tr("Commit merge?", "Terminer le merge ?"),
             if i18n::is_fr() {
                 vec![
                     format!(
-                        "Un commit de fusion sera créé avec deux parents : {} ({}) et {} ({}).",
+                        "Un commit de merge sera créé avec deux parents : {} ({}) et {} ({}).",
                         m.ours_name, m.ours_short, m.theirs_name, m.theirs_short
                     ),
                     format!(
-                        "{} déjà écrits dans le répertoire de travail et l'index.",
+                        "{} déjà écrits dans le working tree et l'index.",
                         if m.files.len() > 1 {
                             format!("{} fichiers résolus", m.files.len())
                         } else {
@@ -545,15 +545,15 @@ fn confirmation(m: &MergeState, confirm: Confirm) -> Element<'_, Message> {
                     format!("Message: {}", m.message.lines().next().unwrap_or("")),
                 ]
             },
-            i18n::tr("Commit merge", "Valider la fusion"),
+            i18n::tr("Commit merge", "Terminer le merge"),
             colors::green(),
         ),
         Confirm::Abort => (
-            i18n::tr("Abort merge?", "Annuler la fusion ?"),
+            i18n::tr("Abort merge?", "Annuler le merge ?"),
             vec![
                 i18n::tr(
                     "Hard reset back to HEAD: working tree and index changes will be lost, including already resolved files.",
-                    "Retour à HEAD par un reset dur : les modifications du répertoire de travail et de l'index sont perdues, y compris les fichiers déjà résolus.",
+                    "Retour à HEAD par un reset --hard : les modifications du working tree et de l'index sont perdues, y compris les fichiers déjà résolus.",
                 )
                 .to_string(),
                 i18n::tr(
@@ -562,7 +562,7 @@ fn confirmation(m: &MergeState, confirm: Confirm) -> Element<'_, Message> {
                 )
                 .to_string(),
             ],
-            i18n::tr("Abort merge", "Annuler la fusion"),
+            i18n::tr("Abort merge", "Annuler le merge"),
             theme::p().del,
         ),
     };
@@ -615,7 +615,7 @@ fn bottom_bar<'a>(app: &'a App, m: &'a MergeState) -> Element<'a, Message> {
             let status = if remaining > 0 {
                 if i18n::is_fr() {
                     format!(
-                        "Encore {} à résoudre avant de valider la fusion.",
+                        "Encore {} à résoudre avant de terminer le merge.",
                         plural(remaining, "conflict", "conflicts", "conflit", "conflits")
                     )
                 } else {
@@ -627,7 +627,7 @@ fn bottom_bar<'a>(app: &'a App, m: &'a MergeState) -> Element<'a, Message> {
             } else if m.ready() {
                 i18n::tr(
                     "All conflicts resolved: ready to commit the merge.",
-                    "Tous les conflits sont résolus : la fusion peut être validée.",
+                    "Tous les conflits sont résolus : le merge peut être terminé.",
                 )
                 .to_string()
             } else {
@@ -696,7 +696,7 @@ fn bottom_bar<'a>(app: &'a App, m: &'a MergeState) -> Element<'a, Message> {
         ));
     }
     bar = bar.push(action_button(
-        i18n::tr("Commit merge", "Valider la fusion"),
+        i18n::tr("Commit merge", "Terminer le merge"),
         colors::green(),
         colors::green_text(),
         m.ready().then_some(Message::AskCommit),
@@ -833,7 +833,7 @@ fn stacked<'a>(app: &'a App, m: &'a MergeState) -> Element<'a, Message> {
         None => container(
             text(i18n::tr(
                 "No conflicted files: ready to commit the merge.",
-                "Aucun fichier en conflit : la fusion peut être validée.",
+                "Aucun fichier en conflit : le merge peut être terminé.",
             ))
             .size(13)
             .color(theme::p().text_2),

@@ -408,7 +408,7 @@ fn display(app: &App) -> Element<'_, Message> {
                 ]),
             ),
             setting(
-                i18n::tr("Merge conflicts", "Conflits de fusion"),
+                i18n::tr("Merge conflicts", "Conflits de merge"),
                 i18n::tr(
                     "One card per conflict, or the whole file (ours, result, theirs).",
                     "Un bloc par conflit, ou le fichier entier (ma version, résultat, leur version).",

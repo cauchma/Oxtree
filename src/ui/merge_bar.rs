@@ -144,10 +144,7 @@ fn pill_width(choices: &[RefChoice], placeholder: &str) -> f32 {
 
 /// Tooltip of the controls frozen while the merge runs.
 fn wait_hint() -> &'static str {
-    i18n::tr(
-        "Wait for the merge to finish",
-        "Attendez la fin de la fusion",
-    )
+    i18n::tr("Wait for the merge to finish", "Attendez la fin du merge")
 }
 
 fn badge<'a>(kind: Badge, label: String) -> Element<'a, Message> {
@@ -210,11 +207,11 @@ pub(super) fn bar<'a>(app: &'a App, bar: &'a MergeBar, width: f32) -> Element<'a
         i18n::is_fr(),
     ) {
         (_, false, true) => format!(
-            "{} ne peut pas recevoir de fusion\u{a0}: ce n'est pas une branche locale",
+            "{} ne peut pas recevoir de merge\u{a0}: ce n'est pas une branche locale",
             source_name
         ),
         (_, false, false) => format!("{source_name} cannot receive a merge: not a local branch"),
-        (Some(t), true, true) => format!("Inverser\u{a0}: fusionner {t} dans {source_name}"),
+        (Some(t), true, true) => format!("Inverser\u{a0}: merger {t} dans {source_name}"),
         (Some(t), true, false) => format!("Swap: merge {t} into {source_name}"),
         (None, true, _) => i18n::tr("Choose a target first", "Choisissez d'abord une cible").into(),
     };
@@ -265,7 +262,7 @@ pub(super) fn bar<'a>(app: &'a App, bar: &'a MergeBar, width: f32) -> Element<'a
     );
     let inner = width - 2.0 * theme::PAD_X;
     let names = row![
-        word(i18n::tr("Merge", "Fusionner")),
+        word(i18n::tr("Merge", "Merge")),
         pill(
             sources,
             selected_source,
@@ -290,11 +287,11 @@ pub(super) fn bar<'a>(app: &'a App, bar: &'a MergeBar, width: f32) -> Element<'a
 
     // The one main button, right after the target: "Merge [x] into [y]
     // [Merge]", the sentence and its action; ✕ alone on the right.
-    let switch_label = i18n::tr("Switch and merge", "Basculer et fusionner");
+    let switch_label = i18n::tr("Switch and merge", "Switch et merge");
     let (label, hint) = if narrow && v.button == switch_label {
         let full = v.hint.clone().unwrap_or_default();
         (
-            i18n::tr("Merge…", "Fusionner…").to_string(),
+            i18n::tr("Merge…", "Merge…").to_string(),
             Some(format!("{switch_label} · {full}")),
         )
     } else {
@@ -369,9 +366,9 @@ pub(super) fn bar<'a>(app: &'a App, bar: &'a MergeBar, width: f32) -> Element<'a
     if let Some(on) = v.no_ff {
         let full = i18n::tr(
             "Create a merge commit anyway (--no-ff)",
-            "Créer quand même un commit de fusion (--no-ff)",
+            "Créer quand même un commit de merge (--no-ff)",
         );
-        let short = i18n::tr("Merge commit (--no-ff)", "Commit de fusion (--no-ff)");
+        let short = i18n::tr("Merge commit (--no-ff)", "Commit de merge (--no-ff)");
         let shown = if narrow { short } else { full };
         extras_w += 12.0 + 6.0 + super::label_w(shown, 12.0) + 16.0;
         let b = checkbox(on)

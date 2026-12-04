@@ -55,7 +55,7 @@ fn interrupted() -> String {
 fn head_refused() -> &'static str {
     i18n::tr(
         "Checked-out branch (HEAD): cannot be deleted",
-        "Branche extraite (HEAD)\u{a0}: suppression impossible",
+        "Branche en checkout (HEAD)\u{a0}: suppression impossible",
     )
 }
 

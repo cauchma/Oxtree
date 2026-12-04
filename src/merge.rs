@@ -308,7 +308,7 @@ impl MergeState {
             MergeError::Invalid(
                 i18n::tr(
                     "repository has no working directory",
-                    "dépôt sans répertoire de travail",
+                    "dépôt sans working tree",
                 )
                 .into(),
             )
@@ -343,7 +343,7 @@ pub fn reload_file(workdir: &Path, f: &mut ConflictFile) -> Result<(), MergeErro
         MergeError::Invalid(
             i18n::tr(
                 "repository has no working directory",
-                "dépôt sans répertoire de travail",
+                "dépôt sans working tree",
             )
             .into(),
         )
@@ -359,7 +359,7 @@ pub fn reload_file(workdir: &Path, f: &mut ConflictFile) -> Result<(), MergeErro
         MergeError::Invalid(
             i18n::tr(
                 "non-UTF-8 file: resolve it in your editor, then stage it with git add",
-                "fichier non UTF-8 : résolvez-le dans votre éditeur, puis indexez-le avec git add",
+                "fichier non UTF-8 : résolvez-le dans votre éditeur, puis stagez-le avec git add",
             )
             .into(),
         )
@@ -560,7 +560,7 @@ fn read_conflict(
             Some(
                 i18n::tr(
                     "non-UTF-8 file: resolve it in your editor, then stage it with git add",
-                    "fichier non UTF-8 : résolvez-le dans votre éditeur, puis indexez-le avec git add",
+                    "fichier non UTF-8 : résolvez-le dans votre éditeur, puis stagez-le avec git add",
                 )
                 .to_string(),
             )
@@ -676,7 +676,7 @@ pub fn commit(workdir: &Path) -> Result<Oid, MergeError> {
     let mut repo = repo::discover(workdir)?;
     if repo.state() != RepositoryState::Merge {
         return Err(MergeError::Invalid(
-            i18n::tr("no merge in progress", "aucune fusion en cours").into(),
+            i18n::tr("no merge in progress", "aucun merge en cours").into(),
         ));
     }
     let mut heads = Vec::new();

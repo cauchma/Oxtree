@@ -336,7 +336,7 @@ impl App {
                 name: r.name.clone(),
                 chars: NAME_CHARS,
                 note: if head.as_deref() == Some(r.name.as_str()) {
-                    Some(i18n::tr("— checked out", "— extraite").to_string())
+                    Some(i18n::tr("— checked out", "— en checkout").to_string())
                 } else if self.other_worktree_of(&r.name).is_some() {
                     Some(i18n::tr("— other worktree", "— autre worktree").to_string())
                 } else {
@@ -521,11 +521,7 @@ impl App {
         if let Some(b) = &self.merge_bar {
             // Open: it closes, unless its merge runs in sight.
             return (b.running.is_some() && !self.merge_bar_covered()).then(|| {
-                i18n::tr(
-                    "Wait for the merge to finish",
-                    "Attendez la fin de la fusion",
-                )
-                .to_string()
+                i18n::tr("Wait for the merge to finish", "Attendez la fin du merge").to_string()
             });
         }
         if self.merge.is_some() {
@@ -708,7 +704,7 @@ impl App {
             cut,
         );
         let mut v = BarView {
-            button: i18n::tr("Merge", "Fusionner").to_string(),
+            button: i18n::tr("Merge", "Merge").to_string(),
             ..BarView::default()
         };
         let blocked = |v: &mut BarView, phrase: String| {
@@ -719,11 +715,11 @@ impl App {
         if c.merge_in_progress && bar.running.is_none() {
             v.badge = Some((
                 Badge::Yellow,
-                i18n::tr("MERGE IN PROGRESS", "FUSION EN COURS").to_string(),
+                i18n::tr("MERGE IN PROGRESS", "MERGE EN COURS").to_string(),
             ));
             v.phrase = i18n::tr(
                 "A merge is already in progress: finish or abort it first.",
-                "Une fusion est déjà en cours\u{a0}: terminez-la ou annulez-la d'abord.",
+                "Un merge est déjà en cours\u{a0}: terminez-le ou annulez-le d'abord.",
             )
             .to_string();
             v.hint = Some(busy_reason("merge"));
@@ -748,7 +744,7 @@ impl App {
             v.details = vec![(
                 i18n::tr(
                     "Switch to a branch first (Switch button).",
-                    "Basculez d'abord sur une branche (bouton Basculer).",
+                    "Passez d'abord sur une branche (bouton Switch).",
                 )
                 .to_string(),
                 false,
@@ -758,11 +754,11 @@ impl App {
             // Opened from the top bar with nothing highlighted.
             v.hint = Some(no_source().to_string());
             v.phrase = match (bar.target.as_deref(), fr) {
-                (Some(t), true) => format!("Choisissez la branche à fusionner dans {}.", cut(t)),
+                (Some(t), true) => format!("Choisissez la branche à merger dans {}.", cut(t)),
                 (Some(t), false) => format!("Choose the branch to merge into {}.", cut(t)),
                 (None, _) => i18n::tr(
                     "Choose the branch to merge.",
-                    "Choisissez la branche à fusionner.",
+                    "Choisissez la branche à merger.",
                 )
                 .to_string(),
             };
@@ -771,7 +767,7 @@ impl App {
                     "Source: pick it in the menu or click a branch on the left (local, remote \
                      or tag).",
                     "Source\u{a0}: choisissez-la dans le menu ou cliquez sur une branche à gauche \
-                     (locale, distante ou tag).",
+                     (locale, remote ou tag).",
                 )
                 .to_string(),
                 false,
@@ -788,7 +784,7 @@ impl App {
                 ));
                 v.phrase = i18n::tr(
                     "Choose the branch that receives the merge.",
-                    "Choisissez la branche qui reçoit la fusion.",
+                    "Choisissez la branche qui reçoit le merge.",
                 )
                 .to_string();
                 v.hint = Some(v.phrase.clone());
@@ -800,7 +796,7 @@ impl App {
             blocked(
                 &mut v,
                 if fr {
-                    format!("{t} est extraite dans un autre worktree.")
+                    format!("{t} est en checkout dans un autre worktree.")
                 } else {
                     format!("{t} is checked out in another worktree.")
                 },
@@ -823,8 +819,7 @@ impl App {
             None => {
                 if bar.slow {
                     v.badge = Some((Badge::Neutral, "…".to_string()));
-                    v.phrase =
-                        i18n::tr("Analysing the merge…", "Analyse de la fusion…").to_string();
+                    v.phrase = i18n::tr("Analysing the merge…", "Analyse du merge…").to_string();
                 }
                 v.hint = Some(
                     i18n::tr(
@@ -846,11 +841,9 @@ impl App {
                 };
                 if !current {
                     // Never a blind switch.
-                    v.button = i18n::tr("Switch and merge", "Basculer et fusionner").to_string();
+                    v.button = i18n::tr("Switch and merge", "Switch et merge").to_string();
                     let line = if fr {
-                        format!(
-                            "Basculez d'abord sur {t} (bouton Basculer) pour fusionner sans aperçu."
-                        )
+                        format!("Passez d'abord sur {t} (bouton Switch) pour merger sans aperçu.")
                     } else {
                         format!("Switch to {t} first (Switch button) to merge without a preview.")
                     };
@@ -862,7 +855,7 @@ impl App {
                         i18n::tr(
                             "Uncommitted changes: without a preview, aborting the merge could \
                              lose them. Commit them first.",
-                            "Modifications non commitées\u{a0}: sans aperçu, annuler la fusion \
+                            "Modifications non commitées\u{a0}: sans aperçu, annuler le merge \
                              pourrait les perdre. Commitez-les d'abord.",
                         )
                         .to_string(),
@@ -883,7 +876,7 @@ impl App {
                     v.details = vec![(
                         i18n::tr(
                             "The merge is still possible; git will report conflicts.",
-                            "La fusion reste possible\u{a0}; git signalera les conflits.",
+                            "Le merge reste possible\u{a0}; git signalera les conflits.",
                         )
                         .to_string(),
                         false,
@@ -905,8 +898,8 @@ impl App {
             v.go = None;
             v.hint = None;
             v.button = match r {
-                Running::Switching => i18n::tr("Switching…", "Bascule…"),
-                Running::Merging => i18n::tr("Merging…", "Fusion…"),
+                Running::Switching => i18n::tr("Switching…", "Switch…"),
+                Running::Merging => i18n::tr("Merging…", "Merge…"),
             }
             .to_string();
         } else if v.go.is_some() {
@@ -949,12 +942,12 @@ impl App {
         if p.kind == MergeKind::UpToDate {
             v.badge = Some((Badge::Neutral, i18n::tr("UP TO DATE", "À JOUR").to_string()));
             v.phrase = if fr {
-                format!("{t} contient déjà {s}\u{a0}: rien à fusionner.")
+                format!("{t} contient déjà {s}\u{a0}: rien à merger.")
             } else {
                 format!("{t} already contains {s}: nothing to merge.")
             };
             v.hint = Some(if fr {
-                format!("Rien à fusionner\u{a0}: {t} contient déjà {s}")
+                format!("Rien à merger\u{a0}: {t} contient déjà {s}")
             } else {
                 format!("Nothing to merge: {t} already contains {s}")
             });
@@ -991,31 +984,37 @@ impl App {
         if ff {
             v.badge = Some((
                 Badge::Green,
-                i18n::tr("FAST-FORWARD", "AVANCE RAPIDE").to_string(),
+                i18n::tr("FAST-FORWARD", "FAST-FORWARD").to_string(),
             ));
             v.phrase = match (current, fr) {
-                (true, true) => format!("{t} avance jusqu'à {s}, sans commit de fusion."),
+                (true, true) => {
+                    format!("{t} avance jusqu'à {s} (fast-forward), sans commit de merge.")
+                }
                 (true, false) => format!("{t} moves forward to {s}, without a merge commit."),
-                (false, true) => format!("{t} avance jusqu'à {s}, sans bascule."),
+                (false, true) => format!("{t} avance jusqu'à {s} (fast-forward), sans switch."),
                 (false, false) => format!("{t} moves forward to {s}, without switching."),
             };
-            v.button = i18n::tr("Fast-forward", "Avance rapide").to_string();
+            v.button = i18n::tr("Fast-forward", "Fast-forward").to_string();
         } else if conflicts {
             v.badge = Some((Badge::Yellow, i18n::tr("CONFLICTS", "CONFLITS").to_string()));
             let files = files_in_conflict(n_conf);
             v.phrase = match (current, fr, n_conf > 1) {
-                (true, true, true) => format!("{files} prévus\u{a0}: à résoudre avant de valider."),
-                (true, true, false) => format!("{files} prévu\u{a0}: à résoudre avant de valider."),
+                (true, true, true) => {
+                    format!("{files} prévus\u{a0}: à résoudre avant de terminer le merge.")
+                }
+                (true, true, false) => {
+                    format!("{files} prévu\u{a0}: à résoudre avant de terminer le merge.")
+                }
                 (false, true, true) => format!("{files} prévus, à résoudre ensuite."),
                 (false, true, false) => format!("{files} prévu, à résoudre ensuite."),
                 (true, false, _) => format!("{files} expected: to resolve before committing."),
                 (false, false, _) => format!("{files} expected, to resolve afterwards."),
             };
-            v.button = i18n::tr("Merge and resolve", "Fusionner et résoudre").to_string();
+            v.button = i18n::tr("Merge and resolve", "Merge et résoudre").to_string();
         } else {
-            v.badge = Some((Badge::Green, i18n::tr("MERGE", "FUSION").to_string()));
+            v.badge = Some((Badge::Green, i18n::tr("MERGE", "MERGE").to_string()));
             v.phrase = if fr {
-                format!("Un commit de fusion sera créé sur {t}.")
+                format!("Un commit de merge sera créé sur {t}.")
             } else {
                 format!("A merge commit will be created on {t}.")
             };
@@ -1034,7 +1033,7 @@ impl App {
             if !p.overlap.is_empty() {
                 let phrase = i18n::tr(
                     "Uncommitted changes touch files of the merge.",
-                    "Des modifications non commitées touchent des fichiers de la fusion.",
+                    "Des modifications non commitées touchent des fichiers du merge.",
                 )
                 .to_string();
                 v.badge = Some((Badge::Red, i18n::tr("BLOCKED", "BLOQUÉ").to_string()));
@@ -1073,7 +1072,7 @@ impl App {
                 v.details = vec![(
                     i18n::tr(
                         "Aborting the merge could lose them: commit them first.",
-                        "Annuler la fusion pourrait les perdre\u{a0}: commitez-les d'abord.",
+                        "Annuler le merge pourrait les perdre\u{a0}: commitez-les d'abord.",
                     )
                     .to_string(),
                     false,
@@ -1123,17 +1122,17 @@ impl App {
             return;
         }
         // A switch is needed: only from a clean working tree.
-        v.button = i18n::tr("Switch and merge", "Basculer et fusionner").to_string();
+        v.button = i18n::tr("Switch and merge", "Switch et merge").to_string();
         if !p.dirty.is_empty() {
             v.badge = Some((Badge::Red, i18n::tr("BLOCKED", "BLOQUÉ").to_string()));
             v.phrase = i18n::tr(
                 "Uncommitted changes: cannot switch.",
-                "Modifications non commitées\u{a0}: impossible de basculer.",
+                "Modifications non commitées\u{a0}: switch impossible.",
             )
             .to_string();
             v.hint = Some(if fr {
                 format!(
-                    "Modifications non commitées\u{a0}: basculer sur {t} demande un dépôt propre. \
+                    "Modifications non commitées\u{a0}: le switch vers {t} demande un dépôt propre. \
                      Commitez-les d'abord."
                 )
             } else {
@@ -1157,7 +1156,7 @@ impl App {
         v.go = Some(Action::SwitchThenMerge(mode));
         v.hint = Some(if fr {
             format!(
-                "Basculer sur {t}, puis y fusionner {s}. «\u{a0}Revenir sur {cur_label}\u{a0}» \
+                "Switch vers {t}, puis merge de {s} dedans. «\u{a0}Revenir sur {cur_label}\u{a0}» \
                  sera proposé ensuite."
             )
         } else {
@@ -1170,7 +1169,7 @@ impl App {
             vec![
                 (
                     if fr {
-                        format!("Bascule d'abord sur {t} (vous êtes sur {cur_label}) · ")
+                        format!("Switch d'abord vers {t} (vous êtes sur {cur_label}) · ")
                     } else {
                         format!("Switches to {t} first (you are on {cur_label}) · ")
                     },
@@ -1182,7 +1181,7 @@ impl App {
             vec![(
                 if fr {
                     format!(
-                        "{} {} dans {t} · bascule d'abord sur {t} (vous êtes sur {cur_label})",
+                        "{} {} dans {t} · switch d'abord vers {t} (vous êtes sur {cur_label})",
                         commits(p.incoming),
                         if p.incoming > 1 { "entrent" } else { "entre" }
                     )
@@ -1267,7 +1266,7 @@ impl App {
         }
         let s = short_ref(source);
         self.hold_notice(if i18n::is_fr() {
-            format!("Fusion de {s} dans {target}…")
+            format!("Merge de {s} dans {target}…")
         } else {
             format!("Merging {s} into {target}…")
         });
@@ -1405,7 +1404,7 @@ impl App {
                         let short: String = oid.to_string().chars().take(7).collect();
                         lines.push(if fr {
                             let e = if tag { "" } else { "e" };
-                            format!("{s} fusionné{e} dans {t} ({short})")
+                            format!("{s} mergé{e} dans {t} ({short})")
                         } else {
                             format!("{s} merged into {t} ({short})")
                         });
@@ -1420,8 +1419,8 @@ impl App {
                         lines.push(
                             i18n::tr(
                                 "Merge not committed: git stopped before the commit. Commit or abort it.",
-                                "Fusion non validée\u{a0}: git s'est arrêté avant le commit. \
-                                 Validez-la ou annulez-la.",
+                                "Merge non terminé\u{a0}: git s'est arrêté avant le commit. \
+                                 Terminez-le ou annulez-le.",
                             )
                             .to_string(),
                         );
@@ -1440,7 +1439,7 @@ impl App {
                     Outcome::Started(Started::Conflicts(paths)) => {
                         let files = files_in_conflict(paths.len());
                         lines.push(if fr {
-                            format!("Fusion démarrée\u{a0}: {files} à résoudre")
+                            format!("Merge démarré\u{a0}: {files} à résoudre")
                         } else {
                             format!("Merge started: {files} to resolve")
                         });
@@ -1459,7 +1458,7 @@ impl App {
                 let head = if let Some(p) = &switched {
                     self.notice_action = Some(NoticeAction::SwitchBack(p.clone()));
                     if fr {
-                        format!("Basculé sur {t}, fusion non démarrée")
+                        format!("Vous êtes sur {t}, merge non démarré")
                     } else {
                         format!("Switched to {t}, merge not started")
                     }
@@ -1467,7 +1466,7 @@ impl App {
                     self.notice_action = Some(NoticeAction::CopyMessage);
                     i18n::tr(
                         "Merge not started: nothing was changed",
-                        "Fusion non démarrée\u{a0}: rien n'a été modifié",
+                        "Merge non démarré\u{a0}: rien n'a été modifié",
                     )
                     .to_string()
                 };
@@ -1486,9 +1485,9 @@ impl App {
             return Task::none();
         };
         let head = if self.merge_ending_commit {
-            i18n::tr("Merge committed", "Fusion validée")
+            i18n::tr("Merge committed", "Merge terminé")
         } else {
-            i18n::tr("Merge aborted", "Fusion annulée")
+            i18n::tr("Merge aborted", "Merge annulé")
         };
         self.remote_notice = Some((true, head.to_string()));
         self.notice_action = Some(NoticeAction::SwitchBack(prev));
@@ -1500,7 +1499,7 @@ impl App {
 pub(super) fn dirty_switch(target: &str) -> String {
     if i18n::is_fr() {
         format!(
-            "Modifications non commitées\u{a0}: basculer sur {target} demande un dépôt propre. \
+            "Modifications non commitées\u{a0}: le switch vers {target} demande un dépôt propre. \
              Commitez-les d'abord."
         )
     } else {
@@ -1522,7 +1521,7 @@ fn recheck_changes(path: &Path, source: &str, target: &str, mode: MergeMode) -> 
             return Err(i18n::tr(
                 "Uncommitted changes: without a preview, aborting the merge could lose them. \
                  Commit them first.",
-                "Modifications non commitées\u{a0}: sans aperçu, annuler la fusion pourrait \
+                "Modifications non commitées\u{a0}: sans aperçu, annuler le merge pourrait \
                  les perdre. Commitez-les d'abord.",
             )
             .to_string());
@@ -1535,7 +1534,7 @@ fn recheck_changes(path: &Path, source: &str, target: &str, mode: MergeMode) -> 
             "{}\n{}",
             i18n::tr(
                 "Uncommitted changes touch files of the merge: commit or discard them first.",
-                "Des modifications non commitées touchent des fichiers de la fusion\u{a0}: \
+                "Des modifications non commitées touchent des fichiers du merge\u{a0}: \
                  commitez-les ou abandonnez-les d'abord.",
             ),
             paths_line(&p.overlap)
@@ -1545,7 +1544,7 @@ fn recheck_changes(path: &Path, source: &str, target: &str, mode: MergeMode) -> 
         return Err(i18n::tr(
             "Uncommitted changes and expected conflicts: aborting the merge could lose them. \
              Commit them first.",
-            "Modifications non commitées et conflits prévus\u{a0}: annuler la fusion pourrait \
+            "Modifications non commitées et conflits prévus\u{a0}: annuler le merge pourrait \
              les perdre. Commitez-les d'abord.",
         )
         .to_string());
