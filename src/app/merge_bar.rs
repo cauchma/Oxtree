@@ -899,7 +899,7 @@ impl App {
             v.hint = None;
             v.button = match r {
                 Running::Switching => i18n::tr("Switching…", "Switch…"),
-                Running::Merging => i18n::tr("Merging…", "Merge…"),
+                Running::Merging => i18n::tr("Merging…", "Merge en cours…"),
             }
             .to_string();
         } else if v.go.is_some() {
@@ -1156,7 +1156,7 @@ impl App {
         v.go = Some(Action::SwitchThenMerge(mode));
         v.hint = Some(if fr {
             format!(
-                "Switch vers {t}, puis merge de {s} dedans. «\u{a0}Revenir sur {cur_label}\u{a0}» \
+                "Switch vers {t}, puis merge de {s}. «\u{a0}Revenir sur {cur_label}\u{a0}» \
                  sera proposé ensuite."
             )
         } else {
@@ -1169,7 +1169,7 @@ impl App {
             vec![
                 (
                     if fr {
-                        format!("Switch d'abord vers {t} (vous êtes sur {cur_label}) · ")
+                        format!("Switch vers {t} avant le merge (vous êtes sur {cur_label}) · ")
                     } else {
                         format!("Switches to {t} first (you are on {cur_label}) · ")
                     },
@@ -1181,7 +1181,7 @@ impl App {
             vec![(
                 if fr {
                     format!(
-                        "{} {} dans {t} · switch d'abord vers {t} (vous êtes sur {cur_label})",
+                        "{} {} dans {t} · switch vers {t} avant le merge (vous êtes sur {cur_label})",
                         commits(p.incoming),
                         if p.incoming > 1 { "entrent" } else { "entre" }
                     )

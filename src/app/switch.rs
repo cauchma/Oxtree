@@ -86,7 +86,7 @@ fn refusal(name: &str, e: &SwitchError) -> String {
             );
             if fr {
                 format!(
-                    "Switch impossible vers {name}{nb}: vos modifications de {n} \
+                    "Switch vers {name} impossible{nb}: vos modifications de {n} \
                      seraient écrasées\n{}\n{advice}",
                     file_list(files)
                 )
@@ -109,7 +109,7 @@ fn refusal(name: &str, e: &SwitchError) -> String {
                 } else {
                     ("", "serait écrasé")
                 };
-                format!("Switch impossible vers {name}{nb}: {n} fichier{s} non suivi{s} {ont}")
+                format!("Switch vers {name} impossible{nb}: {n} fichier{s} untracked {ont}")
             } else {
                 let s = if n == 1 { "" } else { "s" };
                 format!("Could not switch to {name}: {n} untracked file{s} would be overwritten")
@@ -120,7 +120,7 @@ fn refusal(name: &str, e: &SwitchError) -> String {
         SwitchError::Busy(op) => busy_reason(op),
         SwitchError::Bare => i18n::tr(
             "Bare repository: no working tree",
-            "Dépôt bare\u{a0}: pas de copie de travail",
+            "Dépôt bare\u{a0}: pas de working tree",
         )
         .to_string(),
         SwitchError::Other(text) if text.contains("invalid reference") => {
@@ -132,7 +132,7 @@ fn refusal(name: &str, e: &SwitchError) -> String {
         }
         SwitchError::Other(text) => {
             if fr {
-                format!("Switch impossible vers {name}\n{text}")
+                format!("Switch vers {name} impossible\n{text}")
             } else {
                 format!("Could not switch to {name}\n{text}")
             }
@@ -173,7 +173,7 @@ fn success(name: &str, s: &Switched) -> String {
     if s.created {
         let up = s.upstream.as_deref().unwrap_or_default();
         lines.push(if fr {
-            format!("Branche {name} créée, upstream {up}")
+            format!("Branche {name} créée (upstream {up})")
         } else {
             format!("Branch {name} created, tracking {up}")
         });

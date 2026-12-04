@@ -2801,7 +2801,7 @@ impl App {
             Message::ChangesOpDone(is_commit, result) => match result {
                 Ok(()) if is_commit => {
                     let what = if self.amend {
-                        i18n::tr("Commit amended", "Commit modifié")
+                        i18n::tr("Commit amended", "Commit amendé")
                     } else {
                         i18n::tr("Commit created", "Commit créé")
                     };

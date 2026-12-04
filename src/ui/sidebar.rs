@@ -165,7 +165,7 @@ fn ref_item<'a>(
         RefKind::Local if !r.is_head => Some(
             i18n::tr(
                 "Click: highlight (Switch, Merge…) · double-click: switch",
-                "Clic\u{a0}: mettre en avant (Switch, Merge…) · double-clic\u{a0}: switch sur cette branche",
+                "Clic\u{a0}: mettre en avant (Switch, Merge…) · double-clic\u{a0}: switcher vers cette branche",
             )
             .to_string(),
         ),
@@ -176,7 +176,7 @@ fn ref_item<'a>(
                     (SwitchTarget::Track { local, .. }, true) => {
                         format!(
                             "Clic\u{a0}: mettre en avant (Switch, Merge…) · \
-                             double-clic\u{a0}: créer {local} et switch dessus"
+                             double-clic\u{a0}: créer {local} et switcher dessus"
                         )
                     }
                     (SwitchTarget::Track { local, .. }, false) => {
@@ -188,7 +188,7 @@ fn ref_item<'a>(
                     (SwitchTarget::Local { name }, true) => {
                         format!(
                             "Clic\u{a0}: mettre en avant (Switch, Merge…) · \
-                             double-clic\u{a0}: switch sur {name}"
+                             double-clic\u{a0}: switcher vers {name}"
                         )
                     }
                     (SwitchTarget::Local { name }, false) => {
@@ -516,11 +516,11 @@ fn switch_banner<'a>(
     let action = if c.running {
         i18n::tr("Switching…", "Switch…").to_string()
     } else if c.lost > 0 {
-        i18n::tr("Switch anyway", "Switch quand même").to_string()
+        i18n::tr("Switch anyway", "Switcher quand même").to_string()
     } else if ask.carried > 0 {
-        i18n::tr("Switch, keep changes", "Switch en les emportant").to_string()
+        i18n::tr("Switch, keep changes", "Switcher en les emportant").to_string()
     } else if fr {
-        format!("Switch vers {x}")
+        format!("Switcher vers {x}")
     } else {
         format!("Switch to {x}")
     };

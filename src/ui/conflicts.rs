@@ -509,11 +509,11 @@ pub fn confirmation_overlay(app: &App) -> Option<Element<'_, Message>> {
 fn confirmation(m: &MergeState, confirm: Confirm) -> Element<'_, Message> {
     let (title, lines, yes, color) = match confirm {
         Confirm::Commit => (
-            i18n::tr("Commit merge?", "Terminer le merge ?"),
+            i18n::tr("Commit merge?", "Terminer le merge\u{a0}?"),
             if i18n::is_fr() {
                 vec![
                     format!(
-                        "Un commit de merge sera créé avec deux parents : {} ({}) et {} ({}).",
+                        "Un commit de merge sera créé avec deux parents\u{a0}: {} ({}) et {} ({}).",
                         m.ours_name, m.ours_short, m.theirs_name, m.theirs_short
                     ),
                     format!(
@@ -549,11 +549,11 @@ fn confirmation(m: &MergeState, confirm: Confirm) -> Element<'_, Message> {
             colors::green(),
         ),
         Confirm::Abort => (
-            i18n::tr("Abort merge?", "Annuler le merge ?"),
+            i18n::tr("Abort merge?", "Annuler le merge\u{a0}?"),
             vec![
                 i18n::tr(
                     "Hard reset back to HEAD: working tree and index changes will be lost, including already resolved files.",
-                    "Retour à HEAD par un reset --hard : les modifications du working tree et de l'index sont perdues, y compris les fichiers déjà résolus.",
+                    "Retour à HEAD par un reset --hard\u{a0}: les modifications du working tree et de l'index sont perdues, y compris les fichiers déjà résolus.",
                 )
                 .to_string(),
                 i18n::tr(
@@ -627,7 +627,7 @@ fn bottom_bar<'a>(app: &'a App, m: &'a MergeState) -> Element<'a, Message> {
             } else if m.ready() {
                 i18n::tr(
                     "All conflicts resolved: ready to commit the merge.",
-                    "Tous les conflits sont résolus : le merge peut être terminé.",
+                    "Tous les conflits sont résolus\u{a0}: le merge peut être terminé.",
                 )
                 .to_string()
             } else {
@@ -833,7 +833,7 @@ fn stacked<'a>(app: &'a App, m: &'a MergeState) -> Element<'a, Message> {
         None => container(
             text(i18n::tr(
                 "No conflicted files: ready to commit the merge.",
-                "Aucun fichier en conflit : le merge peut être terminé.",
+                "Aucun fichier en conflit\u{a0}: le merge peut être terminé.",
             ))
             .size(13)
             .color(theme::p().text_2),

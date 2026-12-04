@@ -294,6 +294,9 @@ pub(super) fn bar<'a>(app: &'a App, bar: &'a MergeBar, width: f32) -> Element<'a
             i18n::tr("Merge…", "Merge…").to_string(),
             Some(format!("{switch_label} · {full}")),
         )
+    } else if narrow && v.button == i18n::tr("Merging…", "Merge en cours…") {
+        // The running label, short like the narrow "Merge…".
+        (i18n::tr("Merging…", "Merge…").to_string(), v.hint.clone())
     } else {
         (v.button.clone(), v.hint.clone())
     };

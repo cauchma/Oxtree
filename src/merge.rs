@@ -359,7 +359,7 @@ pub fn reload_file(workdir: &Path, f: &mut ConflictFile) -> Result<(), MergeErro
         MergeError::Invalid(
             i18n::tr(
                 "non-UTF-8 file: resolve it in your editor, then stage it with git add",
-                "fichier non UTF-8 : résolvez-le dans votre éditeur, puis stagez-le avec git add",
+                "fichier non UTF-8\u{a0}: résolvez-le dans votre éditeur, puis stagez-le avec git add",
             )
             .into(),
         )
@@ -560,7 +560,7 @@ fn read_conflict(
             Some(
                 i18n::tr(
                     "non-UTF-8 file: resolve it in your editor, then stage it with git add",
-                    "fichier non UTF-8 : résolvez-le dans votre éditeur, puis stagez-le avec git add",
+                    "fichier non UTF-8\u{a0}: résolvez-le dans votre éditeur, puis stagez-le avec git add",
                 )
                 .to_string(),
             )

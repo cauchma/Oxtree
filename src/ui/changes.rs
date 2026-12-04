@@ -67,7 +67,7 @@ fn kind_name(kind: ChangeKind) -> &'static str {
         ChangeKind::Modified => i18n::tr("Modified", "Modifié"),
         ChangeKind::Deleted => i18n::tr("Deleted", "Supprimé"),
         ChangeKind::Renamed => i18n::tr("Renamed", "Renommé"),
-        ChangeKind::Untracked => i18n::tr("New file (untracked)", "Nouveau fichier (non suivi)"),
+        ChangeKind::Untracked => i18n::tr("New file (untracked)", "Nouveau fichier (untracked)"),
         ChangeKind::Conflicted => i18n::tr("Conflicted", "En conflit"),
     }
 }
@@ -264,7 +264,7 @@ fn file_actions(c: &Change, staged: bool) -> Vec<Action> {
             open,
             (
                 Icon::Minus,
-                i18n::tr("Unstage", "Unstage"),
+                i18n::tr("Unstage", "Unstager"),
                 Some(Message::Unstage(one())),
             ),
         ];
@@ -285,7 +285,7 @@ fn file_actions(c: &Change, staged: bool) -> Vec<Action> {
     let discard = if c.kind == ChangeKind::Untracked {
         i18n::tr(
             "Delete file (untracked)",
-            "Supprimer le fichier (non suivi)",
+            "Supprimer le fichier (untracked)",
         )
     } else {
         i18n::tr("Discard changes", "Abandonner les modifications")
@@ -301,7 +301,7 @@ fn file_actions(c: &Change, staged: bool) -> Vec<Action> {
             Icon::Plus,
             i18n::tr(
                 "Stage (include in next commit)",
-                "Stage (inclure dans le prochain commit)",
+                "Stager (inclure dans le prochain commit)",
             ),
             Some(Message::Stage(one())),
         ),
@@ -365,7 +365,7 @@ fn with_confirm<'a>(
         text(prompt).size(12).color(theme::p().text),
         text(i18n::tr(
             "Irreversible: untracked files will be deleted.",
-            "Irréversible : les fichiers non suivis sont supprimés.",
+            "Irréversible\u{a0}: les fichiers untracked sont supprimés.",
         ))
         .size(11)
         .color(theme::p().text_muted),
@@ -741,7 +741,7 @@ fn file_lists(app: &App) -> Element<'_, Message> {
                     .font(theme::SANS_SEMIBOLD),
                 text(i18n::tr(
                     "Working tree is clean: nothing to commit.",
-                    "L'arbre de travail est propre : rien à committer.",
+                    "Le working tree est propre\u{a0}: rien à commiter.",
                 ))
                 .size(12)
                 .color(theme::p().text_muted),
@@ -773,7 +773,7 @@ fn file_lists(app: &App) -> Element<'_, Message> {
             container(
                 text(i18n::tr(
                     "Nothing staged: use \"+\" on a file below.",
-                    "Rien de stagé : utilisez « + » sur un fichier ci-dessous.",
+                    "Rien de stagé\u{a0}: utilisez «\u{a0}+\u{a0}» sur un fichier ci-dessous.",
                 ))
                 .size(12)
                 .color(theme::p().text_muted),
@@ -854,7 +854,7 @@ fn commit_form(app: &App) -> Element<'_, Message> {
     } else if app.commit_subject.trim().is_empty() {
         i18n::tr(
             "Enter a commit message to continue.",
-            "Saisissez un message pour pouvoir committer.",
+            "Saisissez un message pour pouvoir commiter.",
         )
     } else if ghost.is_some() && app.commit_subject.contains('(') {
         i18n::tr("Tab completes the scope.", "Tab complète la portée.")
@@ -873,10 +873,10 @@ fn commit_form(app: &App) -> Element<'_, Message> {
     } else if level == Level::Warning && has_problems {
         i18n::tr(
             "Committing stays possible. Ctrl+Enter to commit",
-            "Le commit reste possible. Ctrl+Entrée pour committer",
+            "Le commit reste possible. Ctrl+Entrée pour commiter",
         )
     } else {
-        i18n::tr("Ctrl+Enter to commit", "Ctrl+Entrée pour committer")
+        i18n::tr("Ctrl+Enter to commit", "Ctrl+Entrée pour commiter")
     };
     // Short window: a 3-line description instead of 4.
     let body_lines = if app.window.height < 640.0 { 3.0 } else { 4.0 };
@@ -981,7 +981,7 @@ fn commit_form(app: &App) -> Element<'_, Message> {
     );
     col = col.push(
         checkbox(app.amend)
-            .label(i18n::tr("Amend last commit", "Modifier le dernier commit"))
+            .label(i18n::tr("Amend last commit", "Amender le dernier commit"))
             .on_toggle(|_| Message::ToggleAmend)
             .size(14)
             .spacing(8)
@@ -994,7 +994,7 @@ fn commit_form(app: &App) -> Element<'_, Message> {
             text(if head_is_published(app) {
                 i18n::tr(
                     "This commit is already on the remote: amending it will require a push --force.",
-                    "Ce commit est déjà sur le remote\u{a0}: le modifier obligera à un push --force.",
+                    "Ce commit est déjà sur le remote\u{a0}: l'amender obligera à un push --force.",
                 )
             } else {
                 i18n::tr(
@@ -1007,7 +1007,7 @@ fn commit_form(app: &App) -> Element<'_, Message> {
         );
     }
     let label = if app.amend {
-        i18n::tr("Amend commit", "Modifier le commit").to_string()
+        i18n::tr("Amend commit", "Amender le commit").to_string()
     } else {
         format!("Commit ({staged})")
     };
@@ -1347,7 +1347,7 @@ fn conflict_bar<'a>(app: &'a App, path: &str) -> Element<'a, Message> {
         (
             i18n::tr(
                 "This file still contains conflict markers (<<<<<<< or >>>>>>>). Stage anyway?",
-                "Ce fichier contient encore des marqueurs de conflit (<<<<<<< ou >>>>>>>). Le stager quand même ?",
+                "Ce fichier contient encore des marqueurs de conflit (<<<<<<< ou >>>>>>>). Le stager quand même\u{a0}?",
             ),
             theme::p().del,
         )
@@ -1416,12 +1416,12 @@ fn pick_bar(app: &App, staged: bool) -> Element<'_, Message> {
             text(if staged {
                 i18n::tr(
                     "Hover a block to unstage it in one click, or click line numbers (Shift+click: range)",
-                    "Survolez un bloc pour l'unstager d'un clic, ou cliquez les numéros des lignes (Maj+clic : une plage)",
+                    "Survolez un bloc pour l'unstager d'un clic, ou cliquez les numéros des lignes (Maj+clic\u{a0}: une plage)",
                 )
             } else {
                 i18n::tr(
                     "Hover a block to stage it in one click, or click line numbers (Shift+click: range)",
-                    "Survolez un bloc pour le stager d'un clic, ou cliquez les numéros des lignes (Maj+clic : une plage)",
+                    "Survolez un bloc pour le stager d'un clic, ou cliquez les numéros des lignes (Maj+clic\u{a0}: une plage)",
                 )
             })
             .size(12)

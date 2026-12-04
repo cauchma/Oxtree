@@ -420,7 +420,7 @@ pub fn apply_lines(
         return Err(RepoError::Git(
             i18n::tr(
                 "file is in conflict: resolve it in the merge screen",
-                "fichier en conflit : résolvez-le dans l'écran de merge",
+                "fichier en conflit\u{a0}: résolvez-le dans l'écran Conflits",
             )
             .into(),
         ));
@@ -447,7 +447,7 @@ pub fn apply_lines(
         RepoError::Git(
             i18n::tr(
                 "binary file, symlink or submodule: stage the whole file",
-                "fichier binaire, lien ou sous-module : stagez-le en entier",
+                "fichier binaire, lien ou sous-module\u{a0}: stagez-le en entier",
             )
             .into(),
         )
@@ -596,7 +596,7 @@ pub fn commit(workdir: &Path, message: &str, amend: bool) -> Result<Oid, RepoErr
         return Err(RepoError::Git(
             i18n::tr(
                 "a merge or rebase is in progress: finish it first",
-                "un merge ou un rebase est en cours : terminez-le d'abord",
+                "un merge ou un rebase est en cours\u{a0}: terminez-le d'abord",
             )
             .into(),
         ));
@@ -612,7 +612,7 @@ pub fn commit(workdir: &Path, message: &str, amend: bool) -> Result<Oid, RepoErr
     if amend {
         let Some(head) = parent else {
             return Err(RepoError::Git(
-                i18n::tr("no commit to amend", "aucun commit à modifier").into(),
+                i18n::tr("no commit to amend", "aucun commit à amender").into(),
             ));
         };
         return Ok(head.amend(Some("HEAD"), None, None, None, Some(&message), Some(&tree))?);
@@ -623,7 +623,7 @@ pub fn commit(workdir: &Path, message: &str, amend: bool) -> Result<Oid, RepoErr
         return Err(RepoError::Git(
             i18n::tr(
                 "nothing is staged: stage files first",
-                "rien n'est stagé : stagez des fichiers",
+                "rien n'est stagé\u{a0}: stagez des fichiers",
             )
             .into(),
         ));

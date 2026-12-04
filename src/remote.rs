@@ -165,12 +165,12 @@ pub fn explain(raw: &str) -> Option<&'static str> {
     } else if has("Not possible to fast-forward") || has("diverging branches") {
         Some(i18n::tr(
             "Cannot pull: branches have diverged (a manual merge is required).",
-            "Pull impossible : les branches ont divergé (un merge manuel est nécessaire).",
+            "Pull impossible\u{a0}: les branches ont divergé (un merge manuel est nécessaire).",
         ))
     } else if has("would be overwritten") {
         Some(i18n::tr(
             "Cancelled: your local changes would be overwritten. Commit them first.",
-            "Annulé : vos modifications locales seraient écrasées. Committez-les d'abord.",
+            "Annulé\u{a0}: vos modifications locales seraient écrasées. Commitez-les d'abord.",
         ))
     } else if has("Authentication failed")
         || has("could not read Username")
@@ -190,8 +190,8 @@ pub fn explain(raw: &str) -> Option<&'static str> {
         ))
     } else if has("has no upstream branch") {
         Some(i18n::tr(
-            "This branch has no upstream branch yet: use Push to publish it.",
-            "Cette branche n'a pas encore de branche remote : utilisez Push pour la publier.",
+            "This branch has no upstream yet: click \"Publish\".",
+            "Cette branche n'a pas encore d'upstream\u{a0}: cliquez sur «\u{a0}Publish\u{a0}».",
         ))
     } else if has("deletion of the current branch prohibited")
         || has("refusing to delete the current branch")

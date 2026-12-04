@@ -112,7 +112,7 @@ fn form<'a>(app: &'a App, ed: &'a RulesEditor, d: &'a Draft) -> Element<'a, Mess
     let mut intro = row![
         text(i18n::tr(
             "The rules normalize the team's commit messages. They are saved in .oxtree/commit-rules, to be committed like any other file.",
-            "Les règles normalisent les messages de commit de l'équipe. Elles sont enregistrées dans .oxtree/commit-rules, à committer comme un autre fichier.",
+            "Les règles normalisent les messages de commit de l'équipe. Elles sont enregistrées dans .oxtree/commit-rules, à commiter comme un autre fichier.",
         ))
         .size(13)
         .color(theme::p().text_2)
@@ -698,7 +698,7 @@ fn footer(ed: &RulesEditor) -> Element<'_, Message> {
         (
             i18n::tr(
                 "Saved in .oxtree/commit-rules: the file is to be committed.",
-                "Enregistré dans .oxtree/commit-rules\u{a0}: le fichier est à committer.",
+                "Enregistré dans .oxtree/commit-rules\u{a0}: le fichier est à commiter.",
             )
             .to_string(),
             theme::p().text_2,

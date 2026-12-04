@@ -687,7 +687,7 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
         } else {
             i18n::tr(
                 "Modified files, staging and commit (Ctrl+Shift+G)",
-                "Fichiers modifiés, stage et commit (Ctrl+Maj+G)",
+                "Fichiers modifiés, staging et commit (Ctrl+Maj+G)",
             )
         };
         // Conflicts first; the exact count when the badge says "99+".
@@ -885,7 +885,7 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
             false,
             i18n::tr(
                 "Fetch changes from remote (prunes deleted branches)",
-                "Fetch les changements du remote (retire les branches supprimées)",
+                "Fetch depuis le remote (retire les branches supprimées)",
             ),
         ))
         .push(sync_button(
@@ -894,7 +894,7 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
             false,
             i18n::tr(
                 "Fetch and fast-forward current branch (no merge)",
-                "Pull la branche courante en fast-forward (sans merge)",
+                "Pull de la branche courante, en fast-forward seulement (sans merge)",
             ),
         ))
         .push(sync_button(
@@ -904,12 +904,12 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
             if needs_publish {
                 i18n::tr(
                     "Publish current branch to remote",
-                    "Push la branche courante et définit son upstream (git push -u)",
+                    "Premier push de la branche courante, qui définit son upstream (git push -u)",
                 )
             } else {
                 i18n::tr(
                     "Push commits of current branch",
-                    "Push les commits de la branche courante",
+                    "Push des commits de la branche courante",
                 )
             },
         ));
@@ -1120,7 +1120,7 @@ fn branch_actions<'a>(
                 .strip_prefix("refs/remotes/")
                 .unwrap_or(remote_ref);
             if fr {
-                format!("Créer {local} (upstream {up}) et switch dessus")
+                format!("Créer {local} (upstream {up}) et switcher dessus")
             } else {
                 format!("Create {local} (tracking {up}) and switch to it")
             }
@@ -1489,7 +1489,7 @@ pub(super) fn status_bar<'a>(app: &'a App, loaded: &'a Loaded) -> Element<'a, Me
             .style(theme::checkbox_style),
         if i18n::is_fr() {
             format!(
-                "Masquer les branches qui n'impactent pas {branch} : ni mergées dedans, \
+                "Masquer les branches qui n'impactent pas {branch}\u{a0}: ni mergées dedans, \
                  ni son upstream (Ctrl+H)"
             )
         } else {

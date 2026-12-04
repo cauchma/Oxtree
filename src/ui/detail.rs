@@ -917,7 +917,7 @@ fn hunk_row<'a>(
             if p.staged {
                 (
                     "Unstager la section",
-                    format!("Retirer maintenant de l'index les {n} {lines} de cette section"),
+                    format!("Unstager maintenant les {n} {lines} de cette section"),
                 )
             } else {
                 (
@@ -943,7 +943,7 @@ fn hunk_row<'a>(
         let hint = if refs.is_none() {
             i18n::tr(
                 "Hunk cut off by display limit: stage the whole file",
-                "Section coupée par la limite d'affichage : stagez le fichier entier",
+                "Section coupée par la limite d'affichage\u{a0}: stagez le fichier entier",
             )
             .to_string()
         } else {
