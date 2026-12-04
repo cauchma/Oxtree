@@ -53,6 +53,9 @@ pub enum Icon {
     Changes,
     /// Cog wheel: the "Settings" screen.
     Gear,
+    /// A broken commit rule: a circled ✕ (error) or a triangle with "!"
+    /// (warning), in `color`: the shape tells them apart, not the hue.
+    Problem { warning: bool, color: Color },
 }
 
 /// Icon of a file of the changed files list, by type (issue #13): one hue
@@ -225,6 +228,23 @@ impl<Message> canvas::Program<Message> for Icon {
                     b.line_to(p(9.0, 13.0));
                 });
                 frame.stroke(&head, stroke(c, 1.8));
+            }
+            Icon::Problem { warning, color } => {
+                if warning {
+                    let t = Path::new(|b| {
+                        b.move_to(p(12.0, 3.5));
+                        b.line_to(p(21.5, 20.0));
+                        b.line_to(p(2.5, 20.0));
+                        b.close();
+                    });
+                    frame.stroke(&t, stroke(color, 1.8));
+                    frame.stroke(&Path::line(p(12.0, 9.5), p(12.0, 14.5)), stroke(color, 2.0));
+                    frame.fill(&Path::circle(p(12.0, 17.2), 1.2 * s), color);
+                } else {
+                    frame.stroke(&Path::circle(p(12.0, 12.0), 9.0 * s), stroke(color, 1.8));
+                    frame.stroke(&Path::line(p(8.5, 8.5), p(15.5, 15.5)), stroke(color, 2.0));
+                    frame.stroke(&Path::line(p(15.5, 8.5), p(8.5, 15.5)), stroke(color, 2.0));
+                }
             }
             Icon::Plus | Icon::Minus => {
                 let c = theme::p().text_2;

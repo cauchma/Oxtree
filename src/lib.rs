@@ -3,6 +3,7 @@
 pub mod app;
 pub mod branch;
 pub mod changes;
+pub mod commit_rules;
 mod format;
 pub mod graph;
 pub mod i18n;
@@ -11,6 +12,7 @@ pub mod merge;
 mod picker;
 pub mod remote;
 pub mod repo;
+pub mod rules_draft;
 pub mod settings;
 pub mod sizes;
 pub mod theme;

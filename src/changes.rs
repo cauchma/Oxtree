@@ -9,6 +9,7 @@ use git2::{
     RepositoryState, Status, StatusOptions,
 };
 
+use crate::commit_rules;
 use crate::i18n;
 use crate::repo::{self, FileDiff, RepoError, diff_lines, lossy};
 
@@ -50,6 +51,11 @@ pub struct Changes {
     pub busy_state: bool,
     /// Message of the HEAD commit (to pre-fill an amend).
     pub head_message: Option<String>,
+    /// Current branch (its short name), to find a ticket in it.
+    pub branch: Option<String>,
+    /// Commit message rules of the working tree, read again with the status
+    /// (the file may be edited outside Oxtree).
+    pub rules: commit_rules::Loaded,
 }
 
 /// What the "Changes" button counts: files with a change (a file both
@@ -99,6 +105,12 @@ pub fn status(workdir: &Path) -> Result<Changes, RepoError> {
             .ok()
             .and_then(|h| h.peel_to_commit().ok())
             .and_then(|c| c.message().ok().map(str::to_string)),
+        branch: repo
+            .head()
+            .ok()
+            .filter(git2::Reference::is_branch)
+            .and_then(|h| h.shorthand().ok().map(str::to_string)),
+        rules: commit_rules::load(repo.workdir().unwrap_or(workdir)),
         ..Changes::default()
     };
     for e in statuses.iter() {

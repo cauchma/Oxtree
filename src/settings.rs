@@ -12,6 +12,7 @@ use std::sync::{Mutex, PoisonError};
 
 use iced::Size;
 
+use crate::commit_rules::Level;
 use crate::i18n::{self, Lang};
 use crate::sizes::Sizes;
 use crate::theme::ThemeName;
@@ -43,6 +44,17 @@ pub struct Settings {
     /// Repositories opened, most recent first ("Projets" screen). The first
     /// is reopened when Oxtree starts outside a repository (Start menu).
     pub projects: Vec<PathBuf>,
+    /// Commit rules: enforcement chosen on this computer for a project,
+    /// over the one of its `.oxtree/commit-rules` (absent: the file's).
+    pub commit_enforcement: Vec<(PathBuf, Level)>,
+}
+
+/// Enforcement chosen on this computer for the project `path`, in the
+/// `commit_enforcement` list of the settings.
+pub fn enforcement_for(list: &[(PathBuf, Level)], path: &Path) -> Option<Level> {
+    list.iter()
+        .find(|(p, _)| crate::format::same_path(p, path))
+        .map(|(_, l)| *l)
 }
 
 /// Location of the settings file, if the configuration folder is known.
@@ -157,6 +169,18 @@ fn parse(text: &str) -> Settings {
                     s.projects.push(p);
                 }
             }
+            // "warning /path/to/repo": the level has no space, the path may.
+            "commit_enforcement" => {
+                if let Some((level, p)) = value.split_once(' ')
+                    && let Some(level) = Level::from_key(level)
+                    && !p.trim().is_empty()
+                {
+                    let p = crate::format::native_path(Path::new(p.trim()));
+                    s.commit_enforcement
+                        .retain(|(q, _)| !crate::format::same_path(q, &p));
+                    s.commit_enforcement.push((p, level));
+                }
+            }
             other => {
                 if let Some(name) = other.strip_prefix("size.") {
                     set_size(&mut s.sizes, name, value);
@@ -245,6 +269,13 @@ fn render(s: &Settings) -> String {
     for p in &s.projects {
         out.push_str(&format!("project = {}\n", p.display()));
     }
+    for (p, level) in &s.commit_enforcement {
+        out.push_str(&format!(
+            "commit_enforcement = {} {}\n",
+            level.key(),
+            p.display()
+        ));
+    }
     out
 }
 
@@ -297,9 +328,30 @@ mod tests {
                 PathBuf::from("C:\\Projets\\a=b dépôt"),
                 PathBuf::from("/home/moi/oxtree"),
             ],
+            commit_enforcement: vec![
+                (PathBuf::from("/home/moi/oxtree"), Level::Off),
+                (PathBuf::from("C:\\Projets\\a b"), Level::Warning),
+            ],
         };
         assert_eq!(parse(&render(&full)), full);
         assert_eq!(parse(&render(&Settings::default())), Settings::default());
+        let s = parse(
+            "commit_enforcement = maybe /a\ncommit_enforcement = off\ncommit_enforcement = warning /a\ncommit_enforcement = off /a/",
+        );
+        assert_eq!(
+            s.commit_enforcement.len(),
+            1,
+            "unknown level and no path ignored, same project once"
+        );
+        assert_eq!(
+            enforcement_for(&s.commit_enforcement, Path::new("/a")),
+            Some(Level::Off),
+            "last one wins"
+        );
+        assert_eq!(
+            enforcement_for(&s.commit_enforcement, Path::new("/b")),
+            None
+        );
     }
 
     #[test]

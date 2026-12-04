@@ -9,6 +9,7 @@ mod icons;
 mod minimap;
 mod pr;
 mod projects;
+mod rules;
 mod search;
 mod settings;
 mod sidebar;
@@ -207,6 +208,7 @@ pub(crate) fn column_handle<'a>(app: &App, divider: Divider) -> Element<'a, Mess
 pub fn view(app: &App) -> Element<'_, Message> {
     let body: Element<'_, Message> = match &app.state {
         // Over any screen with the top bar, the welcome screen included.
+        _ if app.rules_shown() => rules::view(app),
         _ if app.settings_open => settings::view(app),
         LoadState::Loading => centered(
             column![
@@ -263,13 +265,17 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let with_status = matches!(app.state, LoadState::Ready(_))
         && !app.projects_open
         && !app.pr_open
-        && !app.settings_open;
+        && !app.settings_open
+        && !app.rules_shown();
     let menu: Element<'_, Message> = if app.theme_menu && with_status {
         theme_menu(app)
     } else {
         Space::new().into()
     };
-    stack![screen, menu].into()
+    // "Leave without saving?" of the rules editor covers the whole window.
+    let veil: Element<'_, Message> =
+        rules::leave_overlay(app).unwrap_or_else(|| Space::new().into());
+    stack![screen, menu, veil].into()
 }
 
 fn centered(content: Element<'_, Message>) -> Element<'_, Message> {

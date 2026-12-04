@@ -1524,6 +1524,27 @@ pub fn button_row(selected: bool) -> impl Fn(&Theme, button::Status) -> button::
     }
 }
 
+/// Text-only button in `color` ("Rules ›" under the commit subject, whose
+/// colour says how the rules apply): the link's hover for a link, the main
+/// text's for the others.
+pub fn button_text(color: Color) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        let text_color = match hovered {
+            true if color == p().link => p().link_hover,
+            true => p().text,
+            false => color,
+        };
+        button::Style {
+            background: None,
+            text_color,
+            border: Border::default(),
+            shadow: Shadow::default(),
+            snap: true,
+        }
+    }
+}
+
 /// Text-only button used for links (parents).
 pub fn button_link(_: &Theme, status: button::Status) -> button::Style {
     let color = match status {
@@ -1559,6 +1580,18 @@ pub fn input(focused_border: Color) -> impl Fn(&Theme, text_input::Status) -> te
             value: p().text,
             selection: alpha(p().link, 0.35),
         }
+    }
+}
+
+/// `input` holding a value that cannot be used (rules editor, T-017): a red
+/// (`del`) border once the field is left, never while typing in it.
+pub fn input_invalid(invalid: bool) -> impl Fn(&Theme, text_input::Status) -> text_input::Style {
+    move |t, status| {
+        let mut style = input(p().link)(t, status);
+        if invalid && !matches!(status, text_input::Status::Focused { .. }) {
+            style.border.color = p().del;
+        }
+        style
     }
 }
 
@@ -1788,6 +1821,22 @@ mod tests {
             let raw = contrast(pal.primary_text, pal.del) >= BADGE_CONTRAST;
             assert_eq!(raw, bg == pal.del, "{t}");
             assert_eq!(raw, t != ThemeName::Monokai, "{t}");
+        }
+    }
+
+    /// Commit rule problems: a red (`del`) or amber (`tag`) mark next to
+    /// the Commit button, and the red border of a field; graphics that must
+    /// reach 3:1 (WCAG 1.4.11) on the panel and in the field.
+    #[test]
+    fn rule_marks_are_visible_in_every_theme() {
+        for t in ThemeName::ALL {
+            let pal = t.palette();
+            for (name, c) in [("del", pal.del), ("tag", pal.tag)] {
+                for (bg_name, bg) in [("panel", pal.panel_bg), ("field", pal.app_bg)] {
+                    let ratio = contrast(bg, c);
+                    assert!(ratio >= 3.0, "{t}: {name} on {bg_name} {ratio:.2}");
+                }
+            }
         }
     }
 

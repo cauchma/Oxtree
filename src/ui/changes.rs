@@ -2,10 +2,10 @@
 //! their diff, and the commit form.
 
 use iced::keyboard::{Key, key::Named};
-use iced::widget::text::Wrapping;
+use iced::widget::text::{Span, Wrapping};
 use iced::widget::{
-    Space, button, checkbox, column, container, mouse_area, row, scrollable, text, text_editor,
-    text_input,
+    Space, button, checkbox, column, container, mouse_area, rich_text, row, scrollable, span,
+    stack, text, text_editor, text_input,
 };
 use iced::{Alignment, Color, Element, Fill, Padding};
 
@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 
 use crate::app::{App, CHANGE_DIFF_ID, COMMIT_ID, DiffLayout, DiffScroll, Message, ScrollView};
 use crate::changes::{Change, ChangeKind};
+use crate::commit_rules::{Level, Loaded, Violation};
 use crate::format;
 use crate::i18n;
 use crate::repo::RefKind;
@@ -807,22 +808,41 @@ fn commit_form(app: &App) -> Element<'_, Message> {
     let ch = app.changes.as_ref();
     let staged = ch.map_or(0, |c| c.staged.len());
     let busy = ch.is_some_and(|c| c.busy_state);
-    let subject_len = app.commit_subject.chars().count();
+    let subject_len = app.commit_subject.trim().chars().count();
     let ready = app.can_commit();
+    let level = app.commit_level();
+    let has_problems = level != Level::Off && !app.violations.is_empty();
+    let blocked_by_rules = level == Level::Error && !app.violations.is_empty();
+    // What Tab adds to the subject, shown in grey after it (T-017).
+    let ghost = app.completion.as_deref().filter(|_| app.subject_focused);
     let hint: &str = if busy {
         i18n::tr(
             "Merge or rebase in progress: finish it first.",
-            "Fusion ou rebase en cours : terminez-le d'abord.",
+            "Fusion ou rebase en cours\u{a0}: terminez-le d'abord.",
         )
     } else if app.commit_subject.trim().is_empty() {
         i18n::tr(
             "Enter a commit message to continue.",
             "Saisissez un message pour pouvoir valider.",
         )
+    } else if ghost.is_some() && app.commit_subject.contains('(') {
+        i18n::tr("Tab completes the scope.", "Tab complète la portée.")
+    } else if ghost.is_some() {
+        i18n::tr("Tab completes the type.", "Tab complète le type.")
+    } else if blocked_by_rules {
+        i18n::tr(
+            "Fix the message, or relax the repository rules.",
+            "Corrigez le message, ou assouplissez les règles du dépôt.",
+        )
     } else if staged == 0 && !app.amend {
         i18n::tr(
             "Stage at least one file (\"+\" button).",
-            "Indexez au moins un fichier (bouton « + »).",
+            "Indexez au moins un fichier (bouton «\u{a0}+\u{a0}»).",
+        )
+    } else if level == Level::Warning && has_problems {
+        i18n::tr(
+            "Committing stays possible. Ctrl+Enter to commit",
+            "Le commit reste possible. Ctrl+Entrée pour valider",
         )
     } else {
         i18n::tr("Ctrl+Enter to commit", "Ctrl+Entrée pour valider")
@@ -846,42 +866,62 @@ fn commit_form(app: &App) -> Element<'_, Message> {
             .align_y(Alignment::Center),
         );
     }
+    let rules = ch.and_then(|c| c.rules.rules());
+    // Conventional Commits: the placeholder shows the expected shape.
+    let placeholder = if rules.is_some_and(|r| r.conventional) && level != Level::Off {
+        "type: description"
+    } else {
+        i18n::tr("Commit message", "Message du commit")
+    };
     // 13 px text, 16 px line, 6 px padding: a 28 px field.
-    let mut subject = text_input(
-        i18n::tr("Commit message", "Message du commit"),
-        &app.commit_subject,
-    )
-    .id(COMMIT_ID)
-    .on_input(Message::SubjectChanged)
-    .size(13)
-    .line_height(theme::lh(16.0))
-    .padding(Padding::from([6.0, 8.0]))
-    .style(theme::input(theme::p().link));
+    let mut input = text_input(placeholder, &app.commit_subject)
+        .id(COMMIT_ID)
+        .on_input(Message::SubjectChanged)
+        .size(13)
+        .line_height(theme::lh(16.0))
+        .padding(Padding::from([6.0, 8.0]))
+        .style(theme::input(theme::p().link));
     // Enter commits, except when amending: rewriting a commit asks for a click.
     if ready && !app.amend {
-        subject = subject.on_submit(Message::DoCommit);
+        input = input.on_submit(Message::DoCommit);
     }
-    // The count goes under the field, on the right (issue #15): the field
-    // takes the full width, like the description below it.
-    col = col.push(
-        column![
-            subject,
-            container(
-                text(format!("{subject_len}/{SUBJECT_MAX}"))
-                    .size(11)
-                    .font(theme::MONO)
-                    .wrapping(Wrapping::None)
-                    .color(if subject_len > SUBJECT_MAX {
-                        theme::p().tag
-                    } else {
-                        theme::p().text_muted
-                    }),
-            )
-            .width(Fill)
-            .align_right(Fill),
-        ]
-        .spacing(2),
-    );
+    // Always a stack, its top layer empty without a completion: the field
+    // keeps its state (focus, cursor) when the grey text comes and goes.
+    let layer: Element<'_, Message> = match ghost {
+        Some(rest) => completion_layer(&app.commit_subject, rest),
+        None => Space::new().into(),
+    };
+    let subject = stack![input, layer];
+    // Under the field (issue #15): the way to the rules on the left, the
+    // count on the right; then the broken rules. The link and the count stay
+    // put when problems come and go.
+    let max = rules.and_then(|r| r.subject_max).unwrap_or(SUBJECT_MAX);
+    let over_blocks = blocked_by_rules
+        && app
+            .violations
+            .iter()
+            .any(|v| matches!(v, Violation::SubjectLength { .. }));
+    let counter = text(format!("{subject_len}/{max}"))
+        .size(11)
+        .font(theme::MONO)
+        .wrapping(Wrapping::None)
+        .color(if over_blocks {
+            theme::p().error_text
+        } else if subject_len > max {
+            theme::p().tag
+        } else {
+            theme::p().text_muted
+        });
+    let meta = row![rules_link(app), Space::new().width(Fill), counter]
+        .spacing(8)
+        .align_y(Alignment::Center);
+    let mut message = column![subject, meta].spacing(2);
+    // While a completion is offered, the problems wait (no "missing type"
+    // from the first letter on).
+    if has_problems && ghost.is_none() {
+        message = message.push(problems(app, level == Level::Warning));
+    }
+    col = col.push(message);
     col = col.push(
         text_editor(&app.commit_body)
             .placeholder(i18n::tr(
@@ -917,7 +957,7 @@ fn commit_form(app: &App) -> Element<'_, Message> {
             text(if head_is_published(app) {
                 i18n::tr(
                     "This commit is already on the remote: amending it will require a push --force.",
-                    "Ce commit est déjà sur le remote : le modifier obligera à un push --force.",
+                    "Ce commit est déjà sur le remote\u{a0}: le modifier obligera à un push --force.",
                 )
             } else {
                 i18n::tr(
@@ -944,6 +984,172 @@ fn commit_form(app: &App) -> Element<'_, Message> {
         .align_y(Alignment::Center),
     );
     col.into()
+}
+
+/// Laid over the subject field: the typed text, invisible, then in grey
+/// what Tab adds, and a "Tab" key on the right. Same font, size and inset
+/// as the field, so the grey text follows the typed one; it shows only for
+/// a short subject (the start of a type), never scrolled. Text only: clicks
+/// go through to the field.
+fn completion_layer<'a>(typed: &'a str, rest: &'a str) -> Element<'a, Message> {
+    let spans: Vec<Span<'a, (), iced::Font>> = vec![
+        span(typed).color(Color::TRANSPARENT),
+        span(rest).color(theme::p().text_muted),
+    ];
+    let key = container(text("Tab").size(11).color(theme::p().text_2))
+        .padding(Padding::from([0.0, 5.0]))
+        .style(|_: &iced::Theme| container::Style {
+            background: Some(theme::p().panel_bg.into()),
+            border: iced::Border {
+                color: theme::p().control_border,
+                width: 1.0,
+                radius: 3.0.into(),
+            },
+            ..container::Style::default()
+        });
+    container(
+        row![
+            rich_text(spans)
+                .size(13)
+                .line_height(theme::lh(16.0))
+                .wrapping(Wrapping::None),
+            Space::new().width(Fill),
+            key,
+        ]
+        .align_y(Alignment::Center),
+    )
+    .width(Fill)
+    .padding(Padding::from([6.0, 8.0]))
+    .into()
+}
+
+/// Under the subject, left: the way to the rules editor, saying how the
+/// rules apply here (always shown: a first-time user sees where they come
+/// from and where to turn them off).
+fn rules_link(app: &App) -> Element<'_, Message> {
+    let p = theme::p();
+    let (label, color, warn) = match app.changes.as_ref().map(|c| &c.rules) {
+        Some(Loaded::Invalid(_)) => (
+            i18n::tr("Invalid rules file", "Fichier de règles invalide"),
+            p.text_2,
+            true,
+        ),
+        Some(Loaded::Rules(r)) => match app.local_enforcement().filter(|l| *l != r.enforcement) {
+            Some(Level::Off) => (
+                i18n::tr(
+                    "Rules turned off on this computer",
+                    "Règles désactivées sur cet ordinateur",
+                ),
+                p.text_muted,
+                false,
+            ),
+            Some(Level::Warning) => (
+                i18n::tr(
+                    "Rules: warn only (this computer)",
+                    "Règles\u{a0}: avertir seulement (cet ordinateur)",
+                ),
+                p.text_muted,
+                false,
+            ),
+            _ => (
+                i18n::tr("Repository rules", "Règles du dépôt"),
+                p.link,
+                false,
+            ),
+        },
+        _ => (
+            i18n::tr("Commit rules", "Règles de commit"),
+            p.text_muted,
+            false,
+        ),
+    };
+    let mut content = row![].spacing(4).align_y(Alignment::Center);
+    if warn {
+        content = content.push(icon(
+            Icon::Problem {
+                warning: true,
+                color: p.tag,
+            },
+            11.0,
+        ));
+    }
+    content = content.push(text(format!("{label} ›")).size(12).wrapping(Wrapping::None));
+    button(content)
+        .padding(Padding::from([4.0, 0.0]))
+        .style(theme::button_text(color))
+        .on_press(Message::OpenRules(false))
+        .into()
+}
+
+/// Problems shown at most under the subject; the others in a tooltip.
+const PROBLEMS_SHOWN: usize = 2;
+
+/// Broken rules, subject first, as short lines: a small red mark (circled
+/// ✕, blocks) or amber one (triangle, warns) and the text. The first
+/// `PROBLEMS_SHOWN` (one in a short window), then "+N" with the others in
+/// a tooltip; a list cut short has its whole in a tooltip.
+fn problems(app: &App, warning: bool) -> Element<'_, Message> {
+    let mark = Icon::Problem {
+        warning,
+        color: if warning {
+            theme::p().tag
+        } else {
+            theme::p().del
+        },
+    };
+    let shown = if app.window.height < 640.0 {
+        1
+    } else {
+        PROBLEMS_SHOWN
+    };
+    let mut list = column![].spacing(2).padding(Padding {
+        top: 2.0,
+        ..Padding::ZERO
+    });
+    for v in app.violations.iter().take(shown) {
+        let words = text(v.text()).size(12).color(theme::p().text_2);
+        let words: Element<'_, Message> = match v.detail() {
+            Some(all) => tip(words, all),
+            None => words.into(),
+        };
+        list = list.push(
+            row![
+                // An 11 px mark on the 16 px line of 12 px text.
+                container(icon(mark, 11.0)).padding(Padding {
+                    top: 3.0,
+                    ..Padding::ZERO
+                }),
+                container(words).width(Fill),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Start),
+        );
+    }
+    let more = app.violations.len().saturating_sub(shown);
+    if more > 0 {
+        let rest: Vec<String> = app
+            .violations
+            .iter()
+            .skip(shown)
+            .map(Violation::text)
+            .collect();
+        let label = match (i18n::is_fr(), more > 1) {
+            (true, false) => "+1 autre".to_string(),
+            (true, true) => format!("+{more} autres"),
+            (false, _) => format!("+{more} more"),
+        };
+        list = list.push(
+            container(tip(
+                text(label).size(11).color(theme::p().text_muted),
+                rest.join("\n"),
+            ))
+            .padding(Padding {
+                left: 17.0,
+                ..Padding::ZERO
+            }),
+        );
+    }
+    list.into()
 }
 
 fn diff_pane(app: &App) -> Element<'_, Message> {

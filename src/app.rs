@@ -12,6 +12,7 @@ use iced::{Element, Point, Size, Subscription, Task, event, mouse, window};
 
 use crate::branch;
 use crate::changes::{self, ChangeCount, Changes};
+use crate::commit_rules::{self, Level, RuleError, Violation};
 use crate::format;
 use crate::graph::{self, Graph};
 use crate::i18n::{self, Lang};
@@ -19,6 +20,7 @@ use crate::merge::{self, MergeState, Side};
 use crate::picker;
 use crate::remote::{self, RemoteOp};
 use crate::repo::{self, CommitDetail, FileDiff, HeadState, RefKind, RepoData, RepoError};
+use crate::rules_draft::{self, Draft};
 use crate::settings::{self, Settings};
 use crate::sizes::{self, Divider, Drag, Sizes};
 use crate::theme;
@@ -436,6 +438,22 @@ pub struct App {
     pub draft_before_amend: Option<(String, String)>,
     pub amend: bool,
     pub changes_error: Option<String>,
+    /// Rules of `.oxtree/commit-rules` the message breaks (kept up to date
+    /// on each edit, never computed in `view`).
+    pub violations: Vec<Violation>,
+    /// The "Commit rules" screen (editor of `.oxtree/commit-rules`), when open.
+    pub rules_editor: Option<RulesEditor>,
+    /// The commit subject has the focus (as far as known: set by typing in
+    /// it, cleared by a click elsewhere): its Tab completion is shown.
+    pub subject_focused: bool,
+    /// What Tab adds to the subject (kept with the violations).
+    pub completion: Option<String>,
+    /// Enforcement chosen on this computer, per project (settings).
+    pub commit_enforcement: Vec<(PathBuf, Level)>,
+    /// Branch the description was last pre-filled for, and the text put:
+    /// cleared by hand, it is not filled again until the branch changes or a
+    /// commit is made; left untouched, it follows the branch.
+    prefilled_for: Option<(Option<String>, String)>,
     /// "Pull request" form.
     pub pr_open: bool,
     pub pr_title: String,
@@ -640,6 +658,34 @@ pub enum Message {
     PrBodyAction(text_editor::Action),
     PrBaseChanged(String),
     DoCommit,
+    /// Enforcement on this computer for the open project (`None`: the file's).
+    SetCommitEnforcement(Option<Level>),
+    /// Opens the commit rules editor (`true`: from Settings, back goes there).
+    OpenRules(bool),
+    /// The rules file of the project at the path (an answer for a project
+    /// left since is dropped).
+    RulesLoaded(PathBuf, Result<Option<String>, String>),
+    /// "Add rules" of a project without a rules file.
+    RulesStartNew,
+    RulesEdit(rules_draft::Field),
+    RulesToggleAdvanced,
+    /// "Cancel": back to the values of the file.
+    RulesRevert,
+    SaveRules,
+    /// The text and the draft written in the project at the path, or why
+    /// they could not be.
+    RulesSaved(PathBuf, Result<(String, Draft), String>),
+    /// Back / Esc: asks first when there are unsaved changes.
+    CloseRules,
+    /// Answer to "Leave without saving?" (`true`: leave).
+    RulesLeave(bool),
+    /// Tab with no field taking it: completes the commit subject.
+    TabPressed,
+    /// The subject still has the focus (`TabPressed`): complete it.
+    CompleteSubject(bool),
+    /// A mouse button went down somewhere (the subject may lose the focus).
+    MousePressed,
+    SubjectFocus(bool),
     /// Result of a stage / unstage (`false`) or of a commit (`true`).
     ChangesOpDone(bool, Result<(), String>),
     /// The cursor enters (`true`) / leaves a ref row of the sidebar.
@@ -672,6 +718,57 @@ fn background<T: Send + 'static>(
         let _ = tx.send(work());
     });
     async move { rx.await.ok() }
+}
+
+/// The commit rules editor: the file as read, the form's values, and the
+/// state of the screen.
+#[derive(Debug, Default)]
+pub struct RulesEditor {
+    /// Opened from Settings › Project (else from the commit form).
+    pub from_settings: bool,
+    /// The project whose file is edited.
+    pub dir: PathBuf,
+    /// The file has been read (or could not be).
+    pub loaded: bool,
+    /// The file's text; `None` when the project has none.
+    pub original: Option<String>,
+    /// The values shown; `None` before reading, or for a project without
+    /// rules until "Add rules".
+    pub draft: Option<Draft>,
+    /// The values of the file as last read or saved (unsaved changes:
+    /// `draft != saved`).
+    pub saved: Option<Draft>,
+    /// The first value that cannot be used (its key names the field).
+    pub problem: Option<RuleError>,
+    pub advanced: bool,
+    /// "Leave without saving?" is shown.
+    pub confirm_leave: bool,
+    /// Reading, writing or opening the file failed.
+    pub error: Option<String>,
+    pub saving: bool,
+    /// Saved since the screen opened (the footer says the file is to commit).
+    pub saved_once: bool,
+    /// What was asked while "Leave without saving?" is shown (another
+    /// screen, closing the window): done once the user leaves.
+    pub then: Option<Box<Message>>,
+}
+
+impl RulesEditor {
+    /// The text the draft is written into: the file, or a new one.
+    pub fn base(&self) -> &str {
+        self.original.as_deref().unwrap_or(rules_draft::NEW_FILE)
+    }
+
+    pub fn dirty(&self) -> bool {
+        self.draft.is_some() && self.draft != self.saved
+    }
+
+    fn recheck(&mut self) {
+        self.problem = self
+            .draft
+            .as_ref()
+            .and_then(|d| rules_draft::check(self.base(), d).err());
+    }
 }
 
 /// Status reads of the working tree: one at a time. A request that comes
@@ -910,6 +1007,12 @@ impl App {
             draft_before_amend: None,
             amend: false,
             changes_error: None,
+            violations: Vec::new(),
+            rules_editor: None,
+            subject_focused: false,
+            completion: None,
+            commit_enforcement: saved.commit_enforcement.clone(),
+            prefilled_for: None,
             pr_open: false,
             pr_title: String::new(),
             pr_body: text_editor::Content::new(),
@@ -967,6 +1070,7 @@ impl App {
                 window::Event::Resized(size) | window::Event::Opened { size, .. },
             ) => Some(Message::WindowResized(size)),
             iced::Event::Window(window::Event::Focused) => Some(Message::WindowFocused),
+            iced::Event::Mouse(mouse::Event::ButtonPressed(_)) => Some(Message::MousePressed),
             iced::Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
                 Some(Message::ModifiersChanged(m))
             }
@@ -988,6 +1092,15 @@ impl App {
                         if modifiers.command() && status == event::Status::Ignored =>
                     {
                         Some(Message::ToggleSettings)
+                    }
+                    // Tab is no text field's: it completes the commit subject.
+                    Key::Named(Named::Tab)
+                        if status == event::Status::Ignored
+                            && !modifiers.shift()
+                            && !modifiers.command()
+                            && !modifiers.alt() =>
+                    {
+                        Some(Message::TabPressed)
                     }
                     _ if status == event::Status::Ignored => Some(Message::Key(key, modifiers)),
                     _ => None,
@@ -1309,6 +1422,28 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        // "Leave without saving?" is up: no shortcut or screen change acts
+        // behind it (closing the window asks it again).
+        if self.rules_editor.as_ref().is_some_and(|r| r.confirm_leave)
+            && (matches!(
+                message,
+                Message::ToggleSettings | Message::Key(..) | Message::OpenRules(_)
+            ) || (self.leaves_rules(&message)
+                && !matches!(message, Message::CloseRequested(_))))
+        {
+            return Task::none();
+        }
+        // Going to another screen (or closing the window) with the rules
+        // editor open, even behind Settings: unsaved changes ask first, then
+        // the action goes on.
+        if self.rules_editor.is_some() && self.leaves_rules(&message) {
+            if let Some(ed) = self.rules_editor.as_mut().filter(|ed| ed.dirty()) {
+                ed.confirm_leave = true;
+                ed.then = Some(Box::new(message));
+                return Task::none();
+            }
+            self.rules_editor = None;
+        }
         // A shortcut would act behind the theme menu: the menu closes (a
         // modifier pressed alone is not a shortcut yet).
         let shortcut = match &message {
@@ -1454,7 +1589,8 @@ impl App {
                 if self.changes_open
                     || self.pr_open
                     || self.projects_open
-                    || self.settings_open =>
+                    || self.settings_open
+                    || self.rules_shown() =>
             {
                 Task::none()
             }
@@ -1493,6 +1629,9 @@ impl App {
             Message::Escape => {
                 if self.theme_menu {
                     self.theme_menu = false;
+                } else if self.rules_editor.as_ref().is_some_and(|r| r.confirm_leave) {
+                    // The question over the whole window goes first.
+                    return self.update(Message::RulesLeave(false));
                 } else if self.confirm.is_some() {
                     self.confirm = None;
                 } else if self.projects_open && !self.settings_open && self.wt_confirm.is_some() {
@@ -1504,6 +1643,8 @@ impl App {
                 } else if self.remote_notice.is_some() {
                     self.remote_notice = None;
                     self.notice_action = None;
+                } else if self.rules_shown() {
+                    return self.update(Message::CloseRules);
                 } else if self.settings_open {
                     return self.update(Message::CloseSettings);
                 } else if self.projects_open {
@@ -1516,6 +1657,9 @@ impl App {
                     self.discard_confirm = None;
                 } else if self.changes_open && self.mark_confirm.is_some() {
                     self.mark_confirm = None;
+                } else if self.changes_open && self.subject_focused && self.completion.is_some() {
+                    // The grey completion goes; the field keeps the focus.
+                    self.subject_focused = false;
                 } else if self.changes_open && !self.line_pick.is_empty() {
                     self.clear_pick();
                 } else if self.changes_open {
@@ -1879,6 +2023,8 @@ impl App {
                     return next;
                 }
                 let shown = self.apply_changes(result);
+                self.prefill();
+                self.recheck();
                 Task::batch([shown, next])
             }
             Message::ChangeSelect(path, staged) => {
@@ -2233,7 +2379,13 @@ impl App {
                 )
             }
             Message::FileOpenFailed(e) => {
-                self.changes_error = Some(e);
+                // The rules editor opens its file: the error stays in sight there.
+                let shown = self.rules_shown();
+                if let Some(ed) = self.rules_editor.as_mut().filter(|_| shown) {
+                    ed.error = Some(e);
+                } else {
+                    self.changes_error = Some(e);
+                }
                 Task::none()
             }
             Message::AskDiscard(row, paths) => {
@@ -2265,10 +2417,242 @@ impl App {
             Message::Unstage(paths) => self.change_op(false, move |w| changes::unstage(w, &paths)),
             Message::SubjectChanged(s) => {
                 self.commit_subject = s;
+                self.subject_focused = true;
+                self.recheck();
                 Task::none()
             }
             Message::BodyAction(action) => {
+                self.subject_focused = false;
+                let edit = action.is_edit();
+                // Writing at the very start of the untouched pre-filled text
+                // ("Refs T-042"): the description goes on a line of its own
+                // above it, rather than glued to the ticket.
+                let typing = matches!(
+                    action,
+                    text_editor::Action::Edit(
+                        text_editor::Edit::Insert(_) | text_editor::Edit::Paste(_)
+                    )
+                );
+                let at_start = self.commit_body.cursor().position
+                    == text_editor::Position { line: 0, column: 0 };
+                if typing && at_start && self.prefill_untouched() {
+                    self.commit_body
+                        .perform(text_editor::Action::Edit(text_editor::Edit::Enter));
+                    self.commit_body
+                        .perform(text_editor::Action::Move(text_editor::Motion::Up));
+                }
                 self.commit_body.perform(action);
+                if edit {
+                    self.recheck();
+                }
+                Task::none()
+            }
+            Message::SetCommitEnforcement(level) => {
+                let path = self.path.clone();
+                self.commit_enforcement
+                    .retain(|(p, _)| !format::same_path(p, &path));
+                if let Some(level) = level {
+                    self.commit_enforcement.push((path, level));
+                }
+                // Rules turned back on: an empty form gets its template now.
+                self.prefill();
+                self.recheck();
+                self.save_settings()
+            }
+            Message::OpenRules(from_settings) => {
+                // Changes not saved yet (editor opened from the form, then
+                // again from Settings): they are kept, not read again.
+                if let Some(ed) = self.rules_editor.as_mut().filter(|ed| ed.dirty()) {
+                    ed.from_settings = from_settings;
+                    return Task::none();
+                }
+                let dir = self.path.clone();
+                self.rules_editor = Some(RulesEditor {
+                    from_settings,
+                    dir: dir.clone(),
+                    ..RulesEditor::default()
+                });
+                Task::perform(
+                    background({
+                        let dir = dir.clone();
+                        move || rules_draft::read(&dir)
+                    }),
+                    move |r| {
+                        Message::RulesLoaded(
+                            dir.clone(),
+                            r.unwrap_or_else(|| Err("read interrupted".to_string())),
+                        )
+                    },
+                )
+            }
+            Message::RulesLoaded(dir, result) => {
+                if let Some(ed) = self
+                    .rules_editor
+                    .as_mut()
+                    .filter(|ed| format::same_path(&ed.dir, &dir))
+                {
+                    ed.loaded = true;
+                    match result {
+                        Ok(Some(text)) => {
+                            let d = Draft::from_text(&text);
+                            ed.original = Some(text);
+                            ed.saved = Some(d.clone());
+                            ed.draft = Some(d);
+                            ed.recheck();
+                            // A wrong pattern: its field in sight.
+                            ed.advanced = ed.problem.as_ref().is_some_and(|p| {
+                                rules_draft::ADVANCED_KEYS.contains(&p.key.as_str())
+                            });
+                        }
+                        Ok(None) => {}
+                        Err(e) => ed.error = Some(e),
+                    }
+                }
+                Task::none()
+            }
+            Message::RulesStartNew => {
+                if let Some(ed) = self.rules_editor.as_mut() {
+                    ed.draft = Some(Draft::new_file());
+                    ed.recheck();
+                }
+                Task::none()
+            }
+            Message::RulesEdit(field) => {
+                if let Some(ed) = self.rules_editor.as_mut()
+                    && let Some(d) = ed.draft.as_mut()
+                {
+                    d.apply(field);
+                    ed.recheck();
+                }
+                Task::none()
+            }
+            Message::RulesToggleAdvanced => {
+                if let Some(ed) = self.rules_editor.as_mut() {
+                    ed.advanced = !ed.advanced;
+                }
+                Task::none()
+            }
+            Message::RulesRevert => {
+                if let Some(ed) = self.rules_editor.as_mut() {
+                    ed.draft = ed.saved.clone();
+                    ed.error = None;
+                    ed.recheck();
+                }
+                Task::none()
+            }
+            Message::SaveRules => {
+                let Some(ed) = self.rules_editor.as_mut() else {
+                    return Task::none();
+                };
+                let Some(d) = ed
+                    .draft
+                    .as_ref()
+                    .filter(|_| ed.problem.is_none() && !ed.saving)
+                else {
+                    return Task::none();
+                };
+                // Written on this click only (no write in the background),
+                // over the file as it was read (else refused).
+                let text = rules_draft::write(ed.base(), d);
+                let written = d.clone();
+                let expected = ed.original.clone();
+                ed.saving = true;
+                ed.error = None;
+                let dir = ed.dir.clone();
+                Task::perform(
+                    background({
+                        let dir = dir.clone();
+                        move || {
+                            rules_draft::save(&dir, expected.as_deref(), &text)
+                                .map(|()| (text, written))
+                        }
+                    }),
+                    move |r| {
+                        Message::RulesSaved(
+                            dir.clone(),
+                            r.unwrap_or_else(|| Err("write interrupted".to_string())),
+                        )
+                    },
+                )
+            }
+            Message::RulesSaved(dir, result) => {
+                if let Some(ed) = self
+                    .rules_editor
+                    .as_mut()
+                    .filter(|ed| format::same_path(&ed.dir, &dir))
+                {
+                    ed.saving = false;
+                    match result {
+                        // What was typed while saving stays unsaved.
+                        Ok((text, written)) => {
+                            ed.original = Some(text);
+                            ed.saved = Some(written);
+                            ed.saved_once = true;
+                            ed.recheck();
+                        }
+                        Err(e) => ed.error = Some(e),
+                    }
+                }
+                // The form checks with the new rules; the file shows as changed.
+                if format::same_path(&dir, &self.path) {
+                    self.refresh_changes()
+                } else {
+                    Task::none()
+                }
+            }
+            Message::CloseRules => {
+                if let Some(ed) = self.rules_editor.as_mut()
+                    && ed.dirty()
+                {
+                    ed.confirm_leave = true;
+                    return Task::none();
+                }
+                self.rules_editor = None;
+                Task::none()
+            }
+            Message::RulesLeave(leave) => {
+                if leave {
+                    // The screen or window asked for while the question was up.
+                    let then = self.rules_editor.take().and_then(|ed| ed.then);
+                    if let Some(m) = then {
+                        return self.update(*m);
+                    }
+                } else if let Some(ed) = self.rules_editor.as_mut() {
+                    ed.confirm_leave = false;
+                    ed.then = None;
+                }
+                Task::none()
+            }
+            Message::TabPressed => {
+                // Only on the commit form, with something to add.
+                if self.changes_open
+                    && !self.settings_open
+                    && !self.rules_shown()
+                    && self.completion.is_some()
+                {
+                    operation::is_focused(Id::new(COMMIT_ID)).map(Message::CompleteSubject)
+                } else {
+                    Task::none()
+                }
+            }
+            Message::CompleteSubject(focused) => {
+                let Some(rest) = self.completion.clone().filter(|_| focused) else {
+                    return Task::none();
+                };
+                self.commit_subject.push_str(&rest);
+                self.subject_focused = true;
+                self.recheck();
+                operation::move_cursor_to_end(Id::new(COMMIT_ID))
+            }
+            Message::MousePressed => {
+                if self.subject_focused {
+                    operation::is_focused(Id::new(COMMIT_ID)).map(Message::SubjectFocus)
+                } else {
+                    Task::none()
+                }
+            }
+            Message::SubjectFocus(focused) => {
+                self.subject_focused = focused;
                 Task::none()
             }
             Message::ToggleAmend => {
@@ -2288,6 +2672,7 @@ impl App {
                     self.commit_subject = subject;
                     self.commit_body = text_editor::Content::with_text(&body);
                 }
+                self.recheck();
                 Task::none()
             }
             Message::DismissChangesError => {
@@ -2323,6 +2708,8 @@ impl App {
                     self.commit_body = text_editor::Content::new();
                     self.draft_before_amend = None;
                     self.amend = false;
+                    self.prefilled_for = None;
+                    self.violations.clear();
                     Task::batch([self.refresh_changes(), self.reload(), self.arm_notice()])
                 }
                 // During a merge, staging may resolve a conflict: the merge
@@ -2850,6 +3237,7 @@ impl App {
             window: self.window_size,
             maximized: self.window_maximized,
             projects: self.projects.clone(),
+            commit_enforcement: self.commit_enforcement.clone(),
         }
     }
 
@@ -2951,6 +3339,114 @@ impl App {
         !ch.busy_state
             && !self.commit_subject.trim().is_empty()
             && (!ch.staged.is_empty() || self.amend)
+            && !(self.commit_level() == Level::Error && !self.violations.is_empty())
+    }
+
+    /// Enforcement chosen on this computer for the open project.
+    pub fn local_enforcement(&self) -> Option<Level> {
+        settings::enforcement_for(&self.commit_enforcement, &self.path)
+    }
+
+    /// What the rules do now: no file or an invalid one checks nothing.
+    pub fn commit_level(&self) -> Level {
+        match self.changes.as_ref().map(|c| &c.rules) {
+            Some(commit_rules::Loaded::Rules(r)) => {
+                self.local_enforcement().unwrap_or(r.enforcement)
+            }
+            _ => Level::Off,
+        }
+    }
+
+    /// Checks the message against the rules again (after any change of the
+    /// message, of the rules or of their enforcement).
+    fn recheck(&mut self) {
+        let on = self.commit_level() != Level::Off;
+        let ch = self.changes.as_ref();
+        self.violations = match ch.and_then(|c| c.rules.rules()) {
+            Some(r) if on => commit_rules::check(r, &self.commit_subject, &self.commit_body.text()),
+            _ => Vec::new(),
+        };
+        self.completion = ch
+            .and_then(|c| c.rules.rules())
+            .filter(|_| on && !self.amend)
+            .and_then(|r| commit_rules::completion(r, &self.commit_subject));
+    }
+
+    /// `message` takes the user away from the rules editor: another screen
+    /// of the top bar or a shortcut, the window closing, or Settings closed
+    /// by its gear when the editor was opened from it.
+    fn leaves_rules(&self, message: &Message) -> bool {
+        match message {
+            Message::SelectCommit(_)
+            | Message::OpenConflicts
+            | Message::OpenPr
+            | Message::OpenChanges
+            | Message::ToggleChanges
+            | Message::CloseChanges
+            | Message::OpenProjects
+            | Message::OpenProject(_)
+            | Message::OpenSearch
+            | Message::CloseRequested(_) => true,
+            Message::CloseSettings => self.rules_editor.as_ref().is_some_and(|r| r.from_settings),
+            // To the graph, unless Settings is up (it keeps its screen).
+            Message::ToggleSidebar => !self.settings_open,
+            _ => false,
+        }
+    }
+
+    /// The rules editor is the screen shown (opened from the form, it gives
+    /// way to Settings opened over it).
+    pub fn rules_shown(&self) -> bool {
+        self.rules_editor
+            .as_ref()
+            .is_some_and(|r| r.from_settings || !self.settings_open)
+    }
+
+    /// Fills an empty description with the template of the rules, once per
+    /// branch (and again after each commit).
+    fn prefill(&mut self) {
+        let Some(ch) = self.changes.as_ref() else {
+            return;
+        };
+        let Some(rules) = ch.rules.rules() else {
+            return;
+        };
+        let branch = ch.branch.clone();
+        let body = self.commit_body.text();
+        // The text put for another branch, untouched: it follows the branch.
+        let stale = self
+            .prefilled_for
+            .as_ref()
+            .is_some_and(|(b, text)| *b != branch && body.trim() == text.trim());
+        let empty = body.trim().is_empty() || stale;
+        let done = self
+            .prefilled_for
+            .as_ref()
+            .is_some_and(|(b, _)| *b == branch);
+        if self.amend
+            || !self.commit_subject.trim().is_empty()
+            || !empty
+            || self.commit_level() == Level::Off
+            || done
+        {
+            return;
+        }
+        let text = commit_rules::prefill(rules, branch.as_deref()).unwrap_or_default();
+        if stale || !text.is_empty() {
+            self.commit_body = text_editor::Content::with_text(&text);
+            // Cursor at the start: what is typed there goes above the ticket.
+            self.commit_body.perform(text_editor::Action::Move(
+                text_editor::Motion::DocumentStart,
+            ));
+            self.prefilled_for = Some((branch, text));
+        }
+    }
+
+    /// The description is still the text the rules pre-filled.
+    fn prefill_untouched(&self) -> bool {
+        self.prefilled_for.as_ref().is_some_and(|(_, text)| {
+            !text.is_empty() && self.commit_body.text().trim() == text.trim()
+        })
     }
 
     /// Starts the timer that closes a success notice (errors and links stay).
@@ -3238,6 +3734,10 @@ impl App {
         self.commit_body = text_editor::Content::new();
         self.draft_before_amend = None;
         self.amend = false;
+        self.violations.clear();
+        self.completion = None;
+        self.rules_editor = None;
+        self.prefilled_for = None;
         self.pr_open = false;
         self.pr_title.clear();
         self.pr_body = text_editor::Content::new();

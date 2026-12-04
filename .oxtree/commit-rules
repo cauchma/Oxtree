@@ -1,0 +1,21 @@
+# Commit message rules of Oxtree, read by Oxtree's Modifications screen.
+# Format: key = value, one per line; "#" starts a comment line.
+# Conventions: .claude/rules/git.md.
+
+# error (blocks the commit) | warning (shows, allows) | off
+enforcement = error
+
+# Subject: type(scope): subject
+conventional = true
+types = feat, fix, refactor, test, docs, chore, build
+subject_max = 72
+subject_no_period = true
+
+# Description
+body_line_max = 100
+
+# Last line: Refs T-042 (the ticket comes from the branch worktree-T-042)
+trailer_pattern = ^Refs T-\d+$
+ticket_from_branch = ^worktree-(T-\d+)$
+# Pre-filled on the first line of the description ("\n" is a line break).
+template = Refs {ticket}

@@ -9,6 +9,7 @@ use iced::widget::{button, checkbox, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Fill, Padding};
 
 use crate::app::{App, ConflictsView, DiffLayout, LoadState, Message};
+use crate::commit_rules::{Level, Loaded};
 use crate::i18n::{self, Lang};
 use crate::settings;
 use crate::sizes::Sizes;
@@ -17,10 +18,10 @@ use crate::ui::icons::{Icon, icon};
 use crate::ui::{back_bar_to, back_button_hint, hline, text_button, theme_item, tip};
 
 /// Widest the card gets (px); narrower windows get the window.
-const CARD_MAX_W: f32 = 720.0;
+pub(super) const CARD_MAX_W: f32 = 720.0;
 /// Inset of every row and section title: the clickable rows (buttons whose
 /// hover fills it) and the plain rows share the same edges.
-const ROW_PAD: Padding = Padding {
+pub(super) const ROW_PAD: Padding = Padding {
     top: 12.0,
     right: 8.0,
     bottom: 12.0,
@@ -28,10 +29,13 @@ const ROW_PAD: Padding = Padding {
 };
 /// Control column, right-aligned: every control ends on the same edge and
 /// every caption wraps at the same width.
-const CONTROL_W: f32 = 260.0;
+pub(super) const CONTROL_W: f32 = 260.0;
 
 pub(crate) fn view(app: &App) -> Element<'_, Message> {
     let mut card = column![appearance(app), display(app)].spacing(32);
+    if let Some(p) = project(app) {
+        card = card.push(p);
+    }
     // EDITOR / ÉDITEUR (T-012): its section goes here, between DISPLAY and
     // ABOUT, built like the others (`section` + `setting`).
     card = card.push(about());
@@ -115,13 +119,21 @@ fn save_error(e: &str) -> Element<'_, Message> {
 /// A titled group of settings: the title as in the sidebar (11 px capitals,
 /// semibold, muted) on the rows' left edge, then the rows, a hairline
 /// between two.
-fn section<'a>(
+pub(super) fn section<'a>(
     en: &'static str,
     fr: &'static str,
     rows: Vec<Element<'a, Message>>,
 ) -> Element<'a, Message> {
+    titled_section(i18n::tr(en, fr).to_string(), rows)
+}
+
+/// `section` with a title built at run time (the project's name).
+pub(super) fn titled_section<'a>(
+    title: String,
+    rows: Vec<Element<'a, Message>>,
+) -> Element<'a, Message> {
     let title = container(
-        text(i18n::tr(en, fr).to_uppercase())
+        text(title.to_uppercase())
             .size(11)
             .font(theme::SANS_SEMIBOLD)
             .color(theme::p().text_muted)
@@ -139,7 +151,7 @@ fn section<'a>(
 }
 
 /// The control of a row, in the right-aligned control column.
-fn control<'a>(c: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+pub(super) fn control<'a>(c: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     container(c)
         .width(CONTROL_W)
         .align_x(Horizontal::Right)
@@ -186,7 +198,7 @@ fn setting<'a>(
 
 /// An on / off setting: the whole row is clickable, the box on the right;
 /// both send `msg`, as its in-context twin.
-fn switch<'a>(
+pub(super) fn switch<'a>(
     label: &'a str,
     shortcut: Option<&'a str>,
     help: &'a str,
@@ -225,11 +237,15 @@ fn segment<'a>(label: &'a str, active: bool, msg: Message) -> Element<'a, Messag
         .into()
 }
 
-/// Two-choice control: `(label, active, message)` for each side.
-fn segments<'a>(a: (&'a str, bool, Message), b: (&'a str, bool, Message)) -> Element<'a, Message> {
-    row![segment(a.0, a.1, a.2), segment(b.0, b.1, b.2)]
-        .spacing(4)
-        .into()
+/// Control of a few choices: `(label, active, message)` for each.
+pub(super) fn segments<'a>(
+    choices: impl IntoIterator<Item = (&'a str, bool, Message)>,
+) -> Element<'a, Message> {
+    let mut line = row![].spacing(4);
+    for (label, active, msg) in choices {
+        line = line.push(segment(label, active, msg));
+    }
+    line.into()
 }
 
 fn appearance(app: &App) -> Element<'_, Message> {
@@ -257,10 +273,10 @@ fn appearance(app: &App) -> Element<'_, Message> {
             setting(
                 i18n::tr("Language", "Langue"),
                 i18n::tr("Language of the interface.", "Langue de l'interface."),
-                segments(
+                segments([
                     ("English", app.lang == Lang::En, Message::SetLang(Lang::En)),
                     ("Français", app.lang == Lang::Fr, Message::SetLang(Lang::Fr)),
-                ),
+                ]),
             ),
         ],
     )
@@ -351,7 +367,7 @@ fn display(app: &App) -> Element<'_, Message> {
                     "Changes: full paths, or files grouped by folder.",
                     "Modifications\u{a0}: chemins complets, ou fichiers rangés par dossier.",
                 ),
-                segments(
+                segments([
                     (
                         i18n::tr("List", "Liste"),
                         !tree,
@@ -362,7 +378,7 @@ fn display(app: &App) -> Element<'_, Message> {
                         tree,
                         Message::SetChangesTree(true),
                     ),
-                ),
+                ]),
             ),
             setting(
                 "Diff",
@@ -370,7 +386,7 @@ fn display(app: &App) -> Element<'_, Message> {
                     "Full-window diff: lines stacked, or old and new side by side.",
                     "Diff plein écran\u{a0}: lignes l'une sous l'autre, ou ancien et nouveau côte à côte.",
                 ),
-                segments(
+                segments([
                     (
                         i18n::tr("Unified", "Unifié"),
                         !split,
@@ -381,7 +397,7 @@ fn display(app: &App) -> Element<'_, Message> {
                         split,
                         Message::SetDiffLayout(DiffLayout::Split),
                     ),
-                ),
+                ]),
             ),
             setting(
                 i18n::tr("Merge conflicts", "Conflits de fusion"),
@@ -389,7 +405,7 @@ fn display(app: &App) -> Element<'_, Message> {
                     "One card per conflict, or the whole file (ours, result, theirs).",
                     "Un bloc par conflit, ou le fichier entier (ma version, résultat, leur version).",
                 ),
-                segments(
+                segments([
                     (
                         i18n::tr("Blocks", "Blocs"),
                         !columns,
@@ -400,7 +416,7 @@ fn display(app: &App) -> Element<'_, Message> {
                         columns,
                         Message::SetConflictsView(ConflictsView::Columns),
                     ),
-                ),
+                ]),
             ),
             setting(
                 i18n::tr("Panel and column sizes", "Taille des volets et colonnes"),
@@ -412,6 +428,84 @@ fn display(app: &App) -> Element<'_, Message> {
             ),
         ],
     )
+}
+
+/// PROJECT / PROJET: the commit message rules of the open project (T-017):
+/// what applies, and the way to the rules editor (also for a project
+/// without rules, to add some).
+fn project(app: &App) -> Option<Element<'_, Message>> {
+    if !matches!(app.state, LoadState::Ready(_)) {
+        return None;
+    }
+    // The labels of the editor's choices.
+    let level_name = |l: Level| match l {
+        Level::Error => i18n::tr("Block", "Bloquer"),
+        Level::Warning => i18n::tr("Warn", "Avertir"),
+        Level::Off => i18n::tr("Turn off", "Désactiver"),
+    };
+    let (help, help_color, action) = match &app.changes.as_ref()?.rules {
+        Loaded::Absent => (
+            i18n::tr("No rules for this project.", "Aucune règle pour ce projet.").to_string(),
+            theme::p().text_muted,
+            i18n::tr("Add", "Ajouter"),
+        ),
+        Loaded::Rules(r) => {
+            let mut help = if i18n::is_fr() {
+                format!("Équipe\u{a0}: {}", level_name(r.enforcement))
+            } else {
+                format!("Team: {}", level_name(r.enforcement))
+            };
+            if let Some(l) = app.local_enforcement().filter(|l| *l != r.enforcement) {
+                help = if i18n::is_fr() {
+                    format!("{help} · Cet ordinateur\u{a0}: {}", level_name(l))
+                } else {
+                    format!("{help} · This computer: {}", level_name(l))
+                };
+            }
+            (help, theme::p().text_muted, i18n::tr("Edit", "Modifier"))
+        }
+        Loaded::Invalid(e) => (
+            format!(
+                "{e}. {}",
+                i18n::tr(
+                    "Rules are off until it is fixed.",
+                    "Règles désactivées en attendant."
+                )
+            ),
+            theme::p().error_text,
+            i18n::tr("Fix", "Corriger"),
+        ),
+    };
+    let name = app
+        .path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let title = format!("{} · {name}", i18n::tr("Project", "Projet"));
+    let row = container(
+        row![
+            column![
+                text(i18n::tr(
+                    "Commit message rules",
+                    "Règles des messages de commit"
+                ))
+                .size(13),
+                text(help).size(12).color(help_color),
+            ]
+            .spacing(4)
+            .width(Fill),
+            control(text_button(
+                action,
+                theme::CONTROL_M,
+                Some(Message::OpenRules(true)),
+            )),
+        ]
+        .spacing(24)
+        .align_y(Alignment::Center),
+    )
+    .width(Fill)
+    .padding(ROW_PAD);
+    Some(titled_section(title, vec![row.into()]))
 }
 
 fn about<'a>() -> Element<'a, Message> {
