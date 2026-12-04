@@ -185,12 +185,14 @@ impl App {
                 Task::none()
             }
             EditorMsg::Overwrite(file) => {
-                self.editor.conflict_changed = None;
                 let dir = self.path.clone();
-                if let Some(m) = self.merge.as_mut()
-                    && let Err(e) = m.overwrite_file(&dir, file)
-                {
-                    self.merge_error = Some(e.to_string());
+                if let Some(m) = self.merge.as_mut() {
+                    match m.overwrite_file(&dir, file) {
+                        // The banner goes only once the file is written: a
+                        // refusal (conflicts left) keeps it in sight.
+                        Ok(()) => self.editor.conflict_changed = None,
+                        Err(e) => self.merge_error = Some(e.to_string()),
+                    }
                 }
                 Task::none()
             }
