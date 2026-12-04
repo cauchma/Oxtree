@@ -229,15 +229,13 @@ pub fn view(app: &App) -> Element<'_, Message> {
         LoadState::Ready(_) if app.pr_open => pr::view(app),
         LoadState::Ready(_) if app.changes_open => changes::view(app),
         LoadState::Ready(loaded) if app.conflicts_open && app.merge.is_some() => {
-            let mut screen = column![
-                conflicts::top_bar(loaded, app.conflicts_from_changes),
-                hline()
-            ];
             // An editor that did not start, as on the other screens.
-            if let Some(n) = remote_notice(app) {
-                screen = screen.push(n).push(hline());
-            }
-            let screen = screen.push(conflicts::view(app));
+            let screen = column![
+                conflicts::top_bar(loaded, app.conflicts_from_changes),
+                hline(),
+                notice_slot(app),
+                conflicts::view(app),
+            ];
             // The confirmation veil covers the whole window, top bar included.
             let screen: Element<'_, Message> = match conflicts::confirmation_overlay(app) {
                 Some(overlay) => stack![screen, overlay].into(),
@@ -251,16 +249,15 @@ pub fn view(app: &App) -> Element<'_, Message> {
                 .style(theme::app_bg);
             return stack![screen, Space::new()].into();
         }
-        LoadState::Ready(loaded) => match conflicts::merge_banner(app) {
-            Some(banner) => column![banner, main_screen(app, loaded)].into(),
-            None => main_screen(app, loaded),
-        },
+        // The banner keeps its slot (empty without a merge): the graph below
+        // keeps its state (scrolling) when it comes and goes.
+        LoadState::Ready(loaded) => column![
+            conflicts::merge_banner(app).unwrap_or_else(|| Space::new().into()),
+            main_screen(app, loaded),
+        ]
+        .into(),
     };
-    let mut screen = column![top_bar(app), hline()];
-    if let Some(n) = remote_notice(app) {
-        screen = screen.push(n).push(hline());
-    }
-    let screen = container(screen.push(body))
+    let screen = container(column![top_bar(app), hline(), notice_slot(app), body])
         .width(Fill)
         .height(Fill)
         .style(theme::app_bg);
@@ -363,6 +360,23 @@ pub(crate) fn tip<'a>(
     label: impl text::IntoFragment<'a>,
 ) -> Element<'a, Message> {
     tip_at(content, label, tooltip::Position::Bottom, 0.0)
+}
+
+/// `tip` shown only after a pause on the element: a hint on a row hovered
+/// in passing (the sidebar's branches) must not flash at every move.
+pub(crate) fn tip_slow<'a>(
+    content: impl Into<Element<'a, Message>>,
+    label: impl text::IntoFragment<'a>,
+) -> Element<'a, Message> {
+    tooltip(
+        content,
+        container(text(label).size(12))
+            .padding(Padding::from([4.0, 8.0]))
+            .style(theme::tooltip_box),
+        tooltip::Position::Bottom,
+    )
+    .delay(std::time::Duration::from_millis(700))
+    .into()
 }
 
 /// `tip` above the element, for the status bar: below it there is no room,
@@ -1595,6 +1609,17 @@ pub fn conflict_offset(file: &crate::merge::ConflictFile, n: usize) -> f32 {
 /// Result of the last remote operation or commit: a headline, the end of
 /// git's output in small print, and the next useful action. Fixed height
 /// (`notice_height`): long lines are cut, never wrapped.
+/// The notice and its line, or nothing: always one child of the screen's
+/// column, so that the screen below keeps its index there and its state
+/// (iced matches children by position; an inserted notice reset the graph's
+/// scrolling each time it came and went).
+fn notice_slot(app: &App) -> Element<'_, Message> {
+    match remote_notice(app) {
+        Some(n) => column![n, hline()].into(),
+        None => Space::new().into(),
+    }
+}
+
 fn remote_notice(app: &App) -> Option<Element<'_, Message>> {
     let (ok, msg) = app.remote_notice.as_ref()?;
     let (headline, detail) = notice_parts(msg);

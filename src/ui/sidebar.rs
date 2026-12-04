@@ -13,7 +13,7 @@ use crate::i18n;
 use crate::repo::{RefInfo, RefKind};
 use crate::theme;
 use crate::ui::icons::{Icon, icon};
-use crate::ui::{flat_icon_button, label_w, text_button, tip};
+use crate::ui::{flat_icon_button, label_w, text_button, tip, tip_slow};
 
 /// Marker column (dot, tag, stash): names start on one vertical line.
 fn marker_box<'a>(marker: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
@@ -156,10 +156,24 @@ fn ref_item<'a>(
         .color(name_color)
         .wrapping(Wrapping::None)
         .into();
-    let name = if cut {
-        tip(name, r.name.as_str())
-    } else {
-        name
+    // How to switch, on a pause over the name (with the full name when it
+    // is cut): the double-click is otherwise invisible.
+    let hint = match r.kind {
+        RefKind::Local if !r.is_head => Some(i18n::tr(
+            "Double-click to switch to this branch",
+            "Double-clic\u{a0}: basculer sur cette branche",
+        )),
+        RefKind::Remote => Some(i18n::tr(
+            "Double-click to switch (creates the local branch if needed)",
+            "Double-clic\u{a0}: basculer (crée la branche locale au besoin)",
+        )),
+        _ => None,
+    };
+    let name = match (cut, hint) {
+        (true, Some(h)) => tip_slow(name, format!("{}\n{h}", r.name)),
+        (true, None) => tip(name, r.name.as_str()),
+        (false, Some(h)) => tip_slow(name, h),
+        (false, None) => name,
     };
     let mut item = row![marker_box(marker), container(name).width(Fill).clip(true)]
         .spacing(8)
