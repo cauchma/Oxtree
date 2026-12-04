@@ -354,20 +354,19 @@ pub fn load(path: &Path) -> Result<RepoData, RepoError> {
             remote: r.remote,
         });
     }
+    // By name, the checked-out branch in its place (not first): a switch
+    // does not reorder the sidebar.
     refs.sort_by(|a, b| {
         let rank = |r: &RefInfo| match r.kind {
             RefKind::Local => 0,
             RefKind::Remote => 1,
             RefKind::Tag => 2,
         };
-        rank(a)
-            .cmp(&rank(b))
-            .then_with(|| b.is_head.cmp(&a.is_head))
-            .then_with(|| match a.kind {
-                // Newest tags first.
-                RefKind::Tag => commits[b.target].time.cmp(&commits[a.target].time),
-                _ => a.name.cmp(&b.name),
-            })
+        rank(a).cmp(&rank(b)).then_with(|| match a.kind {
+            // Newest tags first.
+            RefKind::Tag => commits[b.target].time.cmp(&commits[a.target].time),
+            _ => a.name.cmp(&b.name),
+        })
     });
     let mut refs_by_commit: HashMap<usize, Vec<usize>> = HashMap::new();
     for (i, r) in refs.iter().enumerate() {
@@ -843,6 +842,30 @@ mod tests {
 mod upstream_tests {
     use super::testutil::TempRepo;
     use super::*;
+
+    #[test]
+    fn local_branches_stay_in_name_order() {
+        let mut t = TempRepo::new("order");
+        let a = t.commit(Some("refs/heads/main"), "a", &[], &[("a", "a")]);
+        t.repo
+            .reference("refs/heads/feat", a, true, "test")
+            .expect("feat");
+        t.repo
+            .reference("refs/heads/zeta", a, true, "test")
+            .expect("zeta");
+        let names = |head: &str| {
+            t.repo.set_head(head).expect("head");
+            let data = load(&t.dir).expect("load");
+            data.refs
+                .iter()
+                .filter(|r| r.kind == RefKind::Local)
+                .map(|r| r.name.clone())
+                .collect::<Vec<_>>()
+        };
+        // The checked-out branch is not moved first: a switch keeps the order.
+        assert_eq!(names("refs/heads/main"), ["feat", "main", "zeta"]);
+        assert_eq!(names("refs/heads/zeta"), ["feat", "main", "zeta"]);
+    }
 
     #[test]
     fn upstream_ahead_behind() {
