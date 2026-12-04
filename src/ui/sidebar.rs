@@ -7,6 +7,7 @@ use iced::widget::{
 use iced::{Alignment, Element, Fill, Padding};
 
 use crate::app::{App, BranchConfirm, BranchTarget, Loaded, Message, SwitchAsk};
+use crate::branch::SwitchTarget;
 use crate::format;
 use crate::format::plural;
 use crate::i18n;
@@ -158,17 +159,35 @@ fn ref_item<'a>(
         .into();
     // How to switch, on a pause over the name (with the full name when it
     // is cut): the double-click is otherwise invisible.
-    let hint = match r.kind {
-        RefKind::Local if !r.is_head => Some(i18n::tr(
-            "Double-click to switch to this branch",
-            "Double-clic\u{a0}: basculer sur cette branche",
-        )),
-        RefKind::Remote => Some(i18n::tr(
-            "Double-click to switch (creates the local branch if needed)",
-            "Double-clic\u{a0}: basculer (crée la branche locale au besoin)",
-        )),
-        _ => None,
-    };
+    // Only where the double-click does something (not the current branch,
+    // nor a remote branch of no known remote or whose branch is current).
+    let hint =
+        match r.kind {
+            RefKind::Local if !r.is_head => Some(
+                i18n::tr(
+                    "Double-click to switch to this branch",
+                    "Double-clic\u{a0}: basculer sur cette branche",
+                )
+                .to_string(),
+            ),
+            RefKind::Remote => app.switch_plan(index).filter(|p| !p.current).map(|p| {
+                match (p.target, i18n::is_fr()) {
+                    (SwitchTarget::Track { local, .. }, true) => {
+                        format!("Double-clic\u{a0}: créer {local} et basculer dessus")
+                    }
+                    (SwitchTarget::Track { local, .. }, false) => {
+                        format!("Double-click to create {local} and switch to it")
+                    }
+                    (SwitchTarget::Local { name }, true) => {
+                        format!("Double-clic\u{a0}: basculer sur {name}")
+                    }
+                    (SwitchTarget::Local { name }, false) => {
+                        format!("Double-click to switch to {name}")
+                    }
+                }
+            }),
+            RefKind::Local | RefKind::Tag => None,
+        };
     let name = match (cut, hint) {
         (true, Some(h)) => tip_slow(name, format!("{}\n{h}", r.name)),
         (true, None) => tip(name, r.name.as_str()),

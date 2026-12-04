@@ -846,6 +846,11 @@ fn commit_form(app: &App) -> Element<'_, Message> {
             "Merge or rebase in progress: finish it first.",
             "Fusion ou rebase en cours\u{a0}: terminez-le d'abord.",
         )
+    } else if app.switching {
+        i18n::tr(
+            "Switching branches: wait for it to finish.",
+            "Bascule de branche en cours\u{a0}: attendez la fin.",
+        )
     } else if app.commit_subject.trim().is_empty() {
         i18n::tr(
             "Enter a commit message to continue.",

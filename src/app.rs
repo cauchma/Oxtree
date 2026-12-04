@@ -472,6 +472,9 @@ pub struct App {
     pub notice_action: Option<NoticeAction>,
     /// Identifies the current notice (a late timer must not close a newer one).
     pub notice_id: u64,
+    /// What runs, shown in place of the notice until its result replaces it
+    /// ("Switching to x…"): with the `notice_id` it was set for.
+    pub notice_wait: Option<(u64, String)>,
     /// Sidebar ref row under the cursor (index into `refs`): it shows its ✕.
     pub ref_row_hover: Option<usize>,
     /// Branch whose deletion awaits a confirmation (inline, under its row).
@@ -505,6 +508,10 @@ pub enum NoticeAction {
     },
     /// The file did not open with the chosen editor: "Open Settings".
     EditorSettings,
+    /// Commits left on no branch by a switch: "Copy hash".
+    CopyHash(String),
+    /// A success notice kept for its detail (git's warning): "Copy message".
+    CopyMessage,
     /// After a switch: back to the branch checked out before.
     SwitchBack(String),
     /// A switch refused because of local changes: "Open Changes".
@@ -1063,6 +1070,7 @@ impl App {
             pr_branch: String::new(),
             notice_action: None,
             notice_id: 0,
+            notice_wait: None,
             ref_row_hover: None,
             branch_confirm: None,
             branch_busy: false,
@@ -1926,7 +1934,12 @@ impl App {
                     _ => op,
                 };
                 self.remote_busy = Some(op);
-                self.hold_notice();
+                self.hold_notice(match (op, i18n::is_fr()) {
+                    (RemoteOp::PullRequest, true) => "Création de la pull request…".into(),
+                    (RemoteOp::PullRequest, false) => "Creating the pull request…".into(),
+                    (_, true) => format!("{} en cours…", op.label()),
+                    (_, false) => format!("{} in progress…", op.label()),
+                });
                 let path = self.path.clone();
                 let pr = (
                     self.pr_title.trim().to_string(),
@@ -3515,13 +3528,27 @@ impl App {
     }
 
     /// Starts the timer that closes a success notice (errors and links stay).
-    /// An operation starts whose result replaces the notice: the notice
-    /// stays where it is until then, without its action (nothing to start
-    /// from it meanwhile) and without its timer. Hidden then shown again, it
-    /// moved the whole screen up and down.
-    fn hold_notice(&mut self) {
+    /// An operation starts whose result replaces the notice: a notice shown
+    /// keeps its place (and height) until then, saying what runs (`label`)
+    /// instead of an old result, without its action or timer. Hidden then
+    /// shown again, it moved the whole screen up and down.
+    fn hold_notice(&mut self, label: String) {
         self.notice_action = None;
         self.notice_id += 1;
+        self.notice_wait = self
+            .remote_notice
+            .is_some()
+            .then_some((self.notice_id, label));
+    }
+
+    /// The text of a held notice while its operation runs (see
+    /// `hold_notice`); a newer notice or the end of the operation ends it.
+    pub fn notice_waiting(&self) -> Option<&str> {
+        let busy = self.branch_busy || self.remote_busy.is_some();
+        self.notice_wait
+            .as_ref()
+            .filter(|(id, _)| busy && *id == self.notice_id)
+            .map(|(_, label)| label.as_str())
     }
 
     fn arm_notice(&mut self) -> Task<Message> {

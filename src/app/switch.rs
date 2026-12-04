@@ -523,7 +523,11 @@ impl App {
         self.branch_busy = true;
         self.switching = true;
         self.switch_name = Some(target.local().to_string());
-        self.hold_notice();
+        self.hold_notice(if i18n::is_fr() {
+            format!("Bascule sur {}…", target.local())
+        } else {
+            format!("Switching to {}…", target.local())
+        });
         let path = self.path.clone();
         let asked = path.clone();
         let name = target.local().to_string();
@@ -585,8 +589,9 @@ impl App {
                 }
                 // git's warning or the hash of the commits left behind: the
                 // only trace, the notice stays until closed.
-                let keep = s.warning.is_some() || self.switch_orphans.is_some();
-                if let Some(hash) = self.switch_orphans.take() {
+                let orphans = self.switch_orphans.take();
+                let keep = s.warning.is_some() || orphans.is_some();
+                if let Some(hash) = &orphans {
                     text.push('\n');
                     text.push_str(&if i18n::is_fr() {
                         format!("{hash} n'est plus sur aucune branche")
@@ -595,7 +600,13 @@ impl App {
                     });
                 }
                 self.remote_notice = Some((true, text));
-                self.notice_action = prev.filter(|p| p != name).map(NoticeAction::SwitchBack);
+                // One action: back (none when leaving a detached HEAD), else
+                // what to keep of the notice.
+                self.notice_action = prev
+                    .filter(|p| p != name)
+                    .map(NoticeAction::SwitchBack)
+                    .or_else(|| orphans.map(NoticeAction::CopyHash))
+                    .or_else(|| s.warning.as_ref().map(|_| NoticeAction::CopyMessage));
                 let expire = if keep {
                     // A new notice: an older timer must not close it.
                     self.notice_id += 1;

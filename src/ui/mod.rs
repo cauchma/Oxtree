@@ -68,6 +68,36 @@ pub fn notice_height(app: &App) -> f32 {
 /// Notice with git's output: headline (18 px line) and two 15 px lines.
 const NOTICE_TALL_H: f32 = 64.0;
 
+/// Most lines of a notice shown on hover when it is cut (the last ones).
+const NOTICE_TIP_LINES: usize = 24;
+
+/// A held notice (`App::hold_notice`): what runs, neutral (no ✓ nor ⚠), in
+/// the room of the notice it replaces so that nothing moves.
+fn notice_waiting<'a>(app: &App, label: &'a str) -> Element<'a, Message> {
+    let bar = row![
+        text(label)
+            .size(13)
+            .line_height(theme::lh(18.0))
+            .color(theme::p().text_muted)
+            .wrapping(Wrapping::None)
+            .width(Fill),
+        tip(
+            flat_icon_button("✕", theme::CONTROL_S, Some(Message::DismissRemote)),
+            i18n::tr("Close (Esc)", "Fermer (Échap)"),
+        ),
+    ]
+    .spacing(8)
+    .height(Fill)
+    .align_y(Alignment::Center);
+    container(bar)
+        .padding(Padding::from([0.0, theme::PAD_X]))
+        .height(notice_height(app))
+        .width(Fill)
+        .clip(true)
+        .style(theme::filled(theme::p().panel_bg))
+        .into()
+}
+
 /// Headline and the last two lines of detail of a notice message.
 fn notice_parts(msg: &str) -> (&str, Vec<&str>) {
     let mut lines = msg.lines().filter(|l| !l.trim().is_empty());
@@ -994,7 +1024,8 @@ fn top_bar(app: &App) -> Element<'_, Message> {
 
 /// Actions on the highlighted branch, after the text of its bar: "Switch"
 /// (hidden for the current branch and tags; disabled, with the reason on
-/// hover, when it cannot start now). Room for more to its right.
+/// hover, when it cannot start now; a question is brought into sight by
+/// `ask_switch`). Room for more to its right.
 /// Longest branch name shown whole in the highlight bar.
 const BANNER_NAME_CHARS: usize = 40;
 
@@ -1006,31 +1037,7 @@ fn branch_actions<'a>(
     let Some(plan) = app.switch_plan(index).filter(|p| !p.current) else {
         return bar;
     };
-    // The question opens under the row: never out of sight.
-    let row_shown = app.sidebar_open
-        && app
-            .loaded()
-            .and_then(|l| sidebar::row_y(app, l, index))
-            .is_some();
-    let blocked = if !app.sidebar_open {
-        Some(
-            i18n::tr(
-                "Show branches (Ctrl+B) to switch",
-                "Affichez les branches (Ctrl+B) pour basculer",
-            )
-            .to_string(),
-        )
-    } else if !row_shown {
-        Some(
-            i18n::tr(
-                "Clear the branch filter to switch",
-                "Videz le filtre des branches pour basculer",
-            )
-            .to_string(),
-        )
-    } else {
-        app.switch_blocked(&plan.target)
-    };
+    let blocked = app.switch_blocked(&plan.target);
     let label = if app.switch_name.as_deref() == Some(plan.target.local()) {
         i18n::tr("Switching…", "Bascule…")
     } else {
@@ -1622,7 +1629,11 @@ fn notice_slot(app: &App) -> Element<'_, Message> {
 
 fn remote_notice(app: &App) -> Option<Element<'_, Message>> {
     let (ok, msg) = app.remote_notice.as_ref()?;
+    if let Some(label) = app.notice_waiting() {
+        return Some(notice_waiting(app, label));
+    }
     let (headline, detail) = notice_parts(msg);
+    let cut = msg.lines().filter(|l| !l.trim().is_empty()).count() > 1 + detail.len();
     // Colour and a symbol: the state does not rely on colour alone.
     let (mark, color, bg) = if *ok {
         ("✓", theme::p().add, theme::p().panel_bg)
@@ -1648,6 +1659,14 @@ fn remote_notice(app: &App) -> Option<Element<'_, Message>> {
     }
     let action =
         |label: &'static str, msg: Message| text_button(label, theme::CONTROL_S, Some(msg));
+    // Lines left out (git's longer output): all of them on hover.
+    let lines: Element<'_, Message> = if cut {
+        let all: Vec<&str> = msg.lines().filter(|l| !l.trim().is_empty()).collect();
+        let shown = all[all.len().saturating_sub(NOTICE_TIP_LINES)..].join("\n");
+        tip(container(lines).width(Fill), shown)
+    } else {
+        lines.into()
+    };
     let mut bar = row![container(lines).width(Fill).clip(true)]
         .spacing(8)
         .height(Fill)
@@ -1713,6 +1732,18 @@ fn remote_notice(app: &App) -> Option<Element<'_, Message>> {
             } else {
                 button.into()
             });
+        }
+        Some(NoticeAction::CopyHash(hash)) => {
+            bar = bar.push(action(
+                i18n::tr("Copy hash", "Copier le hash"),
+                Message::CopyText(hash.clone()),
+            ));
+        }
+        Some(NoticeAction::CopyMessage) => {
+            bar = bar.push(action(
+                i18n::tr("Copy message", "Copier le message"),
+                Message::CopyText(msg.clone()),
+            ));
         }
         Some(NoticeAction::OpenChanges) => {
             bar = bar.push(action(

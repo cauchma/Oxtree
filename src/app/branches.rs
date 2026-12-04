@@ -216,7 +216,11 @@ impl App {
                 // At most the commits announced may go: checked again.
                 let (name, hash, oid, allowed) = (c.name.clone(), c.hash.clone(), c.oid, c.lost);
                 self.branch_busy = true;
-                self.hold_notice();
+                self.hold_notice(if i18n::is_fr() {
+                    format!("Suppression de {name}…")
+                } else {
+                    format!("Deleting {name}…")
+                });
                 let asked = path.clone();
                 let n = name.clone();
                 Task::perform(
@@ -241,7 +245,11 @@ impl App {
                 let (remote, branch, expected) =
                     (remote.clone(), branch.clone(), c.oid.to_string());
                 self.remote_busy = Some(RemoteOp::DeleteBranch);
-                self.hold_notice();
+                self.hold_notice(if i18n::is_fr() {
+                    format!("Suppression de {branch} sur {remote}…")
+                } else {
+                    format!("Deleting {branch} on {remote}…")
+                });
                 let (r, b) = (remote.clone(), branch.clone());
                 Task::perform(
                     background(move || remote::delete_remote_branch(&path, &r, &b, &expected)),
