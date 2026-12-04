@@ -176,6 +176,8 @@ pub struct Switched {
     pub behind: Option<usize>,
     /// Upstream short name ("origin/x"), if any.
     pub upstream: Option<String>,
+    /// Git failed once HEAD had moved: its message.
+    pub warning: Option<String>,
 }
 
 /// Why a switch did not happen. Git refuses before writing anything.
@@ -228,6 +230,8 @@ pub fn switch(workdir: &Path, target: &SwitchTarget) -> Result<Switched, SwitchE
     let mut cmd = Command::new("git");
     cmd.arg("-C")
         .arg(workdir)
+        // Paths listed as they are (not octal-quoted) in refusals.
+        .args(["-c", "core.quotePath=false"])
         .args(["switch", "--no-guess", "--no-overwrite-ignore"]);
     match target {
         SwitchTarget::Local { name } => {
@@ -250,13 +254,25 @@ pub fn switch(workdir: &Path, target: &SwitchTarget) -> Result<Switched, SwitchE
             i18n::tr("could not launch", "impossible de lancer")
         ))
     })?;
+    let mut warning = None;
     if !out.status.success() {
         let text = format!(
             "{}{}",
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         );
-        return Err(parse_switch_error(text.trim()));
+        let error = parse_switch_error(text.trim());
+        // Failed after HEAD moved (a post-checkout hook, say): switched,
+        // with git's message.
+        let moved = repo
+            .head()
+            .ok()
+            .and_then(|h| h.shorthand().ok().map(str::to_string))
+            .is_some_and(|h| h == name);
+        match error {
+            SwitchError::Other(text) if moved => warning = Some(text),
+            e => return Err(e),
+        }
     }
     let (behind, upstream) = behind_upstream(&repo, name);
     Ok(Switched {
@@ -264,6 +280,7 @@ pub fn switch(workdir: &Path, target: &SwitchTarget) -> Result<Switched, SwitchE
         carried,
         behind,
         upstream,
+        warning,
     })
 }
 

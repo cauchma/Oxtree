@@ -1017,7 +1017,7 @@ fn branch_actions<'a>(
     } else {
         app.switch_blocked(&plan.target)
     };
-    let label = if app.switching {
+    let label = if app.switch_name.as_deref() == Some(plan.target.local()) {
         i18n::tr("Switching…", "Bascule…")
     } else {
         i18n::tr("Switch", "Basculer")
@@ -1671,11 +1671,23 @@ fn remote_notice(app: &App) -> Option<Element<'_, Message>> {
             } else {
                 format!("Back to {prev}")
             };
-            bar = bar.push(text_button(
+            let blocked = app.branch_busy || app.remote_busy.is_some();
+            let button = text_button(
                 label,
                 theme::CONTROL_S,
-                (!app.branch_busy).then(|| Message::SwitchBack(prev.clone())),
-            ));
+                (!blocked).then(|| Message::SwitchBack(prev.clone())),
+            );
+            bar = bar.push(if blocked {
+                tip(
+                    button,
+                    i18n::tr(
+                        "An operation is already in progress…",
+                        "Une opération est déjà en cours…",
+                    ),
+                )
+            } else {
+                button.into()
+            });
         }
         Some(NoticeAction::OpenChanges) => {
             bar = bar.push(action(

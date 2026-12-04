@@ -123,6 +123,13 @@ fn refusal(name: &str, e: &SwitchError) -> String {
             "Dépôt bare\u{a0}: pas de copie de travail",
         )
         .to_string(),
+        SwitchError::Other(text) if text.contains("invalid reference") => {
+            if fr {
+                format!("La branche {name} n'existe plus")
+            } else {
+                format!("Branch {name} no longer exists")
+            }
+        }
         SwitchError::Other(text) => {
             if fr {
                 format!("Impossible de basculer sur {name}\n{text}")
@@ -498,6 +505,7 @@ impl App {
         self.switch_orphans = hash.filter(|_| orphans > 0);
         self.branch_busy = true;
         self.switching = true;
+        self.switch_name = Some(target.local().to_string());
         self.remote_notice = None;
         self.notice_action = None;
         let path = self.path.clone();
@@ -529,6 +537,7 @@ impl App {
         }
         self.branch_busy = false;
         self.switching = false;
+        self.switch_name = None;
         self.branch_confirm = None;
         match result {
             Ok(s) => {
@@ -544,6 +553,20 @@ impl App {
                     self.recheck();
                 }
                 let mut text = success(name, &s);
+                if let Some(w) = &s.warning {
+                    let (head, rest) = text.split_once('\n').unwrap_or((&text, ""));
+                    let head = if i18n::is_fr() {
+                        format!("{head}, mais git a signalé\u{a0}:")
+                    } else {
+                        format!("{head}, but git reported:")
+                    };
+                    text = [head.as_str(), rest, w.as_str()]
+                        .iter()
+                        .filter(|l| !l.is_empty())
+                        .copied()
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                }
                 if let Some(hash) = self.switch_orphans.take() {
                     text.push('\n');
                     text.push_str(&if i18n::is_fr() {

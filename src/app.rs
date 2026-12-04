@@ -480,6 +480,8 @@ pub struct App {
     pub branch_busy: bool,
     /// That operation is a switch (its button reads "Switching…").
     pub switching: bool,
+    /// Local branch that switch lands on.
+    pub switch_name: Option<String>,
     /// Short hash of the detached HEAD a switch leaves with commits on no
     /// branch (told in the success notice).
     switch_orphans: Option<String>,
@@ -1065,6 +1067,7 @@ impl App {
             branch_confirm: None,
             branch_busy: false,
             switching: false,
+            switch_name: None,
             switch_orphans: None,
             select_head_on_load: false,
             last_ref_click: None,
@@ -1588,6 +1591,7 @@ impl App {
                         return Task::batch([count, save]);
                     }
                     Ok(Err(err)) => {
+                        self.select_head_on_load = false;
                         // Started outside a repository (Start menu): the last one.
                         if let Some(last) = self
                             .projects
@@ -3739,7 +3743,7 @@ impl App {
 
     /// Checks `path` is in a repository, then opens it (`ProjectChecked`).
     fn open_project(&mut self, path: PathBuf) -> Task<Message> {
-        if self.remote_busy.is_some() {
+        if self.remote_busy.is_some() || self.branch_busy {
             self.projects_error = Some(busy_switch().into());
             return Task::none();
         }
@@ -3766,6 +3770,7 @@ impl App {
         self.wt_busy = false;
         self.branch_busy = false;
         self.switching = false;
+        self.switch_name = None;
         self.select_head_on_load = false;
         self.last_ref_click = None;
         self.wt_branch.clear();
