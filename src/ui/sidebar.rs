@@ -77,7 +77,7 @@ fn ref_item<'a>(
         RefKind::Remote => theme::p().text_2,
         RefKind::Tag => theme::p().tag,
     };
-    // Badges after the name (HEAD, ↑n ↓n or "fusionnée"), 11 px Mono.
+    // Badges after the name (HEAD, ↑n ↓n or "mergée"), 11 px Mono.
     let badge_w = |label: &str| theme::mono_width(label.chars().count(), 11.0) + 8.0;
     let mut badges: Vec<Element<'a, Message>> = Vec::new();
     let mut badges_w = 0.0;
@@ -116,7 +116,7 @@ fn ref_item<'a>(
                 }
             }
             _ if !r.is_head && loaded.head_ancestors.contains(&r.target) => {
-                let merged = i18n::tr("merged", "fusionnée");
+                let merged = i18n::tr("merged", "mergée");
                 badges_w += badge_w(merged);
                 badges.push(
                     text(merged)
@@ -165,7 +165,7 @@ fn ref_item<'a>(
         RefKind::Local if !r.is_head => Some(
             i18n::tr(
                 "Click: highlight (Switch, Merge…) · double-click: switch",
-                "Clic\u{a0}: mettre en avant (Basculer, Fusionner…) · double-clic\u{a0}: basculer",
+                "Clic\u{a0}: mettre en avant (Switch, Merge…) · double-clic\u{a0}: switch sur cette branche",
             )
             .to_string(),
         ),
@@ -175,8 +175,8 @@ fn ref_item<'a>(
                 .map(|p| match (p.target, i18n::is_fr()) {
                     (SwitchTarget::Track { local, .. }, true) => {
                         format!(
-                            "Clic\u{a0}: mettre en avant (Basculer, Fusionner…) · \
-                             double-clic\u{a0}: créer {local} et basculer dessus"
+                            "Clic\u{a0}: mettre en avant (Switch, Merge…) · \
+                             double-clic\u{a0}: créer {local} et switch dessus"
                         )
                     }
                     (SwitchTarget::Track { local, .. }, false) => {
@@ -187,8 +187,8 @@ fn ref_item<'a>(
                     }
                     (SwitchTarget::Local { name }, true) => {
                         format!(
-                            "Clic\u{a0}: mettre en avant (Basculer, Fusionner…) · \
-                             double-clic\u{a0}: basculer sur {name}"
+                            "Clic\u{a0}: mettre en avant (Switch, Merge…) · \
+                             double-clic\u{a0}: switch sur {name}"
                         )
                     }
                     (SwitchTarget::Local { name }, false) => {
@@ -443,7 +443,7 @@ fn switch_banner<'a>(
     let title = if let Some(up) = &ask.homonym {
         match (up, fr) {
             (Some(up), true) => {
-                format!("Une branche locale «{nb}{x}{nb}» existe déjà (suit {up}).")
+                format!("Une branche locale «{nb}{x}{nb}» existe déjà (upstream {up}).")
             }
             (None, true) => {
                 format!("Une branche locale «{nb}{x}{nb}» existe déjà (sans upstream).")
@@ -458,7 +458,7 @@ fn switch_banner<'a>(
     } else if c.lost > 0 {
         i18n::tr("Leave detached HEAD?", "Quitter la HEAD détachée\u{a0}?").to_string()
     } else if fr {
-        format!("Basculer sur «{nb}{x}{nb}»{nb}?")
+        format!("Switch vers «{nb}{x}{nb}»{nb}?")
     } else {
         format!("Switch to \u{201c}{x}\u{201d}?")
     };
@@ -470,7 +470,7 @@ fn switch_banner<'a>(
             .map_or("", |r| r.name.as_str());
         details.push(if fr {
             format!(
-                "Oxtree basculera sur la branche locale telle quelle{nb}; \
+                "Oxtree passera sur la branche locale telle quelle{nb}; \
                  {remote} n'y est pas appliquée."
             )
         } else {
@@ -514,13 +514,13 @@ fn switch_banner<'a>(
         });
     }
     let action = if c.running {
-        i18n::tr("Switching…", "Bascule…").to_string()
+        i18n::tr("Switching…", "Switch…").to_string()
     } else if c.lost > 0 {
-        i18n::tr("Switch anyway", "Basculer quand même").to_string()
+        i18n::tr("Switch anyway", "Switch quand même").to_string()
     } else if ask.carried > 0 {
-        i18n::tr("Switch, keep changes", "Basculer en les emportant").to_string()
+        i18n::tr("Switch, keep changes", "Switch en les emportant").to_string()
     } else if fr {
-        format!("Basculer sur {x}")
+        format!("Switch vers {x}")
     } else {
         format!("Switch to {x}")
     };
@@ -780,7 +780,7 @@ pub fn panel<'a>(app: &'a App, loaded: &'a Loaded, width: f32) -> Element<'a, Me
     .into()
 }
 
-/// "ORIGIN" when every remote branch comes from origin, else "DISTANTES".
+/// "ORIGIN" when every remote branch comes from origin, else "REMOTES".
 fn remote_title(loaded: &Loaded) -> String {
     let mut remotes = loaded
         .data
@@ -790,7 +790,7 @@ fn remote_title(loaded: &Loaded) -> String {
         .filter_map(|r| r.name.split('/').next());
     match remotes.next() {
         Some(first) if remotes.all(|r| r == first) => first.to_uppercase(),
-        _ => i18n::tr("REMOTES", "DISTANTES").to_string(),
+        _ => i18n::tr("REMOTES", "REMOTES").to_string(),
     }
 }
 

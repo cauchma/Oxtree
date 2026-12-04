@@ -687,7 +687,7 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
         } else {
             i18n::tr(
                 "Modified files, staging and commit (Ctrl+Shift+G)",
-                "Fichiers modifiés, indexation et commit (Ctrl+Maj+G)",
+                "Fichiers modifiés, stage et commit (Ctrl+Maj+G)",
             )
         };
         // Conflicts first; the exact count when the badge says "99+".
@@ -728,13 +728,13 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
         // Merge bar (T-014): a toggle, pressed while the bar is open; icon
         // only in tier S, like the gear.
         let merge_open = app.merge_bar.is_some() && !other_screen;
-        let merge_word = i18n::tr("Merge…", "Fusionner…");
+        let merge_word = i18n::tr("Merge…", "Merge…");
         let blocked = app.merge_bar_blocked();
         let merge_hint = blocked.clone().unwrap_or_else(|| {
             if merge_open {
                 i18n::tr(
                     "Close the merge bar (Esc)",
-                    "Fermer la barre de fusion (Échap)",
+                    "Fermer la barre de merge (Échap)",
                 )
                 .to_string()
             } else {
@@ -744,16 +744,16 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
                     (source, _) if !source.is_empty() => {
                         let s = crate::app::short_ref(&source);
                         if fr {
-                            format!("Fusionner {s} dans une autre branche (Ctrl+Maj+M)")
+                            format!("Merger {s} dans une autre branche (Ctrl+Maj+M)")
                         } else {
                             format!("Merge {s} into another branch (Ctrl+Shift+M)")
                         }
                     }
-                    (_, Some(t)) if fr => format!("Fusionner une branche dans {t} (Ctrl+Maj+M)"),
+                    (_, Some(t)) if fr => format!("Merger une branche dans {t} (Ctrl+Maj+M)"),
                     (_, Some(t)) => format!("Merge a branch into {t} (Ctrl+Shift+M)"),
                     (_, None) => i18n::tr(
                         "Merge a branch into another (Ctrl+Shift+M)",
-                        "Fusionner une branche dans une autre (Ctrl+Maj+M)",
+                        "Merger une branche dans une autre (Ctrl+Maj+M)",
                     )
                     .to_string(),
                 }
@@ -841,7 +841,7 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
     // A branch that is not on the remote yet: Push publishes it.
     let needs_publish = head_ref.is_some_and(|r| r.upstream.is_none());
     let push_label = if needs_publish {
-        i18n::tr("Publish", "Publier").to_string()
+        i18n::tr("Publish", "Publish").to_string()
     } else if ahead > 0 {
         format!("Push ↑{ahead}")
     } else {
@@ -885,7 +885,7 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
             false,
             i18n::tr(
                 "Fetch changes from remote (prunes deleted branches)",
-                "Récupérer les changements du remote (retire les branches supprimées)",
+                "Fetch les changements du remote (retire les branches supprimées)",
             ),
         ))
         .push(sync_button(
@@ -894,7 +894,7 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
             false,
             i18n::tr(
                 "Fetch and fast-forward current branch (no merge)",
-                "Récupérer et avancer la branche courante (sans fusion)",
+                "Pull la branche courante en fast-forward (sans merge)",
             ),
         ))
         .push(sync_button(
@@ -904,12 +904,12 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
             if needs_publish {
                 i18n::tr(
                     "Publish current branch to remote",
-                    "Publier la branche courante sur le remote",
+                    "Push la branche courante et définit son upstream (git push -u)",
                 )
             } else {
                 i18n::tr(
                     "Push commits of current branch",
-                    "Pousser les commits de la branche courante",
+                    "Push les commits de la branche courante",
                 )
             },
         ));
@@ -1109,9 +1109,9 @@ fn branch_actions<'a>(
     // As the double-click: an open question is replaced, not a refusal.
     let blocked = app.switch_refused(&plan.target);
     let label = if app.switch_name.as_deref() == Some(plan.target.local()) {
-        i18n::tr("Switching…", "Bascule…")
+        i18n::tr("Switching…", "Switch…")
     } else {
-        i18n::tr("Switch", "Basculer")
+        i18n::tr("Switch", "Switch")
     };
     let msg = blocked.is_none().then_some(Message::SwitchBranch(index));
     let hint = blocked.unwrap_or_else(|| match (&plan.target, i18n::is_fr()) {
@@ -1120,14 +1120,14 @@ fn branch_actions<'a>(
                 .strip_prefix("refs/remotes/")
                 .unwrap_or(remote_ref);
             if fr {
-                format!("Créer {local} (suit {up}) et basculer dessus")
+                format!("Créer {local} (upstream {up}) et switch dessus")
             } else {
                 format!("Create {local} (tracking {up}) and switch to it")
             }
         }
         // From a remote branch: the local branch it lands on.
         (SwitchTarget::Local { name }, true) => {
-            format!("Basculer sur «\u{a0}{name}\u{a0}» (double-clic sur la branche)")
+            format!("Switch vers «\u{a0}{name}\u{a0}» (double-clic sur la branche)")
         }
         (SwitchTarget::Local { name }, false) => {
             format!("Switch to \u{201c}{name}\u{201d} (double-click the branch)")
@@ -1149,7 +1149,7 @@ fn branch_banner<'a>(app: &'a App, loaded: &'a Loaded) -> Option<Element<'a, Mes
     let switch_w = app
         .switch_plan(h.ref_index)
         .filter(|p| !p.current)
-        .map_or(0.0, |_| small_button(i18n::tr("Switch", "Basculer")) + 8.0);
+        .map_or(0.0, |_| small_button(i18n::tr("Switch", "Switch")) + 8.0);
     let needed = 2.0 * theme::PAD_X
         + label_w(lead, 12.0)
         + 8.0
@@ -1159,7 +1159,7 @@ fn branch_banner<'a>(app: &'a App, loaded: &'a Loaded) -> Option<Element<'a, Mes
         + label_w(dimmed, 12.0)
         + 8.0
         + switch_w
-        + small_button(i18n::tr("Merge…", "Fusionner…"))
+        + small_button(i18n::tr("Merge…", "Merge…"))
         + 8.0
         + theme::CONTROL_S;
     let mut banner = row![
@@ -1201,7 +1201,7 @@ fn branch_banner<'a>(app: &'a App, loaded: &'a Loaded) -> Option<Element<'a, Mes
     let merge_hint = merge_reason.unwrap_or_else(|| {
         if i18n::is_fr() {
             format!(
-                "Fusionner {} dans une autre branche\u{a0}: choix de la cible et aperçu \
+                "Merger {} dans une autre branche\u{a0}: choix de la cible et aperçu \
                  ensuite, rien n'est écrit avant le clic final",
                 r.name
             )
@@ -1215,11 +1215,7 @@ fn branch_banner<'a>(app: &'a App, loaded: &'a Loaded) -> Option<Element<'a, Mes
     });
     let banner = branch_actions(app, banner, h.ref_index)
         .push(tip(
-            text_button(
-                i18n::tr("Merge…", "Fusionner…"),
-                theme::CONTROL_S,
-                merge_msg,
-            ),
+            text_button(i18n::tr("Merge…", "Merge…"), theme::CONTROL_S, merge_msg),
             merge_hint,
         ))
         .push(Space::new().width(Fill))
@@ -1379,7 +1375,7 @@ pub(super) fn status_bar<'a>(app: &'a App, loaded: &'a Loaded) -> Element<'a, Me
         let text = if i18n::is_fr() {
             match (n, h.merged) {
                 (0, _) => format!("{name} · branche de HEAD"),
-                (_, true) => format!("{name} · {n} commit{s} propre{s} · fusionnée dans {head}"),
+                (_, true) => format!("{name} · {n} commit{s} propre{s} · mergée dans {head}"),
                 (_, false) => format!("{name} · {n} commit{s} devant {head}"),
             }
         } else {
@@ -1493,7 +1489,7 @@ pub(super) fn status_bar<'a>(app: &'a App, loaded: &'a Loaded) -> Element<'a, Me
             .style(theme::checkbox_style),
         if i18n::is_fr() {
             format!(
-                "Masquer les branches qui n'impactent pas {branch} : ni fusionnées dedans, \
+                "Masquer les branches qui n'impactent pas {branch} : ni mergées dedans, \
                  ni son upstream (Ctrl+H)"
             )
         } else {
@@ -1965,7 +1961,7 @@ mod tests {
             + BAR_SEPARATOR_W
             + button_w("Fetch…")
             + button_w("Pull…")
-            + button_w("Publier")
+            + button_w("Publish")
             + 1.0
             + button_w("PR")
             + theme::CONTROL_M

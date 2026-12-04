@@ -102,7 +102,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
             card = card.push(
                 text(i18n::tr(
                     "This branch is not on the remote yet: click \"Publish\" first.",
-                    "Cette branche n'est pas encore sur le remote : cliquez d'abord sur « Publier ».",
+                    "Cette branche n'est pas encore sur le remote : cliquez d'abord sur « Publish ».",
                 ))
                 .size(12)
                 .color(theme::p().tag),
@@ -112,7 +112,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
             card = card.push(
                 text(if i18n::is_fr() {
                     format!(
-                        "{ahead} commit(s) ne sont pas encore poussés : cliquez d'abord sur « Push »."
+                        "{ahead} commit(s) ne sont pas encore sur le remote : cliquez d'abord sur « Push »."
                     )
                 } else {
                     format!(

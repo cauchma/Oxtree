@@ -165,7 +165,7 @@ pub fn explain(raw: &str) -> Option<&'static str> {
     } else if has("Not possible to fast-forward") || has("diverging branches") {
         Some(i18n::tr(
             "Cannot pull: branches have diverged (a manual merge is required).",
-            "Pull impossible : les branches ont divergé (une fusion manuelle est nécessaire).",
+            "Pull impossible : les branches ont divergé (un merge manuel est nécessaire).",
         ))
     } else if has("would be overwritten") {
         Some(i18n::tr(
@@ -191,7 +191,7 @@ pub fn explain(raw: &str) -> Option<&'static str> {
     } else if has("has no upstream branch") {
         Some(i18n::tr(
             "This branch has no upstream branch yet: use Push to publish it.",
-            "Cette branche n'a pas encore de branche distante : utilisez Push pour la publier.",
+            "Cette branche n'a pas encore de branche remote : utilisez Push pour la publier.",
         ))
     } else if has("deletion of the current branch prohibited")
         || has("refusing to delete the current branch")
