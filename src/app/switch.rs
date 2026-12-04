@@ -140,7 +140,7 @@ fn refusal(name: &str, e: &SwitchError) -> String {
     }
 }
 
-fn worktree_reason(name: &str, path: &Path) -> String {
+pub(super) fn worktree_reason(name: &str, path: &Path) -> String {
     if i18n::is_fr() {
         format!("{name} est extraite dans le worktree {}", path.display())
     } else {
@@ -148,7 +148,7 @@ fn worktree_reason(name: &str, path: &Path) -> String {
     }
 }
 
-fn busy_reason(op: &str) -> String {
+pub(super) fn busy_reason(op: &str) -> String {
     if op == "merge" {
         i18n::tr(
             "A merge is in progress: finish or abort it first (Conflicts screen)",
@@ -253,7 +253,7 @@ impl App {
     }
 
     /// Commits of a detached HEAD on no branch, and its short hash.
-    fn detached_orphans(&self) -> (usize, Option<String>) {
+    pub(super) fn detached_orphans(&self) -> (usize, Option<String>) {
         let Some(data) = self.loaded().map(|l| &l.data) else {
             return (0, None);
         };
@@ -515,7 +515,20 @@ impl App {
         }
     }
 
-    fn run_switch(&mut self, target: SwitchTarget) -> Task<Message> {
+    /// Amending the commit of a branch left (or merged into) makes no
+    /// sense: back to the draft.
+    pub(super) fn leave_amend(&mut self) {
+        if self.amend {
+            self.amend = false;
+            if let Some((subject, body)) = self.draft_before_amend.take() {
+                self.commit_subject = subject;
+                self.commit_body = iced::widget::text_editor::Content::with_text(&body);
+            }
+            self.recheck();
+        }
+    }
+
+    pub(super) fn run_switch(&mut self, target: SwitchTarget) -> Task<Message> {
         if self.branch_busy {
             return Task::none();
         }
@@ -568,15 +581,7 @@ impl App {
             Ok(s) => {
                 self.highlight = None;
                 self.select_head_on_load = true;
-                // Amending the commit of the branch left makes no sense.
-                if self.amend {
-                    self.amend = false;
-                    if let Some((subject, body)) = self.draft_before_amend.take() {
-                        self.commit_subject = subject;
-                        self.commit_body = iced::widget::text_editor::Content::with_text(&body);
-                    }
-                    self.recheck();
-                }
+                self.leave_amend();
                 let mut text = success(name, &s);
                 if let Some(w) = &s.warning {
                     let (head, rest) = text.split_once('\n').unwrap_or((&text, ""));

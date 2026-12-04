@@ -14,6 +14,8 @@ use crate::repo::{self, lossy};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MergeMode {
     FastForwardOnly,
+    /// No flag: git decides (`merge.ff`), used without a preview.
+    Default,
     MergeCommit,
 }
 
@@ -59,12 +61,12 @@ pub struct Expected {
 /// Merges `source_ref` (a full ref name) into the checked-out branch with
 /// `git merge --no-edit` (hooks and LFS as in a terminal; git's standard
 /// message "Merge branch 'x'"). Refused when HEAD or the source no longer
-/// point where the preview saw them.
+/// point where the preview saw them (`expected`: `None` without a preview).
 pub fn start(
     workdir: &Path,
     source_ref: &str,
     mode: MergeMode,
-    expected: Expected,
+    expected: Option<Expected>,
 ) -> Result<Started, StartError> {
     let refused = |e: repo::RepoError| StartError::Refused(e.to_string());
     if source_ref.is_empty() || source_ref.starts_with('-') {
@@ -85,22 +87,28 @@ pub fn start(
     let source = repo
         .revparse_single(source_ref)
         .and_then(|o| o.peel_to_commit())
-        .map(|c| c.id());
-    let head = repo.head().and_then(|h| h.peel_to_commit()).map(|c| c.id());
+        .map(|c| c.id())
+        .map_err(|e| StartError::Refused(e.message().to_string()))?;
+    let head = repo
+        .head()
+        .and_then(|h| h.peel_to_commit())
+        .map(|c| c.id())
+        .map_err(|e| StartError::Refused(e.message().to_string()))?;
     let head_is_branch = repo.head().is_ok_and(|h| h.is_branch());
-    if source.ok() != Some(expected.source) || head.ok() != Some(expected.target) || !head_is_branch
-    {
+    let moved = expected.is_some_and(|e| e.source != source || e.target != head);
+    if moved || !head_is_branch {
         return Err(StartError::Changed);
     }
     let mut cmd = Command::new("git");
     cmd.arg("-C")
         .arg(workdir)
         .args(["-c", "core.quotePath=false", "merge", "--no-edit"])
-        .arg(match mode {
-            MergeMode::FastForwardOnly => "--ff-only",
-            MergeMode::MergeCommit => "--no-ff",
+        .args(match mode {
+            MergeMode::FastForwardOnly => &["--ff-only"][..],
+            MergeMode::Default => &[][..],
+            MergeMode::MergeCommit => &["--no-ff"][..],
         })
-        .args(["--", &spelled(&repo, source_ref, expected.source)])
+        .args(["--", &spelled(&repo, source_ref, source)])
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("LC_ALL", "C");
     #[cfg(windows)]
@@ -130,12 +138,12 @@ pub fn start(
         .and_then(|h| h.peel_to_commit())
         .map(|c| c.id())
         .map_err(|e| StartError::Refused(e.message().to_string()))?;
-    if now == expected.target {
+    if now == head {
         return Err(StartError::Refused(text.trim().to_string()));
     }
-    if now == expected.source {
+    if now == source {
         let commits = repo
-            .graph_ahead_behind(expected.source, expected.target)
+            .graph_ahead_behind(source, head)
             .map_or(0, |(ahead, _)| ahead);
         return Ok(Started::FastForward { commits, oid: now });
     }
@@ -218,7 +226,12 @@ mod tests {
             source: c,
             target: b,
         };
-        let r = start(&t.dir, "refs/heads/feat", MergeMode::FastForwardOnly, exp);
+        let r = start(
+            &t.dir,
+            "refs/heads/feat",
+            MergeMode::FastForwardOnly,
+            Some(exp),
+        );
         assert_eq!(r, Ok(Started::FastForward { commits: 1, oid: c }));
         assert_eq!(head(&t), c);
     }
@@ -230,7 +243,8 @@ mod tests {
             source: c,
             target: b,
         };
-        let Ok(Started::Merged(m)) = start(&t.dir, "refs/heads/feat", MergeMode::MergeCommit, exp)
+        let Ok(Started::Merged(m)) =
+            start(&t.dir, "refs/heads/feat", MergeMode::MergeCommit, Some(exp))
         else {
             panic!("merge commit expected");
         };
@@ -250,7 +264,7 @@ mod tests {
             source: c,
             target: d,
         };
-        let r = start(&t.dir, "refs/heads/feat", MergeMode::MergeCommit, exp);
+        let r = start(&t.dir, "refs/heads/feat", MergeMode::MergeCommit, Some(exp));
         assert_eq!(r, Ok(Started::Conflicts(vec!["g".to_string()])));
         let state = crate::merge::load(&t.dir).expect("load").expect("merge");
         assert_eq!(state.theirs_name, "feat");
@@ -264,7 +278,12 @@ mod tests {
             source: b,
             target: b,
         };
-        let r = start(&t.dir, "refs/heads/feat", MergeMode::MergeCommit, stale);
+        let r = start(
+            &t.dir,
+            "refs/heads/feat",
+            MergeMode::MergeCommit,
+            Some(stale),
+        );
         assert_eq!(r, Err(StartError::Changed));
         assert_eq!(head(&t), b);
         // Local change to the file the merge brings: git refuses.
@@ -273,7 +292,12 @@ mod tests {
             source: c,
             target: b,
         };
-        let r = start(&t.dir, "refs/heads/feat", MergeMode::FastForwardOnly, exp);
+        let r = start(
+            &t.dir,
+            "refs/heads/feat",
+            MergeMode::FastForwardOnly,
+            Some(exp),
+        );
         assert!(matches!(r, Err(StartError::Refused(_))), "{r:?}");
         assert_eq!(head(&t), b);
     }

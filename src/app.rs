@@ -29,9 +29,11 @@ use crate::worktree::{self, WorktreeInfo};
 
 mod branches;
 mod editor;
+mod merge_bar;
 mod switch;
 pub use branches::{BranchConfirm, BranchTarget};
 pub use editor::{EditorMsg, EditorState};
+pub use merge_bar::{Action, Badge, BarView, MergeBar, MergeBarMsg, Outcome, RefChoice, Running};
 pub(crate) use switch::modified_files;
 pub use switch::{SwitchAsk, SwitchPlan};
 
@@ -492,6 +494,17 @@ pub struct App {
     select_head_on_load: bool,
     /// Last click on a ref row of the sidebar (double-click: switch).
     last_ref_click: Option<(usize, Instant)>,
+    /// Merge bar (T-014), open in place of the highlight bar.
+    pub(crate) merge_bar: Option<MergeBar>,
+    /// Branch checked out before a merge that stopped on conflicts: "Back
+    /// to x" is offered once that merge is committed or aborted.
+    merge_return: Option<String>,
+    /// The merge being ended is committed (not aborted): its notice.
+    merge_ending_commit: bool,
+    /// A merge just made: select its commit once the graph is read again.
+    select_on_load: Option<Oid>,
+    /// A merge just stopped on conflicts: open their screen on load.
+    conflicts_on_load: bool,
     /// "Open files with" and the editors found for it.
     pub(crate) editor: EditorState,
 }
@@ -751,6 +764,8 @@ pub enum Message {
     ),
     /// "Back to x" of the notice that follows a switch.
     SwitchBack(String),
+    /// Merge bar (T-014).
+    MergeBar(MergeBarMsg),
 }
 
 impl std::fmt::Debug for Loaded {
@@ -1079,6 +1094,11 @@ impl App {
             switch_orphans: None,
             select_head_on_load: false,
             last_ref_click: None,
+            merge_bar: None,
+            merge_return: None,
+            merge_ending_commit: false,
+            select_on_load: None,
+            conflicts_on_load: false,
             editor: EditorState::new(saved.editor, saved.editor_command.clone()),
         };
         let task = load_task(path);
@@ -1587,6 +1607,17 @@ impl App {
                             .and_then(|oid| loaded.data.commits.iter().position(|c| c.oid == oid));
                         self.state = LoadState::Ready(Box::new(loaded));
                         let count = self.refresh_changes();
+                        if std::mem::take(&mut self.conflicts_on_load) && self.merge.is_some() {
+                            self.conflicts_open = true;
+                        }
+                        let count = Task::batch([count, self.merge_bar_reloaded()]);
+                        if let Some(oid) = self.select_on_load.take()
+                            && let Some(i) = self
+                                .loaded()
+                                .and_then(|l| l.data.commits.iter().position(|c| c.oid == oid))
+                        {
+                            return Task::batch([self.select(i, true), count, save]);
+                        }
                         // After a switch: the new HEAD, scrolled to.
                         if std::mem::take(&mut self.select_head_on_load)
                             && let Some(t) = self.loaded().and_then(|l| l.data.head.target())
@@ -1600,6 +1631,9 @@ impl App {
                     }
                     Ok(Err(err)) => {
                         self.select_head_on_load = false;
+                        self.select_on_load = None;
+                        self.conflicts_on_load = false;
+                        self.merge_bar = None;
                         // Started outside a repository (Start menu): the last one.
                         if let Some(last) = self
                             .projects
@@ -1733,6 +1767,8 @@ impl App {
                     return self.update(Message::CloseConflicts);
                 } else if self.diff_full {
                     self.diff_full = false;
+                } else if self.merge_bar.as_ref().is_some_and(|b| b.running.is_none()) {
+                    self.merge_bar = None;
                 } else if self.search.open {
                     if self.search.query.is_empty() {
                         // Closing also drops the filters: none stays active unseen.
@@ -1756,7 +1792,9 @@ impl App {
             Message::WindowFocused if self.conflicts_open && self.merge.is_some() => {
                 Task::batch([self.refresh_changes(), self.conflicts_check()])
             }
-            Message::WindowFocused if self.loaded().is_some() => self.refresh_changes(),
+            Message::WindowFocused if self.loaded().is_some() => {
+                Task::batch([self.refresh_changes(), self.merge_bar_refresh()])
+            }
             Message::WindowFocused | Message::Noop => Task::none(),
             Message::NoticeExpired(id) => {
                 if id == self.notice_id && self.remote_notice.as_ref().is_some_and(|(ok, _)| *ok) {
@@ -1891,6 +1929,7 @@ impl App {
                 let Some(action) = self.confirm.take() else {
                     return Task::none();
                 };
+                self.merge_ending_commit = matches!(action, Confirm::Commit);
                 let path = self.path.clone();
                 Task::perform(
                     background(move || match action {
@@ -1911,7 +1950,8 @@ impl App {
                     self.merge = None;
                     self.conflicts_open = false;
                     self.conflicts_from_changes = false;
-                    self.reload()
+                    let notice = self.merge_ended();
+                    Task::batch([self.reload(), notice])
                 }
                 Err(e) => {
                     self.merge_error = Some(e);
@@ -3105,6 +3145,8 @@ impl App {
                 self.last_ref_click = (!double).then_some((i, now));
                 if double {
                     self.double_click_ref(i)
+                } else if self.merge_bar.is_some() {
+                    self.merge_bar_ref_clicked(i)
                 } else {
                     self.click_ref(i)
                 }
@@ -3112,8 +3154,19 @@ impl App {
             Message::SwitchBranch(i) => Task::batch([self.ask_switch(i), self.reveal_question()]),
             Message::ConfirmSwitch => self.confirm_switch(),
             Message::BranchSwitched(asked, name, prev, result) => {
+                if self
+                    .merge_bar
+                    .as_ref()
+                    .is_some_and(MergeBar::waits_for_switch)
+                {
+                    return self.switched_for_merge(&asked, &name, prev, result);
+                }
+                if result.is_ok() && asked == self.path {
+                    self.merge_bar = None;
+                }
                 self.branch_switched(&asked, &name, prev, result)
             }
+            Message::MergeBar(m) => self.merge_bar_update(m),
             Message::SwitchBack(name) => self.switch_back(&name),
             Message::RefRowHover(i, true) => {
                 self.ref_row_hover = Some(i);
@@ -3384,6 +3437,18 @@ impl App {
             self.highlight = None;
             return Task::none();
         }
+        self.highlight = self.highlight_of(i);
+        self.select(tip, true)
+    }
+
+    /// Highlight of the branch of the ref at `i` (none for a tag).
+    fn highlight_of(&self, i: usize) -> Option<Highlight> {
+        let loaded = self.loaded()?;
+        let r = loaded.data.refs.get(i)?;
+        if r.kind == RefKind::Tag {
+            return None;
+        }
+        let tip = r.target;
         let parents: Vec<Vec<usize>> = loaded
             .data
             .commits
@@ -3397,14 +3462,13 @@ impl App {
         let (chain, fork) = graph::branch_chain(&parents, tip, &loaded.head_chain, is_head_branch);
         let own_commits = if is_head_branch { 0 } else { chain.len() };
         let merged = !is_head_branch && loaded.head_ancestors.contains(&tip);
-        self.highlight = Some(Highlight {
+        Some(Highlight {
             ref_index: i,
             chain,
             fork,
             own_commits,
             merged,
-        });
-        self.select(tip, true)
+        })
     }
 
     /// Commit form is complete: message, something staged (or amending), and
@@ -3808,6 +3872,10 @@ impl App {
         self.switch_name = None;
         self.select_head_on_load = false;
         self.last_ref_click = None;
+        self.merge_bar = None;
+        self.merge_return = None;
+        self.select_on_load = None;
+        self.conflicts_on_load = false;
         self.wt_branch.clear();
         self.wt_path.clear();
         self.wt_path_edited = false;
