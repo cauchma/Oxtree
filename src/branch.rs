@@ -1,10 +1,12 @@
-//! Local branches: delete one, restore it. Both write to the repository, on
-//! explicit user action only; deleting asks for a confirmation first (see
-//! the UI). Deleting a branch on a remote goes through `remote.rs`.
+//! Local branches: delete one, restore it, switch to one. All write to the
+//! repository, on explicit user action only; deleting asks for a
+//! confirmation first (see the UI). Deleting a branch on a remote goes
+//! through `remote.rs`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
-use git2::{BranchType, ErrorCode, Oid, Repository};
+use git2::{BranchType, ErrorCode, Oid, Repository, RepositoryState, StatusOptions};
 
 use crate::i18n;
 use crate::repo::{self, RepoError};
@@ -143,6 +145,211 @@ pub fn restore(
     Ok(())
 }
 
+/// Branch to switch to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SwitchTarget {
+    /// An existing local branch.
+    Local { name: String },
+    /// A new local branch `local` created from (and tracking) the
+    /// remote-tracking branch `remote_ref` ("origin/x").
+    Track { local: String, remote_ref: String },
+}
+
+impl SwitchTarget {
+    /// Local branch checked out at the end.
+    pub fn local(&self) -> &str {
+        match self {
+            SwitchTarget::Local { name } => name,
+            SwitchTarget::Track { local, .. } => local,
+        }
+    }
+}
+
+/// Outcome of a successful switch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Switched {
+    /// The local branch was created (`SwitchTarget::Track`).
+    pub created: bool,
+    /// Changed or untracked files that came along.
+    pub carried: usize,
+    /// Commits the branch lacks from its upstream, when there are any.
+    pub behind: Option<usize>,
+    /// Upstream short name ("origin/x"), if any.
+    pub upstream: Option<String>,
+}
+
+/// Why a switch did not happen. Git refuses before writing anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SwitchError {
+    /// Local changes to these files would be overwritten.
+    WouldOverwrite(Vec<String>),
+    /// These untracked (or ignored) files would be overwritten.
+    Untracked(Vec<String>),
+    /// The branch is checked out in that other worktree.
+    Worktree(PathBuf),
+    /// A git operation is in progress ("merge", "rebase", ...).
+    Busy(String),
+    Bare,
+    /// Anything else: git's message.
+    Other(String),
+}
+
+/// Switches the working tree at `workdir` to `target` with `git switch`
+/// (hooks, LFS, sparse-checkout and worktrees behave as in a terminal).
+/// Never forces: local changes come along when git can carry them, and git
+/// refuses (writing nothing) when they, or an untracked or ignored file,
+/// would be overwritten.
+pub fn switch(workdir: &Path, target: &SwitchTarget) -> Result<Switched, SwitchError> {
+    let valid = |n: &str| !n.is_empty() && !n.starts_with('-');
+    let names_ok = match target {
+        SwitchTarget::Local { name } => valid(name),
+        SwitchTarget::Track { local, remote_ref } => valid(local) && valid(remote_ref),
+    };
+    if !names_ok {
+        return Err(SwitchError::Other(
+            i18n::tr("invalid branch name", "nom de branche invalide").to_string(),
+        ));
+    }
+    let other = |e: RepoError| SwitchError::Other(e.to_string());
+    let repo = repo::discover(workdir).map_err(other)?;
+    if repo.is_bare() {
+        return Err(SwitchError::Bare);
+    }
+    if let Some(op) = operation_in_progress(repo.state()) {
+        return Err(SwitchError::Busy(op.to_string()));
+    }
+    let name = target.local();
+    for w in worktree::list(workdir).map_err(other)? {
+        if !w.current && w.head == name {
+            return Err(SwitchError::Worktree(w.path));
+        }
+    }
+    let carried = changed_files(&repo).map_err(other)?;
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
+        .arg(workdir)
+        .args(["switch", "--no-guess", "--no-overwrite-ignore"]);
+    match target {
+        SwitchTarget::Local { name } => {
+            cmd.args(["--", name]);
+        }
+        SwitchTarget::Track { local, remote_ref } => {
+            cmd.args(["-c", local, "--track", remote_ref]);
+        }
+    }
+    cmd.env("GIT_TERMINAL_PROMPT", "0").env("LC_ALL", "C");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW: no console flashing up.
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = cmd.output().map_err(|e| {
+        SwitchError::Other(format!(
+            "{} git: {e}",
+            i18n::tr("could not launch", "impossible de lancer")
+        ))
+    })?;
+    if !out.status.success() {
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        return Err(parse_switch_error(text.trim()));
+    }
+    let (behind, upstream) = behind_upstream(&repo, name);
+    Ok(Switched {
+        created: matches!(target, SwitchTarget::Track { .. }),
+        carried,
+        behind,
+        upstream,
+    })
+}
+
+/// Name of the git operation `state` stands for, when one is in progress.
+fn operation_in_progress(state: RepositoryState) -> Option<&'static str> {
+    match state {
+        RepositoryState::Clean => None,
+        RepositoryState::Merge => Some("merge"),
+        RepositoryState::Revert | RepositoryState::RevertSequence => Some("revert"),
+        RepositoryState::CherryPick | RepositoryState::CherryPickSequence => Some("cherry-pick"),
+        RepositoryState::Bisect => Some("bisect"),
+        RepositoryState::Rebase
+        | RepositoryState::RebaseInteractive
+        | RepositoryState::RebaseMerge => Some("rebase"),
+        RepositoryState::ApplyMailbox | RepositoryState::ApplyMailboxOrRebase => Some("am"),
+    }
+}
+
+/// Files with a change, staged or not, untracked ones included (ignored
+/// ones aside), as the "Changes" badge counts them.
+fn changed_files(repo: &Repository) -> Result<usize, RepoError> {
+    let mut opts = StatusOptions::new();
+    opts.include_untracked(true)
+        .recurse_untracked_dirs(true)
+        .include_ignored(false);
+    Ok(repo.statuses(Some(&mut opts))?.len())
+}
+
+/// Commits `name` lacks from its upstream (when > 0), and that upstream.
+/// A read error only loses the hint.
+fn behind_upstream(repo: &Repository, name: &str) -> (Option<usize>, Option<String>) {
+    let Ok(branch) = repo.find_branch(name, BranchType::Local) else {
+        return (None, None);
+    };
+    let Ok(up) = branch.upstream() else {
+        return (None, None);
+    };
+    let up_name = up.name().ok().flatten().map(str::to_string);
+    let behind = match (branch.get().target(), up.get().target()) {
+        (Some(local), Some(remote)) => repo
+            .graph_ahead_behind(local, remote)
+            .ok()
+            .map(|(_, b)| b)
+            .filter(|b| *b > 0),
+        _ => None,
+    };
+    (behind, up_name)
+}
+
+/// Reads git's refusal (`LC_ALL=C`): which files are in the way, or which
+/// worktree holds the branch.
+fn parse_switch_error(text: &str) -> SwitchError {
+    // Paths listed one per line, indented with a tab, under the error line.
+    let listed = |marker: &str| -> Option<Vec<String>> {
+        let start = text.find(marker)?;
+        Some(
+            text[start..]
+                .lines()
+                .skip(1)
+                .take_while(|l| l.starts_with('\t'))
+                .map(|l| l.trim().to_string())
+                .collect(),
+        )
+    };
+    if let Some(files) = listed("Your local changes to the following files would be overwritten") {
+        return SwitchError::WouldOverwrite(files);
+    }
+    if let Some(files) = listed("The following untracked working tree files would be overwritten") {
+        return SwitchError::Untracked(files);
+    }
+    // "fatal: 'x' is already used by worktree at '/path'" (older git:
+    // "is already checked out at '/path'").
+    for marker in [
+        "is already used by worktree at '",
+        "is already checked out at '",
+    ] {
+        if let Some(start) = text.find(marker) {
+            let rest = &text[start + marker.len()..];
+            if let Some(end) = rest.find('\'') {
+                return SwitchError::Worktree(PathBuf::from(&rest[..end]));
+            }
+        }
+    }
+    SwitchError::Other(text.to_string())
+}
+
 /// Upstream settings of the local branch `name`, when it has both.
 fn tracking_of(repo: &Repository, name: &str) -> Result<Option<Tracking>, RepoError> {
     let config = repo.config()?.snapshot()?;
@@ -267,5 +474,189 @@ mod tests {
         assert!(e.to_string().contains("worktree"), "{e}");
         assert!(t.repo.find_branch("feat", BranchType::Local).is_ok());
         let _ = std::fs::remove_dir_all(&wt_dir);
+    }
+
+    mod switching {
+        use super::super::*;
+        use std::fs;
+
+        fn git(dir: &Path, args: &[&str]) -> std::process::Output {
+            Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .env("LC_ALL", "C")
+                .output()
+                .expect("git")
+        }
+
+        fn ok(dir: &Path, args: &[&str]) {
+            let out = git(dir, args);
+            assert!(out.status.success(), "{args:?}: {out:?}");
+        }
+
+        fn head(dir: &Path) -> String {
+            let out = git(dir, &["symbolic-ref", "--short", "HEAD"]);
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        }
+
+        fn read(dir: &Path, file: &str) -> String {
+            fs::read_to_string(dir.join(file)).expect("read")
+        }
+
+        /// main: f=1, .gitignore "*.log"; feat: f=2, new.txt, b.log
+        /// (forced in), same.txt unchanged.
+        fn setup(name: &str) -> PathBuf {
+            let dir =
+                std::env::temp_dir().join(format!("oxtree-switch-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).expect("mkdir");
+            ok(&dir, &["init", "-q", "-b", "main"]);
+            fs::write(dir.join("f"), "1").expect("write");
+            fs::write(dir.join("same.txt"), "s").expect("write");
+            fs::write(dir.join(".gitignore"), "*.log\n").expect("write");
+            ok(&dir, &["add", "."]);
+            ok(&dir, &["commit", "-qm", "a"]);
+            ok(&dir, &["switch", "-qc", "feat"]);
+            fs::write(dir.join("f"), "2").expect("write");
+            fs::write(dir.join("new.txt"), "n").expect("write");
+            fs::write(dir.join("b.log"), "tracked").expect("write");
+            ok(&dir, &["add", "-f", "."]);
+            ok(&dir, &["commit", "-qm", "b"]);
+            ok(&dir, &["switch", "-q", "main"]);
+            dir
+        }
+
+        fn local(name: &str) -> SwitchTarget {
+            SwitchTarget::Local {
+                name: name.to_string(),
+            }
+        }
+
+        #[test]
+        fn clean_switch() {
+            let dir = setup("clean");
+            let s = switch(&dir, &local("feat")).expect("switch");
+            assert_eq!(head(&dir), "feat");
+            assert_eq!(read(&dir, "f"), "2");
+            assert!(!s.created);
+            assert_eq!(s.carried, 0);
+            assert_eq!(s.behind, None);
+            let _ = fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn changes_come_along() {
+            let dir = setup("carry");
+            fs::write(dir.join("same.txt"), "edited").expect("write");
+            let s = switch(&dir, &local("feat")).expect("switch");
+            assert_eq!(head(&dir), "feat");
+            assert_eq!(read(&dir, "same.txt"), "edited");
+            assert_eq!(s.carried, 1);
+            let _ = fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn overwrite_is_refused_without_writing() {
+            let dir = setup("overwrite");
+            fs::write(dir.join("f"), "mine").expect("write");
+            let e = switch(&dir, &local("feat")).expect_err("refused");
+            assert_eq!(e, SwitchError::WouldOverwrite(vec!["f".to_string()]));
+            assert_eq!(head(&dir), "main");
+            assert_eq!(read(&dir, "f"), "mine");
+            assert!(!dir.join("new.txt").exists());
+            let _ = fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn untracked_file_in_the_way_is_refused() {
+            let dir = setup("untracked");
+            fs::write(dir.join("new.txt"), "local").expect("write");
+            let e = switch(&dir, &local("feat")).expect_err("refused");
+            assert_eq!(e, SwitchError::Untracked(vec!["new.txt".to_string()]));
+            assert_eq!(head(&dir), "main");
+            assert_eq!(read(&dir, "new.txt"), "local");
+            let _ = fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn ignored_file_is_kept() {
+            let dir = setup("ignored");
+            fs::write(dir.join("b.log"), "precious").expect("write");
+            let e = switch(&dir, &local("feat")).expect_err("refused");
+            assert_eq!(e, SwitchError::Untracked(vec!["b.log".to_string()]));
+            assert_eq!(head(&dir), "main");
+            assert_eq!(read(&dir, "b.log"), "precious");
+            let _ = fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn remote_branch_creates_a_tracking_branch() {
+            let dir = setup("track");
+            ok(&dir, &["remote", "add", "origin", "/nowhere/origin.git"]);
+            ok(&dir, &["update-ref", "refs/remotes/origin/x", "feat"]);
+            let target = SwitchTarget::Track {
+                local: "x".to_string(),
+                remote_ref: "origin/x".to_string(),
+            };
+            let s = switch(&dir, &target).expect("switch");
+            assert!(s.created);
+            assert_eq!(head(&dir), "x");
+            assert_eq!(s.upstream.as_deref(), Some("origin/x"));
+            assert_eq!(s.behind, None);
+            // The remote moves on: switching back says how far behind.
+            ok(&dir, &["switch", "-q", "main"]);
+            fs::write(dir.join("same.txt"), "later").expect("write");
+            ok(&dir, &["commit", "-qam", "c"]);
+            ok(&dir, &["update-ref", "refs/remotes/origin/x", "main"]);
+            let s = switch(&dir, &local("x")).expect("switch back");
+            assert_eq!(s.behind, Some(1));
+            let _ = fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn branch_of_another_worktree_is_refused() {
+            let dir = setup("wt");
+            let wt = dir.with_extension("wt");
+            let _ = fs::remove_dir_all(&wt);
+            ok(
+                &dir,
+                &["worktree", "add", "-q", wt.to_str().expect("utf8"), "feat"],
+            );
+            let e = switch(&dir, &local("feat")).expect_err("refused");
+            assert!(matches!(e, SwitchError::Worktree(_)), "{e:?}");
+            assert_eq!(head(&dir), "main");
+            let _ = fs::remove_dir_all(&wt);
+            let _ = fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn merge_in_progress_is_refused() {
+            let dir = setup("merge");
+            fs::write(dir.join("f"), "3").expect("write");
+            ok(&dir, &["commit", "-qam", "conflicting"]);
+            assert!(!git(&dir, &["merge", "feat"]).status.success());
+            let e = switch(&dir, &local("feat")).expect_err("refused");
+            assert_eq!(e, SwitchError::Busy("merge".to_string()));
+            assert_eq!(head(&dir), "main");
+            let _ = fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn option_like_names_are_refused() {
+            let dir = setup("dash");
+            assert!(matches!(
+                switch(&dir, &local("-f")),
+                Err(SwitchError::Other(_))
+            ));
+            let _ = fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn worktree_message_is_parsed() {
+            let e = parse_switch_error("fatal: 'feat' is already used by worktree at '/a/b c'");
+            assert_eq!(e, SwitchError::Worktree(PathBuf::from("/a/b c")));
+        }
     }
 }
