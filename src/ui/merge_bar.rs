@@ -79,6 +79,7 @@ fn pill<'a>(
             RefChoice { note: None, ..c }
         }
     });
+    let frozen_w = pill_width(&options, placeholder);
     let menu: Element<'a, Message> = if enabled {
         pick_list(options, selected, move |c| bar_msg(on(c)))
             .placeholder(placeholder)
@@ -92,14 +93,22 @@ fn pill<'a>(
             .style(pill_style(source, empty))
             .into()
     } else {
-        let label = selected.map_or_else(|| placeholder.to_string(), |c| format!("{c} ▾"));
+        let label = selected.map_or_else(|| placeholder.to_string(), |c| c.to_string());
         let style = pill_style(source, empty);
+        // The menu's width, ▾ on its right edge: nothing moves on the click.
         container(
-            text(label)
-                .font(theme::MONO)
-                .size(11)
-                .wrapping(Wrapping::None),
+            row![
+                text(label)
+                    .font(theme::MONO)
+                    .size(11)
+                    .wrapping(Wrapping::None),
+                Space::new().width(Fill),
+                text("▾").size(10).wrapping(Wrapping::None),
+            ]
+            .align_y(Alignment::Center),
         )
+        .width(frozen_w)
+        .clip(true)
         .height(theme::CONTROL_S)
         .center_y(theme::CONTROL_S)
         .padding(Padding::from([0.0, 8.0]))
@@ -119,6 +128,18 @@ fn pill<'a>(
         (Some(f), true) => tip(menu, f),
         (None, true) => menu,
     }
+}
+
+/// Width of a branch menu as iced sizes a pick list: the longest label
+/// (options or placeholder, monospace 11 px), the handle and the paddings.
+fn pill_width(choices: &[RefChoice], placeholder: &str) -> f32 {
+    let chars = choices
+        .iter()
+        .map(|c| c.to_string().chars().count())
+        .chain([placeholder.chars().count()])
+        .max()
+        .unwrap_or(0);
+    theme::mono_width(chars, 11.0) + 35.0
 }
 
 /// Tooltip of the controls frozen while the merge runs.
@@ -242,28 +263,7 @@ pub(super) fn bar<'a>(app: &'a App, bar: &'a MergeBar, width: f32) -> Element<'a
             wait_hint()
         },
     );
-    // Estimated widths (monospace advance: never under the real width),
-    // so that the main button can follow the names when there is room.
     let inner = width - 2.0 * theme::PAD_X;
-    let pill_w = |choices: &[RefChoice], placeholder: &str| {
-        let chars = choices
-            .iter()
-            .map(|c| c.to_string().chars().count())
-            .chain([placeholder.chars().count()])
-            .max()
-            .unwrap_or(0);
-        // As iced sizes a pick list: label, handle, paddings.
-        theme::mono_width(chars, 11.0) + 35.0
-    };
-    let names_w = super::label_w(i18n::tr("Merge", "Fusionner"), 12.0)
-        + super::label_w(i18n::tr("into", "dans"), 12.0)
-        + pill_w(
-            &sources,
-            i18n::tr("Choose a branch…", "Choisir une branche…"),
-        )
-        + pill_w(&targets, i18n::tr("Choose…", "Choisir…"))
-        + theme::CONTROL_S
-        + 4.0 * 8.0;
     let names = row![
         word(i18n::tr("Merge", "Fusionner")),
         pill(
@@ -307,13 +307,21 @@ pub(super) fn bar<'a>(app: &'a App, bar: &'a MergeBar, width: f32) -> Element<'a
         Some(h) => tip(main, h),
         None => main,
     };
-    // Some slack for the estimate; when short, the names give way first
-    // and the button and ✕ always show.
-    let l1 = if names_w + button_w + theme::CONTROL_S + 3.0 * 8.0 + 24.0 <= inner {
-        row![names, main, Space::new().width(Fill), close]
-    } else {
-        row![container(names).width(Fill).clip(true), main, close]
-    }
+    // The names keep their width while they fit, else are cut to what
+    // is left (button width estimated at the monospace advance, never
+    // under the real one): the button always follows the target and ✕
+    // stays alone on the right.
+    let names_max = (inner - button_w - theme::CONTROL_S - 12.0 - 2.0 * 8.0).max(0.0);
+    let l1 = row![
+        container(names).max_width(names_max).clip(true),
+        // 8 + 4 px: the action set apart from its sentence.
+        container(main).padding(Padding {
+            left: 4.0,
+            ..Padding::ZERO
+        }),
+        Space::new().width(Fill),
+        close
+    ]
     .spacing(8)
     .align_y(Alignment::Center);
 
@@ -386,17 +394,22 @@ pub(super) fn bar<'a>(app: &'a App, bar: &'a MergeBar, width: f32) -> Element<'a
                 .into(),
         );
     }
-    // Same rule as line 1: the details give way first when short.
-    let fits = details_w + extras_w + 24.0 <= inner;
-    let details = container(details).clip(true);
-    let details: Element<'a, Message> = if fits {
-        details.into()
-    } else {
-        details.width(Fill).into()
-    };
-    let details = match v.details_tip.clone() {
-        Some(t) => tip(details, t),
-        None => details,
+    // Same rule as line 1: the details are cut to what is left, the
+    // checkbox or link right after them; whole on hover when cut.
+    let cut = details_w + extras_w > inner;
+    let details: Element<'a, Message> = container(details)
+        .max_width((inner - extras_w).max(0.0))
+        .clip(true)
+        .into();
+    let whole = v
+        .details
+        .iter()
+        .map(|(t, _)| t.as_str())
+        .collect::<String>();
+    let details = match (v.details_tip.clone(), cut) {
+        (Some(t), _) => tip(details, t),
+        (None, true) => tip(details, whole),
+        (None, false) => details,
     };
     let l3 = row![details]
         .extend(extras)
