@@ -6,7 +6,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Element, Fill, Padding};
 
-use crate::app::{App, BranchConfirm, BranchTarget, Loaded, Message};
+use crate::app::{App, BranchConfirm, BranchTarget, Loaded, Message, SwitchAsk};
 use crate::format;
 use crate::format::plural;
 use crate::i18n;
@@ -270,6 +270,7 @@ fn confirm_banner<'a>(app: &App, c: &BranchConfirm, width: f32) -> Element<'a, M
     let fr = i18n::is_fr();
     let nb = '\u{a0}';
     let (title, details, action) = match &c.target {
+        BranchTarget::Switch(ask) => return switch_banner(app, c, ask, width),
         BranchTarget::Local { upstream } => {
             let title = if fr {
                 format!("Supprimer la branche locale «{nb}{}{nb}»{nb}?", c.name)
@@ -365,7 +366,7 @@ fn confirm_banner<'a>(app: &App, c: &BranchConfirm, width: f32) -> Element<'a, M
     };
     // Another operation of the same kind runs: wait for it.
     let busy = match c.target {
-        BranchTarget::Local { .. } => app.branch_busy,
+        BranchTarget::Local { .. } | BranchTarget::Switch(_) => app.branch_busy,
         BranchTarget::Remote { .. } => app.remote_busy.is_some(),
     };
     let action = if c.running {
@@ -373,6 +374,154 @@ fn confirm_banner<'a>(app: &App, c: &BranchConfirm, width: f32) -> Element<'a, M
     } else {
         action
     };
+    question_banner(
+        Question {
+            title,
+            details,
+            link: None,
+            action,
+            confirm: (!c.running && !busy).then_some(Message::ConfirmDeleteBranch),
+            running: c.running,
+            danger: true,
+        },
+        width,
+    )
+}
+
+/// Question shown under the row of a branch about to be switched to: what
+/// comes along, then Cancel and Switch (same layout as a deletion).
+fn switch_banner<'a>(
+    app: &App,
+    c: &BranchConfirm,
+    ask: &SwitchAsk,
+    width: f32,
+) -> Element<'a, Message> {
+    let fr = i18n::is_fr();
+    let nb = '\u{a0}';
+    let x = c.name.as_str();
+    let mut details = Vec::new();
+    let title = if let Some(up) = &ask.homonym {
+        match (up, fr) {
+            (Some(up), true) => {
+                format!("Une branche locale «{nb}{x}{nb}» existe déjà (suit {up}).")
+            }
+            (None, true) => {
+                format!("Une branche locale «{nb}{x}{nb}» existe déjà (sans upstream).")
+            }
+            (Some(up), false) => {
+                format!("A local branch \u{201c}{x}\u{201d} already exists (tracks {up}).")
+            }
+            (None, false) => {
+                format!("A local branch \u{201c}{x}\u{201d} already exists (no upstream).")
+            }
+        }
+    } else if c.lost > 0 {
+        i18n::tr("Leave detached HEAD?", "Quitter la HEAD détachée\u{a0}?").to_string()
+    } else if fr {
+        format!("Basculer sur «{nb}{x}{nb}»{nb}?")
+    } else {
+        format!("Switch to \u{201c}{x}\u{201d}?")
+    };
+    if c.lost > 0 {
+        let n = plural(c.lost, "commit", "commits", "commit", "commits");
+        let h = &c.hash;
+        details.push(if fr {
+            let (sont, apparaitront) = if c.lost > 1 {
+                ("ne sont", "ils n'apparaîtront")
+            } else {
+                ("n'est", "il n'apparaîtra")
+            };
+            format!("{n} ({h}) {sont} sur aucune branche{nb}: {apparaitront} plus dans le graphe.")
+        } else {
+            let are = if c.lost == 1 { "is" } else { "are" };
+            let they = if c.lost == 1 { "it" } else { "they" };
+            format!("{n} ({h}) {are} on no branch: {they} will no longer show in the graph.")
+        });
+    }
+    if ask.carried > 0 {
+        let files = crate::app::modified_files(ask.carried);
+        details.push(if fr {
+            let suit = if ask.carried > 1 {
+                "vous suivent"
+            } else {
+                "vous suit"
+            };
+            format!(
+                "{files} {suit} sur {x} (rien n'est perdu). Pour les laisser ici, \
+                 commitez-les d'abord."
+            )
+        } else {
+            let come = if ask.carried == 1 { "comes" } else { "come" };
+            format!(
+                "{files} {come} with you to {x} (nothing is lost). To leave them here, \
+                 commit them first."
+            )
+        });
+    }
+    let action = if c.running {
+        i18n::tr("Switching…", "Bascule…").to_string()
+    } else if c.lost > 0 {
+        i18n::tr("Switch anyway", "Basculer quand même").to_string()
+    } else if ask.carried > 0 {
+        i18n::tr("Switch, keep changes", "Basculer en les emportant").to_string()
+    } else if fr {
+        format!("Basculer sur {x}")
+    } else {
+        format!("Switch to {x}")
+    };
+    let link = (ask.carried > 0).then(|| {
+        button(
+            text(i18n::tr("View changes", "Voir les modifications"))
+                .size(11)
+                .wrapping(Wrapping::None),
+        )
+        .padding(0)
+        .style(theme::button_link)
+        .on_press(Message::OpenChanges)
+        .into()
+    });
+    question_banner(
+        Question {
+            title,
+            details,
+            link,
+            action,
+            confirm: (!c.running && !app.branch_busy).then_some(Message::ConfirmSwitch),
+            running: c.running,
+            danger: false,
+        },
+        width,
+    )
+}
+
+/// What an inline question about a branch says and offers.
+struct Question<'a> {
+    title: String,
+    details: Vec<String>,
+    /// Shown under the details ("View changes").
+    link: Option<Element<'a, Message>>,
+    action: String,
+    /// Message of the action button (`None`: disabled).
+    confirm: Option<Message>,
+    /// The action runs: Cancel is disabled.
+    running: bool,
+    /// Red tint and danger button (a deletion).
+    danger: bool,
+}
+
+/// Title, details, then Cancel and the action on a line of their own
+/// (stacked when the sidebar is too narrow for both). `width`: the
+/// sidebar's.
+fn question_banner<'a>(q: Question<'a>, width: f32) -> Element<'a, Message> {
+    let Question {
+        title,
+        details,
+        link,
+        action,
+        confirm,
+        running,
+        danger,
+    } = q;
     let mut question = column![
         text(title)
             .size(12)
@@ -389,6 +538,9 @@ fn confirm_banner<'a>(app: &App, c: &BranchConfirm, width: f32) -> Element<'a, M
                 .wrapping(Wrapping::WordOrGlyph),
         );
     }
+    if let Some(link) = link {
+        question = question.push(link);
+    }
     // Inside the banner: the panel minus its paddings and scrollbar, and the
     // banner's own paddings.
     let room = width - 2.0 * 12.0 - 8.0 - 2.0 * 8.0;
@@ -396,16 +548,16 @@ fn confirm_banner<'a>(app: &App, c: &BranchConfirm, width: f32) -> Element<'a, M
     let side_by_side = small_button_w(&cancel) + 8.0 + small_button_w(&action) <= room;
     let cancel = banner_button(
         cancel,
-        (!c.running).then_some(Message::CancelDeleteBranch),
+        (!running).then_some(Message::CancelDeleteBranch),
         false,
         room,
     );
-    let confirm = banner_button(
-        action,
-        (!c.running && !busy).then_some(Message::ConfirmDeleteBranch),
-        true,
-        room,
-    );
+    let confirm = banner_button(action, confirm, danger, room);
+    let tint = if danger {
+        theme::p().del
+    } else {
+        theme::p().link
+    };
     let buttons: Element<'a, Message> = if side_by_side {
         row![Space::new().width(Fill), cancel, confirm]
             .spacing(8)
@@ -421,7 +573,7 @@ fn confirm_banner<'a>(app: &App, c: &BranchConfirm, width: f32) -> Element<'a, M
     container(column![question, buttons].spacing(6))
         .padding(Padding::from([6.0, 8.0]))
         .width(Fill)
-        .style(theme::filled(theme::alpha(theme::p().del, 0.12)))
+        .style(theme::filled(theme::alpha(tint, 0.12)))
         .into()
 }
 

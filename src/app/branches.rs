@@ -6,6 +6,7 @@ use std::path::Path;
 use git2::Oid;
 use iced::Task;
 
+use super::switch::SwitchAsk;
 use super::{App, Message, NoticeAction, RemoteOp, background};
 use crate::branch;
 use crate::graph;
@@ -13,16 +14,20 @@ use crate::i18n;
 use crate::remote;
 use crate::repo::RefKind;
 
-/// A branch deletion waiting for the user's confirmation.
+/// A branch deletion or switch waiting for the user's confirmation (one
+/// question at a time).
 #[derive(Debug, Clone)]
 pub struct BranchConfirm {
     /// Index into `refs` of the row the question shows under.
     pub ref_index: usize,
-    /// Name as listed ("feat/x", "origin/feat/x").
+    /// Name as listed ("feat/x", "origin/feat/x"); for a switch, the local
+    /// branch checked out at the end.
     pub name: String,
     pub oid: Oid,
+    /// Short hash of the tip (deletion) or of the detached HEAD (switch).
     pub hash: String,
-    /// Commits on no other ref: they disappear from the graph.
+    /// Commits on no other ref: they disappear from the graph (for a
+    /// switch: those of the detached HEAD left).
     pub lost: usize,
     pub target: BranchTarget,
     /// Confirmed: the deletion runs (the question stays until its result).
@@ -39,6 +44,8 @@ pub enum BranchTarget {
         branch: String,
         local: Option<String>,
     },
+    /// Not a deletion: a switch to a branch, and what it asks about.
+    Switch(SwitchAsk),
 }
 
 fn interrupted() -> String {
@@ -249,6 +256,7 @@ impl App {
                     },
                 )
             }
+            BranchTarget::Switch(_) => self.confirm_switch(),
         }
     }
 

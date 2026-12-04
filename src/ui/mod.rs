@@ -976,6 +976,35 @@ fn top_bar(app: &App) -> Element<'_, Message> {
         .into()
 }
 
+/// Actions on the highlighted branch, after the text of its bar: "Switch"
+/// (hidden for the current branch and tags; disabled, with the reason on
+/// hover, when it cannot start now). Room for more to its right.
+fn branch_actions<'a>(
+    app: &App,
+    bar: iced::widget::Row<'a, Message>,
+    index: usize,
+    name: &str,
+) -> iced::widget::Row<'a, Message> {
+    let Some(plan) = app.switch_plan(index).filter(|p| !p.current) else {
+        return bar;
+    };
+    let blocked = app.switch_blocked(&plan.target);
+    let label = if app.switching {
+        i18n::tr("Switching…", "Bascule…")
+    } else {
+        i18n::tr("Switch", "Basculer")
+    };
+    let msg = blocked.is_none().then_some(Message::SwitchBranch(index));
+    let hint = blocked.unwrap_or_else(|| {
+        if i18n::is_fr() {
+            format!("Basculer sur «\u{a0}{name}\u{a0}» (double-clic sur la branche)")
+        } else {
+            format!("Switch to \u{201c}{name}\u{201d} (double-click the branch)")
+        }
+    });
+    bar.push(tip(text_button(label, theme::CONTROL_S, msg), hint))
+}
+
 fn branch_banner<'a>(app: &'a App, loaded: &'a Loaded) -> Option<Element<'a, Message>> {
     let h = app.highlight.as_ref()?;
     let r = loaded.data.refs.get(h.ref_index)?;
@@ -995,13 +1024,17 @@ fn branch_banner<'a>(app: &'a App, loaded: &'a Loaded) -> Option<Element<'a, Mes
         )
         .width(Fill)
         .clip(true),
-        tip(
-            flat_icon_button("✕", theme::CONTROL_S, Some(Message::ClearHighlight)),
-            i18n::tr("Clear highlight (Esc)", "Retirer la mise en avant (Échap)"),
-        ),
     ]
     .spacing(8)
     .align_y(Alignment::Center);
+    let banner = branch_actions(app, banner, h.ref_index, &r.name).push(tip(
+        flat_icon_button(
+            "✕",
+            theme::CONTROL_S,
+            (!app.switching).then_some(Message::ClearHighlight),
+        ),
+        i18n::tr("Clear highlight (Esc)", "Retirer la mise en avant (Échap)"),
+    ));
     Some(
         container(banner)
             .padding(Padding::from([0.0, theme::PAD_X]))
@@ -1581,6 +1614,30 @@ fn remote_notice(app: &App) -> Option<Element<'_, Message>> {
             bar = bar.push(action(
                 i18n::tr("Open Settings", "Ouvrir les réglages"),
                 Message::Editor(crate::app::EditorMsg::OpenSettings),
+            ));
+        }
+        Some(NoticeAction::SwitchBack(prev)) => {
+            let label = if i18n::is_fr() {
+                format!("Revenir sur {prev}")
+            } else {
+                format!("Back to {prev}")
+            };
+            bar = bar.push(text_button(
+                label,
+                theme::CONTROL_S,
+                (!app.branch_busy).then(|| Message::SwitchBack(prev.clone())),
+            ));
+        }
+        Some(NoticeAction::OpenChanges) => {
+            bar = bar.push(action(
+                i18n::tr("Open Changes", "Ouvrir Modifications"),
+                Message::OpenChanges,
+            ));
+        }
+        Some(NoticeAction::OpenWorktree(path)) => {
+            bar = bar.push(action(
+                i18n::tr("Open this worktree", "Ouvrir ce worktree"),
+                Message::OpenProject(path.clone()),
             ));
         }
         Some(NoticeAction::CreatePr) => {

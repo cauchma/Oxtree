@@ -29,8 +29,11 @@ use crate::worktree::{self, WorktreeInfo};
 
 mod branches;
 mod editor;
+mod switch;
 pub use branches::{BranchConfirm, BranchTarget};
 pub use editor::{EditorMsg, EditorState};
+pub(crate) use switch::modified_files;
+pub use switch::{SwitchAsk, SwitchPlan};
 
 pub const LIST_ID: &str = "commit-list";
 pub const SEARCH_ID: &str = "search-input";
@@ -471,8 +474,14 @@ pub struct App {
     pub ref_row_hover: Option<usize>,
     /// Branch whose deletion awaits a confirmation (inline, under its row).
     pub branch_confirm: Option<BranchConfirm>,
-    /// A local branch is being deleted or restored.
+    /// A local branch is being deleted, restored or switched to.
     pub branch_busy: bool,
+    /// That operation is a switch (its button reads "Switching…").
+    pub switching: bool,
+    /// A switch succeeded: select HEAD once the graph is read again.
+    select_head_on_load: bool,
+    /// Last click on a ref row of the sidebar (double-click: switch).
+    last_ref_click: Option<(usize, Instant)>,
     /// "Open files with" and the editors found for it.
     pub(crate) editor: EditorState,
 }
@@ -489,6 +498,13 @@ pub enum NoticeAction {
     },
     /// The file did not open with the chosen editor: "Open Settings".
     EditorSettings,
+    /// After a switch: back to the branch checked out before.
+    SwitchBack(String),
+    /// A switch refused because of local changes: "Open Changes".
+    OpenChanges,
+    /// A switch refused because the branch is checked out there: open
+    /// that worktree as the project.
+    OpenWorktree(PathBuf),
 }
 
 #[derive(Debug, Clone)]
@@ -708,6 +724,19 @@ pub enum Message {
     /// "Restore" of the notice that follows a local deletion.
     RestoreBranch,
     BranchRestored(PathBuf, String, Result<(), String>),
+    /// Switch to the branch of a ref row ("Switch", double-click).
+    SwitchBranch(usize),
+    /// "Switch" of the question asked before a switch.
+    ConfirmSwitch,
+    /// (working tree it was asked from, branch, branch left, result).
+    BranchSwitched(
+        PathBuf,
+        String,
+        Option<String>,
+        Result<branch::Switched, branch::SwitchError>,
+    ),
+    /// "Back to x" of the notice that follows a switch.
+    SwitchBack(String),
 }
 
 impl std::fmt::Debug for Loaded {
@@ -1030,6 +1059,9 @@ impl App {
             ref_row_hover: None,
             branch_confirm: None,
             branch_busy: false,
+            switching: false,
+            select_head_on_load: false,
+            last_ref_click: None,
             editor: EditorState::new(saved.editor, saved.editor_command.clone()),
         };
         let task = load_task(path);
@@ -1538,6 +1570,12 @@ impl App {
                             .and_then(|oid| loaded.data.commits.iter().position(|c| c.oid == oid));
                         self.state = LoadState::Ready(Box::new(loaded));
                         let count = self.refresh_changes();
+                        // After a switch: the new HEAD, scrolled to.
+                        if std::mem::take(&mut self.select_head_on_load)
+                            && let Some(t) = self.loaded().and_then(|l| l.data.head.target())
+                        {
+                            return Task::batch([self.select(t, true), count, save]);
+                        }
                         if let Some(i) = again {
                             return Task::batch([self.select(i, false), count, save]);
                         }
@@ -3037,7 +3075,24 @@ impl App {
                 self.ref_filter = s;
                 Task::none()
             }
-            Message::RefClicked(i) => self.click_ref(i),
+            Message::RefClicked(i) => {
+                // Checked before the click toggles the highlight off.
+                let now = Instant::now();
+                let double = switch::is_double_click(self.last_ref_click, i, now);
+                // A third click starts a new pair.
+                self.last_ref_click = (!double).then_some((i, now));
+                if double {
+                    self.double_click_ref(i)
+                } else {
+                    self.click_ref(i)
+                }
+            }
+            Message::SwitchBranch(i) => self.ask_switch(i),
+            Message::ConfirmSwitch => self.confirm_switch(),
+            Message::BranchSwitched(asked, name, prev, result) => {
+                self.branch_switched(&asked, &name, prev, result)
+            }
+            Message::SwitchBack(name) => self.switch_back(&name),
             Message::RefRowHover(i, true) => {
                 self.ref_row_hover = Some(i);
                 Task::none()
@@ -3455,7 +3510,7 @@ impl App {
         let id = self.notice_id;
         let keep = matches!(
             self.notice_action,
-            Some(NoticeAction::Url(_) | NoticeAction::Restore { .. })
+            Some(NoticeAction::Url(_) | NoticeAction::Restore { .. } | NoticeAction::SwitchBack(_))
         );
         let ok = self.remote_notice.as_ref().is_some_and(|(ok, _)| *ok);
         if !ok || keep {
@@ -3699,6 +3754,9 @@ impl App {
         self.worktrees = None;
         self.wt_busy = false;
         self.branch_busy = false;
+        self.switching = false;
+        self.select_head_on_load = false;
+        self.last_ref_click = None;
         self.wt_branch.clear();
         self.wt_path.clear();
         self.wt_path_edited = false;

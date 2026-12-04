@@ -1,0 +1,510 @@
+//! Switching to a branch of the sidebar (double-click on its row, or
+//! "Switch" in the highlight bar): the question asked first when needed,
+//! the switch in the background and the notice that follows.
+
+use std::path::Path;
+use std::time::Instant;
+
+use iced::Task;
+
+use super::{App, BranchConfirm, BranchTarget, DOUBLE_CLICK, Message, NoticeAction, background};
+use crate::branch::{self, SwitchError, SwitchTarget, Switched};
+use crate::format::plural;
+use crate::graph;
+use crate::i18n;
+use crate::repo::{HeadState, RefKind};
+
+/// What a switch from a ref row would do, read from the loaded graph.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SwitchPlan {
+    pub target: SwitchTarget,
+    /// The branch is already the checked-out one: nothing to switch.
+    pub current: bool,
+    /// From a remote branch whose local namesake does not track it: that
+    /// local branch's upstream (`None`: no upstream). Asked first.
+    pub homonym: Option<Option<String>>,
+}
+
+/// What the question before a switch is about (any combination).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SwitchAsk {
+    pub target: SwitchTarget,
+    pub homonym: Option<Option<String>>,
+    /// Changed files that would come along (the "Changes" badge).
+    pub carried: usize,
+}
+
+/// A second click on the same ref row within `DOUBLE_CLICK`.
+pub(crate) fn is_double_click(last: Option<(usize, Instant)>, row: usize, now: Instant) -> bool {
+    last.is_some_and(|(r, t)| r == row && now.duration_since(t) < DOUBLE_CLICK)
+}
+
+fn interrupted() -> String {
+    i18n::tr("operation interrupted", "opération interrompue").to_string()
+}
+
+/// Up to five paths, then "and n more".
+fn file_list(files: &[String]) -> String {
+    let mut text = files
+        .iter()
+        .take(5)
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    if files.len() > 5 {
+        let more = files.len() - 5;
+        text.push_str(&if i18n::is_fr() {
+            format!(" et {more} autres")
+        } else {
+            format!(" and {more} more")
+        });
+    }
+    text
+}
+
+/// "n modified file(s)" with the French agreement.
+pub(crate) fn modified_files(n: usize) -> String {
+    plural(
+        n,
+        "modified file",
+        "modified files",
+        "fichier modifié",
+        "fichiers modifiés",
+    )
+}
+
+/// Notice text (headline, then detail lines) of a refused switch to `name`.
+fn refusal(name: &str, e: &SwitchError) -> String {
+    let fr = i18n::is_fr();
+    let nb = '\u{a0}';
+    match e {
+        SwitchError::WouldOverwrite(files) => {
+            let n = plural(files.len(), "file", "files", "fichier", "fichiers");
+            let advice = i18n::tr(
+                "Commit or discard them, then try again.",
+                "Commitez-les ou annulez-les, puis recommencez.",
+            );
+            if fr {
+                format!(
+                    "Impossible de basculer sur {name}{nb}: vos modifications de {n} \
+                     seraient écrasées\n{}\n{advice}",
+                    file_list(files)
+                )
+            } else {
+                format!(
+                    "Could not switch to {name}: your changes to {n} would be overwritten\n{}\n{advice}",
+                    file_list(files)
+                )
+            }
+        }
+        SwitchError::Untracked(files) => {
+            let n = files.len();
+            let advice = i18n::tr(
+                "Add, rename or delete them, then try again.",
+                "Ajoutez-les, renommez-les ou supprimez-les, puis recommencez.",
+            );
+            let what = if fr {
+                let (s, ont) = if n > 1 {
+                    ("s", "seraient écrasés")
+                } else {
+                    ("", "serait écrasé")
+                };
+                format!("Impossible de basculer sur {name}{nb}: {n} fichier{s} non suivi{s} {ont}")
+            } else {
+                let s = if n == 1 { "" } else { "s" };
+                format!("Could not switch to {name}: {n} untracked file{s} would be overwritten")
+            };
+            format!("{what}\n{}\n{advice}", file_list(files))
+        }
+        SwitchError::Worktree(path) => worktree_reason(name, path),
+        SwitchError::Busy(op) => busy_reason(op),
+        SwitchError::Bare => i18n::tr(
+            "Bare repository: no working tree",
+            "Dépôt bare\u{a0}: pas de copie de travail",
+        )
+        .to_string(),
+        SwitchError::Other(text) => {
+            if fr {
+                format!("Impossible de basculer sur {name}\n{text}")
+            } else {
+                format!("Could not switch to {name}\n{text}")
+            }
+        }
+    }
+}
+
+fn worktree_reason(name: &str, path: &Path) -> String {
+    if i18n::is_fr() {
+        format!("{name} est extraite dans le worktree {}", path.display())
+    } else {
+        format!("{name} is checked out in worktree {}", path.display())
+    }
+}
+
+fn busy_reason(op: &str) -> String {
+    if op == "merge" {
+        i18n::tr(
+            "A merge is in progress: finish or abort it first (Conflicts screen)",
+            "Fusion en cours\u{a0}: terminez-la ou annulez-la d'abord (écran Conflits)",
+        )
+        .to_string()
+    } else if i18n::is_fr() {
+        format!("Une opération git est en cours ({op})\u{a0}: terminez-la d'abord dans un terminal")
+    } else {
+        format!("A git operation is in progress ({op}): finish it in a terminal first")
+    }
+}
+
+/// Success notice: headline and the details that apply.
+fn success(name: &str, s: &Switched) -> String {
+    let fr = i18n::is_fr();
+    let mut lines = vec![if fr {
+        format!("Basculé sur {name}")
+    } else {
+        format!("Switched to {name}")
+    }];
+    if s.created {
+        let up = s.upstream.as_deref().unwrap_or_default();
+        lines.push(if fr {
+            format!("Branche {name} créée, elle suit {up}")
+        } else {
+            format!("Branch {name} created, tracking {up}")
+        });
+    }
+    if s.carried > 0 {
+        let n = s.carried;
+        lines.push(if fr {
+            let e = if n > 1 { "s" } else { "" };
+            format!("{} emporté{e}", modified_files(n))
+        } else {
+            format!("{} brought along", modified_files(n))
+        });
+    }
+    if let (Some(n), Some(up)) = (s.behind, s.upstream.as_deref()) {
+        let commits = plural(n, "commit", "commits", "commit", "commits");
+        lines.push(if fr {
+            format!("En retard de {commits} sur {up}\u{a0}: Pull pour la mettre à jour")
+        } else {
+            format!("Behind {up} by {commits}: Pull to update it")
+        });
+    }
+    lines.join("\n")
+}
+
+impl App {
+    /// What switching from the ref at `index` would do; `None` for a tag or
+    /// a remote branch of no known remote.
+    pub fn switch_plan(&self, index: usize) -> Option<SwitchPlan> {
+        let data = &self.loaded()?.data;
+        let r = data.refs.get(index)?;
+        let head_branch = match &data.head {
+            HeadState::Branch { name, .. } | HeadState::Unborn { name } => Some(name.as_str()),
+            HeadState::Detached { .. } => None,
+        };
+        match r.kind {
+            RefKind::Tag => None,
+            RefKind::Local => Some(SwitchPlan {
+                target: SwitchTarget::Local {
+                    name: r.name.clone(),
+                },
+                current: head_branch == Some(r.name.as_str()),
+                homonym: None,
+            }),
+            RefKind::Remote => {
+                let remote = r.remote.as_deref()?;
+                let branch = r.name.strip_prefix(remote)?.strip_prefix('/')?;
+                let local = data
+                    .refs
+                    .iter()
+                    .find(|l| l.kind == RefKind::Local && l.name == branch);
+                Some(match local {
+                    Some(l) => SwitchPlan {
+                        target: SwitchTarget::Local {
+                            name: l.name.clone(),
+                        },
+                        current: head_branch == Some(l.name.as_str()),
+                        homonym: (l.upstream.as_deref() != Some(r.name.as_str()))
+                            .then(|| l.upstream.clone()),
+                    },
+                    None => SwitchPlan {
+                        target: SwitchTarget::Track {
+                            local: branch.to_string(),
+                            remote_ref: r.name.clone(),
+                        },
+                        current: false,
+                        homonym: None,
+                    },
+                })
+            }
+        }
+    }
+
+    /// Why a switch to `target` cannot start now, from what is already
+    /// loaded (git checks the rest in the background).
+    pub fn switch_blocked(&self, target: &SwitchTarget) -> Option<String> {
+        if self.branch_busy || self.remote_busy.is_some() {
+            return Some(
+                i18n::tr(
+                    "An operation is already in progress…",
+                    "Une opération est déjà en cours…",
+                )
+                .to_string(),
+            );
+        }
+        if self.merge.is_some() {
+            return Some(busy_reason("merge"));
+        }
+        if let Some(Ok(list)) = &self.worktrees
+            && let Some(w) = list.iter().find(|w| !w.current && w.head == target.local())
+        {
+            return Some(worktree_reason(target.local(), &w.path));
+        }
+        if self.branch_confirm.is_some() {
+            return Some(
+                i18n::tr(
+                    "A confirmation is already open",
+                    "Une confirmation est déjà ouverte",
+                )
+                .to_string(),
+            );
+        }
+        None
+    }
+
+    /// Double-click on a ref row (the first click already highlighted it,
+    /// or cleared the highlight: it is put back).
+    pub(super) fn double_click_ref(&mut self, index: usize) -> Task<Message> {
+        let tag = self
+            .loaded()
+            .and_then(|l| l.data.refs.get(index))
+            .is_none_or(|r| r.kind == RefKind::Tag);
+        if tag {
+            return self.click_ref(index);
+        }
+        let highlight = if self
+            .highlight
+            .as_ref()
+            .is_some_and(|h| h.ref_index == index)
+        {
+            Task::none()
+        } else {
+            self.click_ref(index)
+        };
+        Task::batch([highlight, self.ask_switch(index)])
+    }
+
+    /// Switch to the branch of the ref at `index`: at once on a clean
+    /// working tree, after a question otherwise.
+    pub(super) fn ask_switch(&mut self, index: usize) -> Task<Message> {
+        let Some(plan) = self.switch_plan(index) else {
+            return Task::none();
+        };
+        // That very question is already open (a second double-click).
+        let asked = self
+            .branch_confirm
+            .as_ref()
+            .is_some_and(|c| c.ref_index == index && matches!(c.target, BranchTarget::Switch(_)));
+        if asked {
+            return Task::none();
+        }
+        let Some(loaded) = self.loaded() else {
+            return Task::none();
+        };
+        let data = &loaded.data;
+        if plan.current {
+            // As "Go to HEAD".
+            return match data.head.target() {
+                Some(t) => self.update(Message::SelectCommit(t)),
+                None => Task::none(),
+            };
+        }
+        if let Some(reason) = self.switch_blocked(&plan.target) {
+            let worktree = self
+                .worktrees
+                .as_ref()
+                .and_then(|w| w.as_ref().ok())
+                .and_then(|l| {
+                    l.iter()
+                        .find(|w| !w.current && w.head == plan.target.local())
+                        .map(|w| w.path.clone())
+                });
+            self.remote_notice = Some((false, reason));
+            self.notice_action = worktree.map(NoticeAction::OpenWorktree);
+            return self.arm_notice();
+        }
+        // Leaving a detached HEAD: its commits on no branch.
+        let (orphans, hash) = match data.head {
+            HeadState::Detached { target } => {
+                let parents: Vec<Vec<usize>> =
+                    data.commits.iter().map(|c| c.parents.clone()).collect();
+                let others: Vec<usize> = data.refs.iter().map(|r| r.target).collect();
+                let n = graph::unique_commits(&parents, target, &others);
+                (n, data.commits.get(target).map(|c| c.short.clone()))
+            }
+            _ => (0, None),
+        };
+        let carried = self.change_count.map_or(0, |c| c.files);
+        if orphans == 0 && carried == 0 && plan.homonym.is_none() {
+            return self.run_switch(plan.target);
+        }
+        let Some(tip) = data
+            .refs
+            .get(index)
+            .and_then(|r| data.commits.get(r.target))
+        else {
+            return Task::none();
+        };
+        self.branch_confirm = Some(BranchConfirm {
+            ref_index: index,
+            name: plan.target.local().to_string(),
+            oid: tip.oid,
+            hash: hash.unwrap_or_default(),
+            lost: orphans,
+            target: BranchTarget::Switch(SwitchAsk {
+                target: plan.target,
+                homonym: plan.homonym,
+                carried,
+            }),
+            running: false,
+        });
+        Task::none()
+    }
+
+    /// "Switch" of the question.
+    pub(super) fn confirm_switch(&mut self) -> Task<Message> {
+        if self.branch_busy {
+            return Task::none();
+        }
+        let Some(c) = self.branch_confirm.as_mut().filter(|c| !c.running) else {
+            return Task::none();
+        };
+        let BranchTarget::Switch(ask) = &c.target else {
+            return Task::none();
+        };
+        let target = ask.target.clone();
+        c.running = true;
+        self.run_switch(target)
+    }
+
+    /// "Back to x" of the notice: the same way as from the sidebar.
+    pub(super) fn switch_back(&mut self, name: &str) -> Task<Message> {
+        let index = self.loaded().and_then(|l| {
+            l.data
+                .refs
+                .iter()
+                .position(|r| r.kind == RefKind::Local && r.name == name)
+        });
+        match index {
+            Some(i) => {
+                self.remote_notice = None;
+                self.notice_action = None;
+                self.ask_switch(i)
+            }
+            None => {
+                self.remote_notice = Some((
+                    false,
+                    if i18n::is_fr() {
+                        format!("La branche {name} n'existe plus")
+                    } else {
+                        format!("Branch {name} no longer exists")
+                    },
+                ));
+                self.notice_action = None;
+                self.arm_notice()
+            }
+        }
+    }
+
+    fn run_switch(&mut self, target: SwitchTarget) -> Task<Message> {
+        if self.branch_busy {
+            return Task::none();
+        }
+        let prev = self.loaded().and_then(|l| match &l.data.head {
+            HeadState::Branch { name, .. } => Some(name.clone()),
+            _ => None,
+        });
+        self.branch_busy = true;
+        self.switching = true;
+        self.remote_notice = None;
+        self.notice_action = None;
+        let path = self.path.clone();
+        let asked = path.clone();
+        let name = target.local().to_string();
+        Task::perform(
+            background(move || branch::switch(&path, &target)),
+            move |r| {
+                Message::BranchSwitched(
+                    asked.clone(),
+                    name.clone(),
+                    prev.clone(),
+                    r.unwrap_or_else(|| Err(SwitchError::Other(interrupted()))),
+                )
+            },
+        )
+    }
+
+    pub(super) fn branch_switched(
+        &mut self,
+        asked: &Path,
+        name: &str,
+        prev: Option<String>,
+        result: Result<Switched, SwitchError>,
+    ) -> Task<Message> {
+        // Another project since: `switch_to` already reset everything.
+        if asked != self.path {
+            return Task::none();
+        }
+        self.branch_busy = false;
+        self.switching = false;
+        self.branch_confirm = None;
+        match result {
+            Ok(s) => {
+                self.highlight = None;
+                self.select_head_on_load = true;
+                self.remote_notice = Some((true, success(name, &s)));
+                self.notice_action = prev.filter(|p| p != name).map(NoticeAction::SwitchBack);
+                Task::batch([self.reload(), self.arm_notice()])
+            }
+            Err(e) => {
+                self.remote_notice = Some((false, refusal(name, &e)));
+                self.notice_action = match &e {
+                    SwitchError::WouldOverwrite(_) => Some(NoticeAction::OpenChanges),
+                    SwitchError::Worktree(p) => Some(NoticeAction::OpenWorktree(p.clone())),
+                    _ => None,
+                };
+                let reload = if matches!(e, SwitchError::Other(_)) {
+                    // Whatever git did before failing shows.
+                    self.reload()
+                } else {
+                    Task::none()
+                };
+                Task::batch([reload, self.arm_notice()])
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn double_click_on_the_same_row_only() {
+        let t0 = Instant::now();
+        assert!(!is_double_click(None, 3, t0));
+        let soon = t0 + Duration::from_millis(200);
+        assert!(is_double_click(Some((3, t0)), 3, soon));
+        assert!(!is_double_click(Some((2, t0)), 3, soon));
+        let late = t0 + Duration::from_millis(800);
+        assert!(!is_double_click(Some((3, t0)), 3, late));
+    }
+
+    #[test]
+    fn long_file_lists_are_cut() {
+        let files: Vec<String> = (0..7).map(|i| format!("f{i}")).collect();
+        let text = file_list(&files);
+        assert!(text.starts_with("f0, f1, f2, f3, f4"), "{text}");
+        assert!(!text.contains("f5"), "{text}");
+    }
+}
