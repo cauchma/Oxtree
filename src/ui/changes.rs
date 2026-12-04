@@ -19,7 +19,7 @@ use crate::i18n;
 use crate::repo::RefKind;
 use crate::theme;
 use crate::ui::conflicts;
-use crate::ui::detail::{Pick, file_diff_body, layout_switch, with_minimap};
+use crate::ui::detail::{Pick, file_diff_body, layout_switch, open_at_button, with_minimap};
 use crate::ui::icons::{Icon, file_icon, icon};
 use crate::ui::{
     Segment, back_bar, back_button, flat_icon_button, hline, primary_button, segmented, status_bar,
@@ -1214,7 +1214,9 @@ fn diff_pane(app: &App) -> Element<'_, Message> {
         - 2.0 * 16.0
         - 2.0 * 12.0
         - theme::mono_width(state.chars().count(), 12.0)
-        - 166.0;
+        - 166.0
+        - theme::CONTROL_M
+        - 12.0;
     let chars = (path_w / theme::mono_width(1, 12.0)).floor().max(8.0) as usize;
     let shown = format::ellipsize_start(path, chars).into_owned();
     let (dir, name) = match shown.rfind('/') {
@@ -1244,6 +1246,11 @@ fn diff_pane(app: &App) -> Element<'_, Message> {
                 .size(12)
                 .color(theme::p().text_muted)
                 .wrapping(Wrapping::None),
+            open_at_button(
+                app,
+                path,
+                app.change_diff.as_ref().and_then(|d| d.as_ref().ok()),
+            ),
             layout_switch(app),
         ]
         .spacing(12)

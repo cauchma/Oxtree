@@ -28,7 +28,9 @@ use crate::ui;
 use crate::worktree::{self, WorktreeInfo};
 
 mod branches;
+mod editor;
 pub use branches::{BranchConfirm, BranchTarget};
+pub use editor::{EditorMsg, EditorState};
 
 pub const LIST_ID: &str = "commit-list";
 pub const SEARCH_ID: &str = "search-input";
@@ -471,6 +473,8 @@ pub struct App {
     pub branch_confirm: Option<BranchConfirm>,
     /// A local branch is being deleted or restored.
     pub branch_busy: bool,
+    /// "Open files with" and the editors found for it.
+    pub(crate) editor: EditorState,
 }
 
 #[derive(Debug, Clone)]
@@ -483,6 +487,8 @@ pub enum NoticeAction {
         oid: Oid,
         upstream: Option<branch::Tracking>,
     },
+    /// The file did not open with the chosen editor: "Open Settings".
+    EditorSettings,
 }
 
 #[derive(Debug, Clone)]
@@ -630,9 +636,10 @@ pub enum Message {
     /// The cursor enters (`true`) / leaves a row of those lists (staged
     /// list?, file or folder path).
     ChangeRowHover(bool, String, bool),
-    /// Open a changed file with the system's default application.
+    /// Open a changed file with the chosen editor.
     OpenChangedFile(String),
-    FileOpenFailed(String),
+    /// Choosing and starting the editor (`app/editor.rs`).
+    Editor(EditorMsg),
     /// "Discard changes" on a row (its path, the files): asks to confirm.
     AskDiscard(String, Vec<String>),
     CancelDiscard,
@@ -1023,6 +1030,7 @@ impl App {
             ref_row_hover: None,
             branch_confirm: None,
             branch_busy: false,
+            editor: EditorState::new(saved.editor, saved.editor_command.clone()),
         };
         let task = load_task(path);
         (app, task)
@@ -2050,6 +2058,9 @@ impl App {
                     }
                     self.change_diff = Some(fresh);
                     self.diff_stale = false;
+                    if let Some((path, _)) = &self.change_sel {
+                        return self.editor_check(path);
+                    }
                 }
                 Task::none()
             }
@@ -2365,29 +2376,8 @@ impl App {
                 }
                 Task::none()
             }
-            Message::OpenChangedFile(path) => {
-                let dir = self.path.clone();
-                Task::perform(
-                    background(move || {
-                        let file = changes::file_on_disk(&dir, &path).map_err(|e| e.to_string())?;
-                        remote::open_file(&file, repo::editor(&dir).as_deref())
-                    }),
-                    |r| match r {
-                        Some(Err(e)) => Message::FileOpenFailed(e),
-                        _ => Message::Noop,
-                    },
-                )
-            }
-            Message::FileOpenFailed(e) => {
-                // The rules editor opens its file: the error stays in sight there.
-                let shown = self.rules_shown();
-                if let Some(ed) = self.rules_editor.as_mut().filter(|_| shown) {
-                    ed.error = Some(e);
-                } else {
-                    self.changes_error = Some(e);
-                }
-                Task::none()
-            }
+            Message::OpenChangedFile(path) => self.editor_update(EditorMsg::Open(path, None)),
+            Message::Editor(m) => self.editor_update(m),
             Message::AskDiscard(row, paths) => {
                 self.discard_confirm = (!paths.is_empty()).then_some((row, paths));
                 Task::none()
@@ -2743,7 +2733,7 @@ impl App {
             // flags kept): `view` and Escape test `settings_open` first.
             Message::ToggleSettings => {
                 self.settings_open = true;
-                Task::none()
+                self.editor_detect()
             }
             Message::CloseSettings => {
                 self.settings_open = false;
@@ -3005,8 +2995,12 @@ impl App {
                 {
                     return Task::none();
                 }
+                let check = match &result {
+                    Ok(fd) => self.editor_check(&fd.path),
+                    Err(_) => Task::none(),
+                };
                 self.file_diff = Some(result);
-                Task::none()
+                check
             }
             Message::CopyHash => {
                 let hash = self
@@ -3238,6 +3232,8 @@ impl App {
             maximized: self.window_maximized,
             projects: self.projects.clone(),
             commit_enforcement: self.commit_enforcement.clone(),
+            editor: self.editor.choice,
+            editor_command: self.editor.command.clone(),
         }
     }
 

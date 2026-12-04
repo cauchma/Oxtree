@@ -120,7 +120,7 @@ pub fn open_url(url: &str) -> Result<(), String> {
             i18n::tr("link rejected", "lien refusé")
         ));
     }
-    launch(std::ffi::OsStr::new(url)).map_err(|e| {
+    crate::editor::system_open(std::ffi::OsStr::new(url)).map_err(|e| {
         format!(
             "{}: {e}",
             i18n::tr(
@@ -132,7 +132,7 @@ pub fn open_url(url: &str) -> Result<(), String> {
 }
 
 /// Shows a folder in the system's file manager (the settings folder). No
-/// network: it shares the launcher of `open_url`.
+/// network: it shares the system opener of `open_url` (`editor::system_open`).
 pub(crate) fn open_folder(dir: &std::path::Path) -> Result<(), String> {
     let sep = if i18n::is_fr() { "\u{a0}: " } else { ": " };
     if !dir.is_dir() {
@@ -142,7 +142,7 @@ pub(crate) fn open_folder(dir: &std::path::Path) -> Result<(), String> {
             dir.display()
         ));
     }
-    launch(dir.as_os_str()).map_err(|e| {
+    crate::editor::system_open(dir.as_os_str()).map_err(|e| {
         format!(
             "{}{sep}{e}",
             i18n::tr(
@@ -151,173 +151,6 @@ pub(crate) fn open_folder(dir: &std::path::Path) -> Result<(), String> {
             )
         )
     })
-}
-
-/// Opens a file of the working tree in the user's editor (`editor`: git's
-/// editor command, `repo::editor`), else with the system's default
-/// application. No network: it sits here, next to `open_url`, which shares
-/// the launcher.
-pub fn open_file(file: &std::path::Path, editor: Option<&str>) -> Result<(), String> {
-    if !file.is_file() {
-        return Err(format!(
-            "{}: {}",
-            i18n::tr("file not found", "fichier introuvable"),
-            file.display()
-        ));
-    }
-    if let Some(program) = editor.and_then(editor_program)
-        && spawn_editor(&program, file).is_ok()
-    {
-        return Ok(());
-    }
-    // The system opener *runs* a program or a script: those go to a text
-    // editor (Notepad on Windows), or are refused.
-    if runs_when_opened(file) {
-        if cfg!(windows) {
-            return spawn_editor("notepad.exe", file).map_err(|e| {
-                format!(
-                    "{}: {e}",
-                    i18n::tr("could not open file", "impossible d'ouvrir le fichier")
-                )
-            });
-        }
-        return Err(if i18n::is_fr() {
-            format!(
-                "« {} » est un programme : réglez l'éditeur de git (core.editor) pour l'ouvrir ici",
-                file.display()
-            )
-        } else {
-            format!(
-                "\"{}\" is a program: set Git's editor (core.editor) to open it here",
-                file.display()
-            )
-        });
-    }
-    launch(file.as_os_str()).map_err(|e| {
-        format!(
-            "{}: {e}",
-            i18n::tr("could not open file", "impossible d'ouvrir le fichier")
-        )
-    })
-}
-
-/// Extensions Windows runs on a double click (or hands to a script host).
-const RUNNABLE: &[&str] = &[
-    "exe",
-    "com",
-    "bat",
-    "cmd",
-    "ps1",
-    "psm1",
-    "vbs",
-    "vbe",
-    "js",
-    "jse",
-    "wsf",
-    "wsh",
-    "hta",
-    "lnk",
-    "url",
-    "msi",
-    "msp",
-    "scr",
-    "pif",
-    "cpl",
-    "reg",
-    "jar",
-    "msc",
-    "scf",
-    "inf",
-    "application",
-    "appref-ms",
-    "desktop",
-    "app",
-    "command",
-    "sh",
-];
-
-/// Would the system opener run this file rather than show it? A runnable
-/// extension, or (Unix) the exec bit.
-fn runs_when_opened(file: &std::path::Path) -> bool {
-    let ext = file
-        .extension()
-        .map(|e| e.to_string_lossy().to_ascii_lowercase())
-        .unwrap_or_default();
-    if RUNNABLE.contains(&ext.as_str()) {
-        return true;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if std::fs::metadata(file).is_ok_and(|m| m.permissions().mode() & 0o111 != 0) {
-            return true;
-        }
-    }
-    false
-}
-
-/// Editors that run in a terminal: no window to open them in.
-const TERMINAL_EDITORS: &[&str] = &[
-    "vi", "vim", "nvim", "nano", "emacs", "pico", "micro", "joe", "ed", "hx", "kak", "true",
-];
-
-/// The program of a git editor command line, without its options: they are
-/// for editing a commit message ("code --wait", "notepad++ -multiInst
-/// -nosession"), not a file of the project. `None` for a terminal editor.
-fn editor_program(command: &str) -> Option<String> {
-    let command = command.trim();
-    let program = match command.strip_prefix(['"', '\'']) {
-        Some(rest) => {
-            let quote = command.chars().next()?;
-            rest.split(quote).next()?
-        }
-        None => command.split_whitespace().next()?,
-    };
-    let name = program
-        .rsplit(['/', '\\'])
-        .next()?
-        .trim_end_matches(".exe")
-        .to_ascii_lowercase();
-    (!name.is_empty() && !TERMINAL_EDITORS.contains(&name.as_str())).then(|| program.to_string())
-}
-
-fn spawn_editor(program: &str, file: &std::path::Path) -> std::io::Result<()> {
-    let run = |p: &str| {
-        let mut cmd = Command::new(p);
-        cmd.arg(file);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000);
-        }
-        cmd.spawn().map(|_| ())
-    };
-    match run(program) {
-        // Windows only finds `.exe` on the PATH: "code" is `code.cmd`.
-        Err(e) if cfg!(windows) && e.kind() == std::io::ErrorKind::NotFound => {
-            run(&format!("{program}.cmd"))
-        }
-        r => r,
-    }
-}
-
-/// Hands `target` to the system's opener (explorer, open, xdg-open).
-fn launch(target: &std::ffi::OsStr) -> std::io::Result<()> {
-    let mut cmd = if cfg!(windows) {
-        Command::new("explorer")
-    } else if cfg!(target_os = "macos") {
-        Command::new("open")
-    } else {
-        Command::new("xdg-open")
-    };
-    cmd.arg(target);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
-    // explorer.exe reports 1 even on success: only a failure to start counts.
-    cmd.spawn().map(|_| ())
 }
 
 /// A readable sentence for the usual git failures.
@@ -458,32 +291,6 @@ mod tests {
     use super::*;
     use std::fs;
     use std::path::PathBuf;
-
-    #[test]
-    fn editor_program_drops_options_and_terminal_editors() {
-        let np = r#""C:\Program Files\Notepad++\notepad++.exe" -multiInst -notabbar -nosession"#;
-        assert_eq!(
-            editor_program(np).as_deref(),
-            Some(r"C:\Program Files\Notepad++\notepad++.exe")
-        );
-        assert_eq!(editor_program("code --wait").as_deref(), Some("code"));
-        assert_eq!(
-            editor_program("'/usr/bin/subl' -w").as_deref(),
-            Some("/usr/bin/subl")
-        );
-        assert_eq!(editor_program("vim"), None);
-        assert_eq!(editor_program("/usr/bin/nano -w"), None);
-        assert_eq!(editor_program("  "), None);
-    }
-
-    #[test]
-    fn scripts_are_never_run_by_open_file() {
-        assert!(runs_when_opened(Path::new("scripts/deploy.CMD")));
-        assert!(runs_when_opened(Path::new("setup.exe")));
-        assert!(runs_when_opened(Path::new("a/b.ps1")));
-        assert!(!runs_when_opened(Path::new("src/main.rs")));
-        assert!(!runs_when_opened(Path::new("README")));
-    }
 
     fn git(dir: &Path, args: &[&str]) {
         let st = Command::new("git")

@@ -42,6 +42,8 @@ pub enum Icon {
     /// Page with an arrow going out of it: open the file (VS Code's
     /// "Open File").
     OpenFile,
+    /// `OpenFile` muted: the file cannot be opened.
+    OpenFileOff,
     /// Arrow turning back to the left: discard the changes.
     Discard,
     /// "+": stage.
@@ -196,8 +198,12 @@ impl<Message> canvas::Program<Message> for Icon {
                 });
                 frame.stroke(&fold, stroke(c, 1.5));
             }
-            Icon::OpenFile => {
-                let c = theme::p().text_2;
+            Icon::OpenFile | Icon::OpenFileOff => {
+                let c = if matches!(self, Icon::OpenFileOff) {
+                    theme::p().text_muted
+                } else {
+                    theme::p().text_2
+                };
                 // Page open on its right side, the arrow leaving through it.
                 let page = Path::new(|b| {
                     b.move_to(p(17.0, 8.0));

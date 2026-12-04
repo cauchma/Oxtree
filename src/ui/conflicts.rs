@@ -14,7 +14,7 @@ use iced::{
     Renderer, Theme, border,
 };
 
-use crate::app::{App, CONFLICT_ID, Choice, Confirm, ConflictsView, Loaded, Message};
+use crate::app::{App, CONFLICT_ID, Choice, Confirm, ConflictsView, EditorMsg, Loaded, Message};
 use crate::format::{self, plural};
 use crate::i18n;
 use crate::merge::{Block, ConflictFile, MergeState, Segment, Side};
@@ -613,6 +613,27 @@ fn bottom_bar<'a>(app: &'a App, m: &'a MergeState) -> Element<'a, Message> {
     let mut bar = row![container(left).width(Fill).clip(true)]
         .spacing(12)
         .align_y(Alignment::Center);
+    // The file at the current conflict (its line in our version: the file
+    // on disk may have moved a little, the editor gets close enough).
+    if let Some(f) = file.filter(|f| f.unsupported.is_none()) {
+        let line = f
+            .blocks()
+            .nth(app.conflict_cursor)
+            .and_then(|b| u32::try_from(b.line).ok());
+        let hint = match line {
+            Some(n) if i18n::is_fr() => format!("Ouvrir le fichier à la ligne {n}"),
+            Some(n) => format!("Open the file at line {n}"),
+            None => i18n::tr("Open the file", "Ouvrir le fichier").to_string(),
+        };
+        bar = bar.push(tip(
+            text_button(
+                i18n::tr("Open in editor", "Ouvrir dans l'éditeur"),
+                theme::CONTROL_L,
+                Some(Message::Editor(EditorMsg::Open(f.path.clone(), line))),
+            ),
+            hint,
+        ));
+    }
     // Columns view: always shown. Stacked view: only when a resolved file is
     // not written yet (resolved in the other view, or a failed write).
     if app.conflicts_view == ConflictsView::Columns || can_mark {

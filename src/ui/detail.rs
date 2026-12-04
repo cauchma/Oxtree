@@ -11,7 +11,7 @@ use iced::widget::{
 use iced::{Alignment, Border, Color, Element, Fill, Length, Padding, border};
 
 use crate::app::{
-    App, DIFF_FILES_ID, DIFF_ID, DiffLayout, DiffScroll, Loaded, Message, ScrollView,
+    App, DIFF_FILES_ID, DIFF_ID, DiffLayout, DiffScroll, EditorMsg, Loaded, Message, ScrollView,
 };
 use crate::changes::{self, Picked};
 use crate::format;
@@ -430,6 +430,53 @@ pub fn diff_sidebar<'a>(app: &'a App, loaded: &'a Loaded, width: f32) -> Element
     .into()
 }
 
+/// "Open" of a diff header: the file of the working tree, at the first line
+/// the diff changes in the new version. Disabled, with the reason, for a
+/// file gone from the working tree (checked when the diff loaded) or binary.
+pub(super) fn open_at_button<'a>(
+    app: &App,
+    path: &str,
+    diff: Option<&FileDiff>,
+) -> Element<'a, Message> {
+    let line = diff.and_then(|d| crate::editor::first_changed_line(&d.lines));
+    let (msg, label) = if app.editor.missing(path) {
+        (
+            None,
+            i18n::tr(
+                "File no longer in working tree",
+                "Fichier absent du répertoire de travail",
+            )
+            .to_string(),
+        )
+    } else if diff.is_some_and(|d| d.binary) {
+        (None, i18n::tr("Binary file", "Fichier binaire").to_string())
+    } else {
+        let label = match line {
+            Some(n) if i18n::is_fr() => format!("Ouvrir la version actuelle à la ligne {n}"),
+            Some(n) => format!("Open current version at line {n}"),
+            None => i18n::tr("Open current version", "Ouvrir la version actuelle").to_string(),
+        };
+        (
+            Some(Message::Editor(EditorMsg::Open(path.to_string(), line))),
+            label,
+        )
+    };
+    let glyph = if msg.is_some() {
+        Icon::OpenFile
+    } else {
+        Icon::OpenFileOff
+    };
+    tip(
+        button(container(icon(glyph, 16.0)).center(Fill))
+            .width(theme::CONTROL_M)
+            .height(theme::CONTROL_M)
+            .padding(0)
+            .style(theme::button_item(false))
+            .on_press_maybe(msg),
+        label,
+    )
+}
+
 /// Header of a diff, `width` px wide: path (folder muted, start cut with "…"
 /// when long), totals, previous / next file and, in the panel, "Plein écran".
 fn diff_header<'a>(app: &'a App, place: DiffIn, width: f32) -> Element<'a, Message> {
@@ -446,7 +493,7 @@ fn diff_header<'a>(app: &'a App, place: DiffIn, width: f32) -> Element<'a, Messa
     // the layout switch (full window).
     let button_w = if place == DiffIn::Panel { 124.0 } else { 196.0 };
     let path_w =
-        width - 2.0 * 16.0 - 2.0 * STAT_W - 8.0 - 2.0 * (theme::CONTROL_M + 4.0) - button_w;
+        width - 2.0 * 16.0 - 2.0 * STAT_W - 8.0 - 3.0 * (theme::CONTROL_M + 4.0) - button_w;
     let chars = (path_w / theme::mono_width(1, 12.0)).floor().max(4.0) as usize;
     let shown = format::ellipsize_start(&file.path, chars);
     let (dir, name) = match shown.rsplit_once('/') {
@@ -473,10 +520,15 @@ fn diff_header<'a>(app: &'a App, place: DiffIn, width: f32) -> Element<'a, Messa
         None => path.into(),
     };
     let last = detail.files.len().saturating_sub(1);
+    let diff = match &app.file_diff {
+        Some(Ok(fd)) if fd.path == file.path => Some(fd),
+        _ => None,
+    };
     let mut bar = row![
         container(path).width(Fill).clip(true),
         stats(file.additions, file.deletions, file.binary),
         Space::new().width(8),
+        open_at_button(app, &file.path, diff),
         tip(
             flat_icon_button(
                 "↑",

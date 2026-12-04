@@ -4,12 +4,16 @@
 //! logic. It opens over the current screen and goes back to it.
 
 use iced::alignment::Horizontal;
+use iced::widget::pick_list::Handle;
 use iced::widget::text::Wrapping;
-use iced::widget::{button, checkbox, column, container, row, scrollable, text};
+use iced::widget::{
+    button, checkbox, column, container, pick_list, row, scrollable, text, text_input,
+};
 use iced::{Alignment, Element, Fill, Padding};
 
-use crate::app::{App, ConflictsView, DiffLayout, LoadState, Message};
+use crate::app::{App, ConflictsView, DiffLayout, EditorMsg, LoadState, Message};
 use crate::commit_rules::{Level, Loaded};
+use crate::editor::{Choice, Known};
 use crate::i18n::{self, Lang};
 use crate::settings;
 use crate::sizes::Sizes;
@@ -38,8 +42,7 @@ pub(crate) fn view(app: &App) -> Element<'_, Message> {
     if let Some(p) = project(app) {
         card = card.push(p);
     }
-    // EDITOR / ÉDITEUR (T-012): its section goes here, between DISPLAY and
-    // ABOUT, built like the others (`section` + `setting`).
+    card = card.push(editor(app));
     card = card.push(about());
 
     let mut screen = column![
@@ -506,6 +509,133 @@ fn project(app: &App) -> Option<Element<'_, Message>> {
     .width(Fill)
     .padding(ROW_PAD);
     Some(titled_section(title, vec![row.into()]))
+}
+
+/// An entry of the "Open files with" menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Pick(Choice);
+
+impl std::fmt::Display for Pick {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self.0 {
+            Choice::Auto => i18n::tr(
+                "Automatic (Git editor, else system default)",
+                "Automatique (éditeur de Git, sinon application par défaut)",
+            ),
+            Choice::System => i18n::tr(
+                "System default application",
+                "Application par défaut du système",
+            ),
+            Choice::Custom => i18n::tr("Custom command…", "Commande personnalisée…"),
+            Choice::Editor(k) => k.name(),
+        })
+    }
+}
+
+/// Section "Editor": the editor files open with, what it resolves to on
+/// this computer (detected in the background when Settings opened), and
+/// the custom command.
+fn editor(app: &App) -> Element<'_, Message> {
+    let ed = &app.editor;
+    let detected = ed.detected.as_deref();
+    // Automatic, the editors found (and the chosen one, even if not found),
+    // the system's application, the custom command.
+    let mut editors: Vec<Known> = detected
+        .unwrap_or_default()
+        .iter()
+        .map(|d| d.editor)
+        .collect();
+    if let Choice::Editor(k) = ed.choice
+        && !editors.contains(&k)
+    {
+        editors.push(k);
+    }
+    let mut options = vec![Pick(Choice::Auto)];
+    options.extend(editors.into_iter().map(|k| Pick(Choice::Editor(k))));
+    options.extend([Pick(Choice::System), Pick(Choice::Custom)]);
+
+    let muted = theme::p().text_muted;
+    let (status, color) = match ed.choice {
+        _ if detected.is_none() => ("…".to_string(), muted),
+        Choice::Auto => (
+            format!(
+                "→ {}",
+                ed.auto.as_deref().unwrap_or(i18n::tr(
+                    "system default application",
+                    "application par défaut du système",
+                ))
+            ),
+            muted,
+        ),
+        Choice::System => (
+            i18n::tr(
+                "Each file opens with the application the system gives its type.",
+                "Chaque fichier s'ouvre avec l'application que le système associe à son type.",
+            )
+            .to_string(),
+            muted,
+        ),
+        Choice::Custom => (
+            i18n::tr(
+                "{file} and {line} are replaced; without {file}, the file is added at the end. Started without a shell.",
+                "{file} et {line} sont remplacés\u{a0}; sans {file}, le fichier est ajouté à la fin. Lancée sans shell.",
+            )
+            .to_string(),
+            muted,
+        ),
+        Choice::Editor(k) => match detected
+            .unwrap_or_default()
+            .iter()
+            .find(|d| d.editor == k)
+        {
+            Some(d) => (format!("✓ {}", d.path.display()), muted),
+            None => (
+                format!("⚠ {}", i18n::tr("not found", "introuvable")),
+                theme::p().error_text,
+            ),
+        },
+    };
+    let menu = pick_list(options, Some(Pick(ed.choice)), |p: Pick| {
+        Message::Editor(EditorMsg::Choose(p.0))
+    })
+    .text_size(13)
+    .text_line_height(theme::lh(16.0))
+    .padding(Padding::from([6.0, 8.0]))
+    .handle(Handle::Arrow {
+        size: Some(10.into()),
+    })
+    .style(theme::pick_list_style)
+    .width(Fill);
+    let mut body = column![
+        row![
+            column![
+                text(i18n::tr("Open files with", "Ouvrir les fichiers avec")).size(13),
+                text(status).size(12).color(color),
+            ]
+            .spacing(4)
+            .width(Fill),
+            control(menu),
+        ]
+        .spacing(24)
+        .align_y(Alignment::Center),
+    ]
+    .spacing(12);
+    if ed.choice == Choice::Custom {
+        body = body.push(
+            text_input("code -g {file}:{line}", &ed.command)
+                .on_input(|c| Message::Editor(EditorMsg::CommandChanged(c)))
+                .font(theme::MONO)
+                .size(13)
+                .line_height(theme::lh(16.0))
+                .padding(Padding::from([6.0, 8.0]))
+                .style(theme::input(theme::p().link)),
+        );
+    }
+    section(
+        "Editor",
+        "Éditeur",
+        vec![container(body).width(Fill).padding(ROW_PAD).into()],
+    )
 }
 
 fn about<'a>() -> Element<'a, Message> {

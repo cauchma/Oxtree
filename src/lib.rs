@@ -4,6 +4,7 @@ pub mod app;
 pub mod branch;
 pub mod changes;
 pub mod commit_rules;
+mod editor;
 mod format;
 pub mod graph;
 pub mod i18n;

@@ -13,6 +13,7 @@ use std::sync::{Mutex, PoisonError};
 use iced::Size;
 
 use crate::commit_rules::Level;
+use crate::editor;
 use crate::i18n::{self, Lang};
 use crate::sizes::Sizes;
 use crate::theme::ThemeName;
@@ -47,6 +48,10 @@ pub struct Settings {
     /// Commit rules: enforcement chosen on this computer for a project,
     /// over the one of its `.oxtree/commit-rules` (absent: the file's).
     pub commit_enforcement: Vec<(PathBuf, Level)>,
+    /// "Open files with": Automatic, the system, a custom command or an editor.
+    pub editor: editor::Choice,
+    /// The custom command (`{file}`, `{line}`), kept when another choice is made.
+    pub editor_command: String,
 }
 
 /// Enforcement chosen on this computer for the project `path`, in the
@@ -161,6 +166,9 @@ fn parse(text: &str) -> Settings {
             "window_maximized" => s.maximized = flag(value),
             // An unknown name (a newer version's theme): the default.
             "theme" => s.theme = ThemeName::from_key(value).unwrap_or_default(),
+            // An unknown editor (a newer version's): Automatic.
+            "editor" => s.editor = editor::Choice::from_key(value),
+            "editor_command" => s.editor_command = value.to_string(),
             // "last_repo": written by the version before the project list.
             "project" | "last_repo" if !value.is_empty() => {
                 // libgit2 wrote "C:/dir/repo/": same project as "C:\dir\repo".
@@ -246,6 +254,12 @@ fn render(s: &Settings) -> String {
         s.only_origin,
         s.maximized,
     );
+    out.push_str(&format!("editor = {}\n", s.editor.key()));
+    // One line per key: a pasted line break would cut the command.
+    let command = s.editor_command.replace(['\n', '\r'], " ");
+    if !command.trim().is_empty() {
+        out.push_str(&format!("editor_command = {}\n", command.trim()));
+    }
     if let Some(w) = s.window {
         out.push_str(&format!("window = {}x{}\n", w.width, w.height));
     }
@@ -332,6 +346,8 @@ mod tests {
                 (PathBuf::from("/home/moi/oxtree"), Level::Off),
                 (PathBuf::from("C:\\Projets\\a b"), Level::Warning),
             ],
+            editor: editor::Choice::Editor(editor::Known::RustRover),
+            editor_command: r#"'C:\Tools\my ed.exe' -n{line} "{file}" = x"#.to_string(),
         };
         assert_eq!(parse(&render(&full)), full);
         assert_eq!(parse(&render(&Settings::default())), Settings::default());
@@ -351,6 +367,30 @@ mod tests {
         assert_eq!(
             enforcement_for(&s.commit_enforcement, Path::new("/b")),
             None
+        );
+    }
+
+    #[test]
+    fn editor_setting() {
+        assert_eq!(parse("").editor, editor::Choice::Auto);
+        assert_eq!(
+            parse("editor = zed").editor,
+            editor::Choice::Editor(editor::Known::Zed)
+        );
+        assert_eq!(parse("editor = custom").editor, editor::Choice::Custom);
+        assert_eq!(parse("editor = system").editor, editor::Choice::System);
+        assert_eq!(
+            parse("editor = vim-9000").editor,
+            editor::Choice::Auto,
+            "unknown: auto"
+        );
+        let s = Settings {
+            editor_command: "kitty nvim\n+{line} {file}".to_string(),
+            ..Settings::default()
+        };
+        assert_eq!(
+            parse(&render(&s)).editor_command,
+            "kitty nvim +{line} {file}"
         );
     }
 

@@ -1573,6 +1573,12 @@ fn remote_notice(app: &App) -> Option<Element<'_, Message>> {
                 },
             ));
         }
+        Some(NoticeAction::EditorSettings) => {
+            bar = bar.push(action(
+                i18n::tr("Open Settings", "Ouvrir les réglages"),
+                Message::Editor(crate::app::EditorMsg::OpenSettings),
+            ));
+        }
         Some(NoticeAction::CreatePr) => {
             bar = bar.push(action(
                 i18n::tr("Create pull request", "Créer une pull request"),
