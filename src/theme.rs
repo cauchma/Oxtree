@@ -1416,6 +1416,62 @@ pub fn button_toggle(active: bool) -> impl Fn(&Theme, button::Status) -> button:
     }
 }
 
+/// Frame of a segmented control (`ui::segmented`): one light background
+/// for all its choices, no border (in a narrow header band, a frame stacked
+/// with the band's lines and the chosen cell's outline looked overloaded).
+pub fn segmented_frame(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(p().button_bg.into()),
+        border: Border {
+            radius: RADIUS.into(),
+            ..Border::default()
+        },
+        ..container::Style::default()
+    }
+}
+
+/// One cell of a segmented control: the chosen one filled and outlined in
+/// the selection colours (as `button_toggle`), the others flat in the frame.
+pub fn button_segment(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        let (background, text_color, border) = if active {
+            (
+                Some(
+                    if hovered {
+                        p().selected_hover_bg
+                    } else {
+                        p().selected_bg
+                    }
+                    .into(),
+                ),
+                p().text,
+                Border {
+                    color: p().selected_border,
+                    width: 1.0,
+                    radius: RADIUS.into(),
+                },
+            )
+        } else {
+            (
+                hovered.then(|| p().button_hover_bg.into()),
+                if hovered { p().text } else { p().text_2 },
+                Border {
+                    radius: RADIUS.into(),
+                    ..Border::default()
+                },
+            )
+        };
+        button::Style {
+            background,
+            text_color,
+            border,
+            shadow: Shadow::default(),
+            snap: true,
+        }
+    }
+}
+
 /// Filter chip / active toggle.
 pub fn button_chip(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {

@@ -290,6 +290,68 @@ pub(super) fn hline<'a>() -> Element<'a, Message> {
         .into()
 }
 
+/// One choice of `segmented`.
+pub(crate) struct Segment<'a> {
+    pub icon: Option<fn(iced::Color) -> Icon>,
+    pub label: &'a str,
+    pub tip: Option<&'a str>,
+    pub active: bool,
+    pub on_press: Message,
+}
+
+/// Exclusive choices drawn as one control: a single light background (no
+/// border), the chosen cell filled and outlined, a line between two cells
+/// not chosen. Separate buttons read as separate actions (T-017). Its width
+/// never changes with the choice (no bold word, the line's place always
+/// kept), and its cells take the full height.
+pub(crate) fn segmented(choices: Vec<Segment<'_>>, height: f32) -> Element<'_, Message> {
+    let mut line = row![].height(Fill);
+    let mut previous_active = true;
+    for (i, c) in choices.into_iter().enumerate() {
+        if i > 0 {
+            let shown = !previous_active && !c.active;
+            line = line.push(
+                container(
+                    container(Space::new())
+                        .width(1)
+                        .height(Fill)
+                        .style(theme::filled(if shown {
+                            theme::p().control_border
+                        } else {
+                            iced::Color::TRANSPARENT
+                        })),
+                )
+                .height(Fill)
+                .padding(Padding::from([5.0, 0.0])),
+            );
+        }
+        previous_active = c.active;
+        let color = if c.active {
+            theme::p().text
+        } else {
+            theme::p().text_2
+        };
+        let mut content = row![].spacing(4).align_y(Alignment::Center);
+        if let Some(make) = c.icon {
+            content = content.push(icon(make(color), 14.0));
+        }
+        content = content.push(text(c.label).size(12).wrapping(Wrapping::None));
+        let cell = button(container(content).center_y(Fill))
+            .height(Fill)
+            .padding(Padding::from([0.0, 8.0]))
+            .style(theme::button_segment(c.active))
+            .on_press(c.on_press);
+        line = line.push(match c.tip {
+            Some(t) => tip(cell, t),
+            None => cell.into(),
+        });
+    }
+    container(line)
+        .height(height)
+        .style(theme::segmented_frame)
+        .into()
+}
+
 /// Tooltip with the app's style, below the element.
 pub(crate) fn tip<'a>(
     content: impl Into<Element<'a, Message>>,

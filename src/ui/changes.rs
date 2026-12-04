@@ -22,7 +22,8 @@ use crate::ui::conflicts;
 use crate::ui::detail::{Pick, file_diff_body, layout_switch, with_minimap};
 use crate::ui::icons::{Icon, file_icon, icon};
 use crate::ui::{
-    back_bar, back_button, flat_icon_button, hline, primary_button, status_bar, text_button, tip,
+    Segment, back_bar, back_button, flat_icon_button, hline, primary_button, segmented, status_bar,
+    text_button, tip,
 };
 
 const LIST_W: f32 = 400.0;
@@ -658,42 +659,67 @@ fn list_rows<'a>(app: &'a App, list: &'a [Change], staged: bool) -> Vec<Element<
     }
 }
 
-/// "Liste | Arbre" switch, above the lists.
-fn view_switch(app: &App) -> Element<'_, Message> {
-    let choice = |label: &'static str, tree: bool| {
-        button(container(text(label).size(12)).center_y(Fill))
-            .height(theme::CONTROL_S)
-            .padding(Padding::from([0.0, 10.0]))
-            .style(theme::button_toggle(app.changes_tree == tree))
-            .on_press(Message::SetChangesTree(tree))
-    };
+/// Header band of the files part, under the commit form: "FILES · n" and
+/// the List | Tree control (one control: it is one or the other). On the
+/// block header background, between two lines, so the files part reads as
+/// a panel of its own.
+fn files_band(app: &App) -> Element<'_, Message> {
+    // No count while the status is read (not a false "0").
+    let count = app
+        .changes
+        .as_ref()
+        // Files, not entries: a partly staged file counts once (as the
+        // badge of the top bar).
+        .map(|c| format!("· {}", c.count().files))
+        .unwrap_or_default();
+    let tree = app.changes_tree;
+    let view = segmented(
+        vec![
+            Segment {
+                icon: Some(Icon::List),
+                label: i18n::tr("List", "Liste"),
+                tip: Some(i18n::tr(
+                    "Full paths, one under another",
+                    "Chemins complets, l'un sous l'autre",
+                )),
+                active: !tree,
+                on_press: Message::SetChangesTree(false),
+            },
+            Segment {
+                icon: Some(Icon::Tree),
+                label: i18n::tr("Tree", "Arbre"),
+                tip: Some(i18n::tr(
+                    "Files grouped by folder",
+                    "Fichiers rangés par dossier",
+                )),
+                active: tree,
+                on_press: Message::SetChangesTree(true),
+            },
+        ],
+        theme::CONTROL_S,
+    );
     container(
         row![
             text(i18n::tr("FILES", "FICHIERS"))
                 .size(11)
                 .font(theme::SANS_SEMIBOLD)
                 .color(theme::p().text_2)
+                .wrapping(Wrapping::None),
+            text(count)
+                .size(11)
+                .color(theme::p().text_muted)
                 .wrapping(Wrapping::None)
                 .width(Fill),
-            tip(
-                choice(i18n::tr("List", "Liste"), false),
-                i18n::tr(
-                    "Full paths, one under another",
-                    "Chemins complets, l'un sous l'autre"
-                ),
-            ),
-            tip(
-                choice(i18n::tr("Tree", "Arbre"), true),
-                i18n::tr("Files grouped by folder", "Fichiers rangés par dossier"),
-            ),
+            view,
         ]
         .spacing(4)
         .align_y(Alignment::Center),
     )
-    .padding(Padding::from([0.0, LIST_PAD + 8.0]))
-    .height(theme::BAR_H)
-    .center_y(theme::BAR_H)
+    .padding(Padding::from([0.0, theme::PAD_X]))
+    .height(theme::COLUMN_HEADER_H)
+    .center_y(theme::COLUMN_HEADER_H)
     .width(Fill)
+    .style(theme::block_header)
     .into()
 }
 
@@ -852,7 +878,13 @@ fn commit_form(app: &App) -> Element<'_, Message> {
 
     let mut col = column![]
         .spacing(8)
-        .padding(Padding::from([LIST_PAD, theme::PAD_X]));
+        // 16 px under the Commit button: room before the files band.
+        .padding(Padding {
+            top: LIST_PAD,
+            bottom: 16.0,
+            left: theme::PAD_X,
+            right: theme::PAD_X,
+        });
     if let Some(err) = &app.changes_error {
         col = col.push(
             row![
@@ -1432,9 +1464,17 @@ fn pick_bar(app: &App, staged: bool) -> Element<'_, Message> {
 }
 
 pub fn view(app: &App) -> Element<'_, Message> {
-    let left = column![view_switch(app), file_lists(app), hline(), commit_form(app)]
-        .width(LIST_W)
-        .height(Fill);
+    // The message first (as in VS Code): the field typed in stays put when
+    // rule problems show under it; the file lists give way below.
+    let left = column![
+        commit_form(app),
+        hline(),
+        files_band(app),
+        hline(),
+        file_lists(app)
+    ]
+    .width(LIST_W)
+    .height(Fill);
     let body = row![
         container(left).style(theme::panel).height(Fill),
         container(Space::new())

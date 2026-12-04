@@ -51,6 +51,10 @@ pub enum Icon {
     /// A page with a "+" over a "−": the working tree changes (the
     /// "Changes" button).
     Changes,
+    /// Files one under another (List of the Changes screen).
+    List(Color),
+    /// Files grouped by folder (Tree of the Changes screen).
+    Tree(Color),
     /// Cog wheel: the "Settings" screen.
     Gear,
     /// A broken commit rule: a circled ✕ (error) or a triangle with "!"
@@ -228,6 +232,24 @@ impl<Message> canvas::Program<Message> for Icon {
                     b.line_to(p(9.0, 13.0));
                 });
                 frame.stroke(&head, stroke(c, 1.8));
+            }
+            Icon::List(c) => {
+                // Three rows, each a dot and a line: files one under another.
+                let line = stroke(c, 2.2).with_line_cap(canvas::LineCap::Round);
+                for y in [6.0, 12.0, 18.0] {
+                    frame.fill(&Path::circle(p(4.5, y), 1.4 * s), c);
+                    frame.stroke(&Path::line(p(9.0, y), p(20.0, y)), line);
+                }
+            }
+            Icon::Tree(c) => {
+                // A folder line, its trunk, and two entries set in under it.
+                let line = stroke(c, 2.2).with_line_cap(canvas::LineCap::Round);
+                frame.stroke(&Path::line(p(3.5, 5.0), p(14.0, 5.0)), line);
+                frame.stroke(&Path::line(p(6.5, 5.0), p(6.5, 18.0)), line);
+                for y in [11.5, 18.0] {
+                    frame.stroke(&Path::line(p(6.5, y), p(10.0, y)), line);
+                    frame.stroke(&Path::line(p(13.0, y), p(20.5, y)), line);
+                }
             }
             Icon::Problem { warning, color } => {
                 if warning {

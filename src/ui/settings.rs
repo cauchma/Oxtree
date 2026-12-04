@@ -15,7 +15,9 @@ use crate::settings;
 use crate::sizes::Sizes;
 use crate::theme;
 use crate::ui::icons::{Icon, icon};
-use crate::ui::{back_bar_to, back_button_hint, hline, text_button, theme_item, tip};
+use crate::ui::{
+    Segment, back_bar_to, back_button_hint, hline, segmented, text_button, theme_item, tip,
+};
 
 /// Widest the card gets (px); narrower windows get the window.
 pub(super) const CARD_MAX_W: f32 = 720.0;
@@ -228,24 +230,22 @@ pub(super) fn switch<'a>(
 
 /// One button of a segmented control (as "Blocks | Three columns" of the
 /// conflict screen).
-fn segment<'a>(label: &'a str, active: bool, msg: Message) -> Element<'a, Message> {
-    button(container(text(label).size(12)).center_y(Fill))
-        .height(theme::CONTROL_M)
-        .padding(Padding::from([0.0, 10.0]))
-        .style(theme::button_toggle(active))
-        .on_press(msg)
-        .into()
-}
-
-/// Control of a few choices: `(label, active, message)` for each.
+/// Control of a few exclusive choices: `(label, active, message)` for
+/// each, as one segmented control.
 pub(super) fn segments<'a>(
     choices: impl IntoIterator<Item = (&'a str, bool, Message)>,
 ) -> Element<'a, Message> {
-    let mut line = row![].spacing(4);
-    for (label, active, msg) in choices {
-        line = line.push(segment(label, active, msg));
-    }
-    line.into()
+    let choices = choices
+        .into_iter()
+        .map(|(label, active, on_press)| Segment {
+            icon: None,
+            label,
+            tip: None,
+            active,
+            on_press,
+        })
+        .collect();
+    segmented(choices, theme::CONTROL_M)
 }
 
 fn appearance(app: &App) -> Element<'_, Message> {
