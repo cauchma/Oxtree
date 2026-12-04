@@ -3,12 +3,14 @@
 //! notice when it fails.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use iced::Task;
 
 use super::{App, Message, NoticeAction, background};
 use crate::changes;
 use crate::editor::{self, Choice, Detected, OpenError};
+use crate::merge;
 use crate::repo;
 
 /// The setting, and what was found on this computer for Settings.
@@ -25,6 +27,9 @@ pub struct EditorState {
     /// A diff's file is in the working tree, by path (checked off `view`
     /// when the diff loads). Unknown: the button stays active.
     pub present: HashMap<String, bool>,
+    /// Conflict screen: this file was edited outside since Oxtree read or
+    /// wrote it (nothing written: reload it or overwrite it).
+    pub conflict_changed: Option<usize>,
 }
 
 impl EditorState {
@@ -55,6 +60,12 @@ pub enum EditorMsg {
     Presence(String, bool),
     /// "Open Settings" of the notice of a failure.
     OpenSettings,
+    /// Conflict files whose disk content changed (project, paths).
+    DiskChanged(PathBuf, Vec<String>),
+    /// "Reload from disk" of a conflict file edited outside.
+    Reload(usize),
+    /// "Overwrite with my choices" of a conflict file edited outside.
+    Overwrite(usize),
 }
 
 impl From<EditorMsg> for Message {
@@ -110,6 +121,37 @@ impl App {
                 self.editor.present.insert(path, there);
                 Task::none()
             }
+            EditorMsg::DiskChanged(dir, paths) => {
+                let Some(m) = self.merge.as_ref().filter(|_| dir == self.path) else {
+                    return Task::none();
+                };
+                // The file in view first.
+                let changed = |i: &usize| m.files.get(*i).is_some_and(|f| paths.contains(&f.path));
+                self.editor.conflict_changed = Some(self.conflict_file)
+                    .filter(changed)
+                    .or_else(|| (0..m.files.len()).find(changed));
+                Task::none()
+            }
+            EditorMsg::Reload(file) => {
+                self.editor.conflict_changed = None;
+                let dir = self.path.clone();
+                if let Some(f) = self.merge.as_mut().and_then(|m| m.files.get_mut(file))
+                    && let Err(e) = merge::reload_file(&dir, f)
+                {
+                    self.merge_error = Some(e.to_string());
+                }
+                Task::none()
+            }
+            EditorMsg::Overwrite(file) => {
+                self.editor.conflict_changed = None;
+                let dir = self.path.clone();
+                if let Some(m) = self.merge.as_mut()
+                    && let Err(e) = m.overwrite_file(&dir, file)
+                {
+                    self.merge_error = Some(e.to_string());
+                }
+                Task::none()
+            }
             EditorMsg::OpenSettings => {
                 self.remote_notice = None;
                 self.notice_action = None;
@@ -132,6 +174,31 @@ impl App {
             }),
             |r| match r {
                 Some((found, auto)) => EditorMsg::Detected(found, auto).into(),
+                None => Message::Noop,
+            },
+        )
+    }
+
+    /// Compares, in the background, the conflict files on disk with what
+    /// Oxtree last read or wrote (window focused back from an editor).
+    pub(super) fn conflicts_check(&self) -> Task<Message> {
+        let Some(m) = self.merge.as_ref() else {
+            return Task::none();
+        };
+        let files: Vec<(String, Option<Vec<u8>>)> = m
+            .files
+            .iter()
+            .filter(|f| !f.written)
+            .map(|f| (f.path.clone(), f.disk.clone()))
+            .collect();
+        let dir = self.path.clone();
+        Task::perform(
+            background(move || {
+                let changed = merge::changed_on_disk(&dir, &files);
+                (dir, changed)
+            }),
+            |r| match r {
+                Some((dir, changed)) => EditorMsg::DiskChanged(dir, changed).into(),
                 None => Message::Noop,
             },
         )

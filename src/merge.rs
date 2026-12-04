@@ -15,6 +15,9 @@ pub enum MergeError {
     Git(String),
     Io(String),
     Invalid(String),
+    /// The file on disk is no longer the one Oxtree read or wrote (edited in
+    /// an editor): nothing is written.
+    Changed(String),
 }
 
 impl fmt::Display for MergeError {
@@ -23,6 +26,10 @@ impl fmt::Display for MergeError {
             MergeError::Git(m) => write!(f, "{}: {m}", i18n::tr("Git error", "erreur git")),
             MergeError::Io(m) => write!(f, "{}: {m}", i18n::tr("write error", "erreur d'écriture")),
             MergeError::Invalid(m) => f.write_str(m),
+            MergeError::Changed(path) if i18n::is_fr() => {
+                write!(f, "«\u{a0}{path}\u{a0}» a été modifié dans l'éditeur.")
+            }
+            MergeError::Changed(path) => write!(f, "\"{path}\" was changed in the editor."),
         }
     }
 }
@@ -103,6 +110,9 @@ pub struct ConflictFile {
     pub unsupported: Option<String>,
     /// The file on disk and in the index matches the current choices.
     pub written: bool,
+    /// The file on disk when Oxtree read or last wrote it (`None`: absent):
+    /// a different file on disk was edited outside, it is not overwritten.
+    pub disk: Option<Vec<u8>>,
 }
 
 impl ConflictFile {
@@ -212,8 +222,23 @@ impl MergeState {
         self.set_choice(file, block, choice);
     }
 
-    /// Writes a resolved file to the working tree and stages it.
+    /// Writes a resolved file to the working tree and stages it; refused
+    /// (`MergeError::Changed`) when the file on disk was edited outside.
     pub fn write_file(&mut self, workdir: &Path, file: usize) -> Result<(), MergeError> {
+        self.write_checked(workdir, file, false)
+    }
+
+    /// `write_file` over a file edited outside ("Overwrite with my choices").
+    pub fn overwrite_file(&mut self, workdir: &Path, file: usize) -> Result<(), MergeError> {
+        self.write_checked(workdir, file, true)
+    }
+
+    fn write_checked(
+        &mut self,
+        workdir: &Path,
+        file: usize,
+        force: bool,
+    ) -> Result<(), MergeError> {
         let f = self.files.get_mut(file).ok_or_else(|| {
             MergeError::Invalid(i18n::tr("unknown file", "fichier inconnu").into())
         })?;
@@ -236,13 +261,69 @@ impl MergeState {
                 .into(),
             )
         })?;
-        std::fs::write(root.join(&f.path), content)?;
+        let full = root.join(&f.path);
+        let now = std::fs::read(&full).ok();
+        if !force && now != f.disk {
+            return Err(MergeError::Changed(f.path.clone()));
+        }
+        // Already as it should be (reloaded from the editor): staged as is.
+        if now.as_deref() != Some(content.as_bytes()) {
+            std::fs::write(&full, &content)?;
+        }
+        f.disk = Some(content.into_bytes());
         let mut index = repo.index()?;
         index.add_path(Path::new(&f.path))?;
         index.write()?;
         f.written = true;
         Ok(())
     }
+}
+
+/// Reads a conflicted file again from disk (edited in an editor): its
+/// markers become the blocks, unresolved; without markers left the file is
+/// resolved, staged as it is (not rewritten).
+pub fn reload_file(workdir: &Path, f: &mut ConflictFile) -> Result<(), MergeError> {
+    let repo = repo::discover(workdir)?;
+    let root = repo.workdir().ok_or_else(|| {
+        MergeError::Invalid(
+            i18n::tr(
+                "repository has no working directory",
+                "dépôt sans répertoire de travail",
+            )
+            .into(),
+        )
+    })?;
+    let bytes = std::fs::read(root.join(&f.path))?;
+    let text = String::from_utf8(bytes.clone()).map_err(|_| {
+        MergeError::Invalid(
+            i18n::tr(
+                "non-UTF-8 file: resolve it in your editor or with Git",
+                "fichier non UTF-8 : à résoudre dans votre éditeur ou avec git",
+            )
+            .into(),
+        )
+    })?;
+    f.segments = parse_markers(&text);
+    f.unsupported = None;
+    f.written = false;
+    f.disk = Some(bytes);
+    Ok(())
+}
+
+/// Paths of `files` (path, content Oxtree last read or wrote) whose file on
+/// disk differs now. Reads the disk: off the UI thread.
+pub fn changed_on_disk(workdir: &Path, files: &[(String, Option<Vec<u8>>)]) -> Vec<String> {
+    let Some(root) = repo::discover(workdir)
+        .ok()
+        .and_then(|r| r.workdir().map(Path::to_path_buf))
+    else {
+        return Vec::new();
+    };
+    files
+        .iter()
+        .filter(|(path, disk)| std::fs::read(root.join(path)).ok() != *disk)
+        .map(|(path, _)| path.clone())
+        .collect()
 }
 
 /// Splits a diff3-style merge result into common lines and conflict blocks.
@@ -331,6 +412,9 @@ fn read_conflict(
             MergeError::Invalid(i18n::tr("conflict without entry", "conflit sans entrée").into())
         })?;
     let path = lossy(&entry.path);
+    let disk = repo
+        .workdir()
+        .and_then(|root| std::fs::read(root.join(&path)).ok());
     let base = blob_text(repo, conflict.ancestor.as_ref())?;
     let ours = blob_text(repo, conflict.our.as_ref())?;
     let theirs = blob_text(repo, conflict.their.as_ref())?;
@@ -339,7 +423,7 @@ fn read_conflict(
         if b.contains(&0) {
             Some(
                 i18n::tr(
-                    "binary file: resolve with Git from the command line",
+                    "binary file: resolve it with Git from the command line",
                     "fichier binaire : à résoudre avec git en ligne de commande",
                 )
                 .to_string(),
@@ -347,8 +431,8 @@ fn read_conflict(
         } else if std::str::from_utf8(b).is_err() {
             Some(
                 i18n::tr(
-                    "non-UTF-8 file: resolve with Git from the command line",
-                    "fichier non UTF-8 : à résoudre avec git en ligne de commande",
+                    "non-UTF-8 file: resolve it in your editor or with Git",
+                    "fichier non UTF-8 : à résoudre dans votre éditeur ou avec git",
                 )
                 .to_string(),
             )
@@ -362,6 +446,7 @@ fn read_conflict(
             segments: Vec::new(),
             unsupported,
             written: false,
+            disk,
         });
     }
 
@@ -385,6 +470,7 @@ fn read_conflict(
         segments: parse_markers(&text),
         unsupported: None,
         written: false,
+        disk,
     })
 }
 
@@ -697,6 +783,54 @@ mod tests {
     }
 
     #[test]
+    fn file_edited_outside_is_not_overwritten() {
+        let (dir, _repo) = conflicted();
+        let mut state = load(&dir.0).unwrap().unwrap();
+        state.set_choice(0, 0, vec![Side::Ours]);
+        state.set_choice(0, 1, vec![Side::Ours]);
+        std::fs::write(dir.0.join("f.txt"), "edited\n").unwrap();
+        let files = [(state.files[0].path.clone(), state.files[0].disk.clone())];
+        assert_eq!(changed_on_disk(&dir.0, &files), ["f.txt"]);
+        assert!(matches!(
+            state.write_file(&dir.0, 0),
+            Err(MergeError::Changed(_))
+        ));
+        assert_eq!(
+            std::fs::read_to_string(dir.0.join("f.txt")).unwrap(),
+            "edited\n"
+        );
+        state.overwrite_file(&dir.0, 0).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.0.join("f.txt")).unwrap(),
+            lines("l", "ours2", "ours11")
+        );
+        let files = [(state.files[0].path.clone(), state.files[0].disk.clone())];
+        assert!(changed_on_disk(&dir.0, &files).is_empty());
+    }
+
+    #[test]
+    fn reloaded_file_without_markers_is_resolved() {
+        let (dir, _repo) = conflicted();
+        let mut state = load(&dir.0).unwrap().unwrap();
+        std::fs::write(dir.0.join("f.txt"), "fixed by hand\nno newline").unwrap();
+        reload_file(&dir.0, &mut state.files[0]).unwrap();
+        assert_eq!(state.files[0].block_count(), 0);
+        assert!(state.files[0].is_resolved());
+        state.write_file(&dir.0, 0).unwrap();
+        assert!(state.ready());
+        assert_eq!(
+            std::fs::read_to_string(dir.0.join("f.txt")).unwrap(),
+            "fixed by hand\nno newline"
+        );
+        // Markers left: blocks again, unresolved.
+        let (dir, _repo) = conflicted();
+        let mut state = load(&dir.0).unwrap().unwrap();
+        reload_file(&dir.0, &mut state.files[0]).unwrap();
+        assert_eq!(state.files[0].block_count(), 2);
+        assert!(!state.files[0].is_resolved());
+    }
+
+    #[test]
     fn abort_restores_head() {
         let (dir, repo) = conflicted();
         abort(&dir.0).unwrap();
@@ -717,6 +851,7 @@ mod tests {
             segments: segs,
             unsupported: None,
             written: false,
+            disk: None,
         };
         let mut file = file;
         if let Some(b) = file.block_mut(0) {

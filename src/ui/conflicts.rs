@@ -439,6 +439,42 @@ pub fn view(app: &App) -> Element<'_, Message> {
         ConflictsView::Columns => columns(app, m),
     };
     let mut screen = column![summary(app, m), hline(), body];
+    if let Some(f) = app
+        .editor
+        .conflict_changed
+        .and_then(|i| m.files.get(i).map(|f| (i, f)))
+    {
+        let (i, f) = f;
+        let msg = crate::merge::MergeError::Changed(f.path.clone()).to_string();
+        screen = screen.push(hline()).push(
+            container(
+                row![
+                    text(msg)
+                        .size(12)
+                        .color(theme::p().error_text)
+                        .width(Fill)
+                        .wrapping(Wrapping::None),
+                    text_button(
+                        i18n::tr("Reload from disk", "Recharger depuis le disque"),
+                        theme::CONTROL_S,
+                        Some(Message::Editor(EditorMsg::Reload(i))),
+                    ),
+                    text_button(
+                        i18n::tr("Overwrite with my choices", "Écraser avec mes choix"),
+                        theme::CONTROL_S,
+                        Some(Message::Editor(EditorMsg::Overwrite(i))),
+                    ),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            )
+            .padding(Padding::from([0.0, theme::PAD_X]))
+            .height(theme::BAR_H)
+            .center_y(theme::BAR_H)
+            .width(Fill)
+            .style(theme::filled(theme::p().del_gutter)),
+        );
+    }
     if let Some(err) = &app.merge_error {
         screen = screen.push(hline()).push(
             container(

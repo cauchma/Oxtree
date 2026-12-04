@@ -228,11 +228,15 @@ pub fn view(app: &App) -> Element<'_, Message> {
         LoadState::Ready(_) if app.pr_open => pr::view(app),
         LoadState::Ready(_) if app.changes_open => changes::view(app),
         LoadState::Ready(loaded) if app.conflicts_open && app.merge.is_some() => {
-            let screen = column![
+            let mut screen = column![
                 conflicts::top_bar(loaded, app.conflicts_from_changes),
-                hline(),
-                conflicts::view(app)
+                hline()
             ];
+            // An editor that did not start, as on the other screens.
+            if let Some(n) = remote_notice(app) {
+                screen = screen.push(n).push(hline());
+            }
+            let screen = screen.push(conflicts::view(app));
             // The confirmation veil covers the whole window, top bar included.
             let screen: Element<'_, Message> = match conflicts::confirmation_overlay(app) {
                 Some(overlay) => stack![screen, overlay].into(),

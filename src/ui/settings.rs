@@ -77,6 +77,11 @@ fn back(app: &App) -> Element<'_, Message> {
             i18n::tr("Back", "Retour"),
             i18n::tr("Close settings (Esc)", "Fermer les réglages (Échap)"),
         )
+    } else if app.conflicts_open && app.merge.is_some() {
+        (
+            i18n::tr("Conflicts", "Conflits"),
+            i18n::tr("Back to conflicts (Esc)", "Revenir aux conflits (Échap)"),
+        )
     } else if app.projects_open {
         (
             i18n::tr("Projects", "Projets"),

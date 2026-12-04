@@ -1696,6 +1696,9 @@ impl App {
             Message::Reload => self.reload(),
             // Whatever the screen: the badge of "Changes" follows edits made
             // outside Oxtree (local read only, no network).
+            Message::WindowFocused if self.conflicts_open && self.merge.is_some() => {
+                Task::batch([self.refresh_changes(), self.conflicts_check()])
+            }
             Message::WindowFocused if self.loaded().is_some() => self.refresh_changes(),
             Message::WindowFocused | Message::Noop => Task::none(),
             Message::NoticeExpired(id) => {
@@ -2727,8 +2730,8 @@ impl App {
                 Task::none()
             }
             // No top bar over the conflict screen: no way in from there.
-            Message::ToggleSettings if self.conflicts_open && self.merge.is_some() => Task::none(),
             Message::ToggleSettings if self.settings_open => self.update(Message::CloseSettings),
+            Message::ToggleSettings if self.conflicts_open && self.merge.is_some() => Task::none(),
             // Over the screen it was opened from, which stays as it is (its
             // flags kept): `view` and Escape test `settings_open` first.
             Message::ToggleSettings => {
@@ -3792,6 +3795,8 @@ impl App {
                 match new.files.iter().position(|n| n.path == f.path) {
                     Some(i) => {
                         let mut n = new.files.remove(i);
+                        // What Oxtree last saw: an edit outside stays detected.
+                        n.disk.clone_from(&f.disk);
                         if n.block_count() == f.block_count() {
                             for (a, b) in f.blocks().zip(0..) {
                                 if let Some(nb) = n.block_mut(b) {
@@ -3819,7 +3824,11 @@ impl App {
         if let Some(m) = self.merge.as_mut()
             && let Err(e) = m.write_file(&path, file)
         {
-            self.merge_error = Some(e.to_string());
+            if matches!(e, merge::MergeError::Changed(_)) {
+                self.editor.conflict_changed = Some(file);
+            } else {
+                self.merge_error = Some(e.to_string());
+            }
         }
     }
 
