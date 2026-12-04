@@ -52,6 +52,10 @@ pub fn merge_preview(
     target: &str,
 ) -> Result<MergePreview, RepoError> {
     let repo = discover(workdir)?;
+    // The in-memory merge writes the blobs it merges: kept in memory (a
+    // backend of highest priority), nothing reaches .git/objects.
+    let odb = repo.odb()?;
+    let _mempack = odb.add_new_mempack_backend(1000)?;
     let source_oid = repo.revparse_single(source_ref)?.peel_to_commit()?.id();
     let target_ref = format!("refs/heads/{target}");
     let target_oid = repo.find_reference(&target_ref)?.peel_to_commit()?.id();
@@ -236,6 +240,44 @@ mod tests {
         t.commit(Some("refs/heads/main"), "e", &[d], &[("g", "3\n")]);
         let p = merge_preview(&t.dir, "refs/heads/feat", "main").expect("preview");
         assert_eq!(p.conflicts, vec!["g".to_string()]);
+    }
+
+    fn loose_objects(t: &TempRepo) -> usize {
+        std::fs::read_dir(t.repo.path().join("objects"))
+            .expect("objects")
+            .flatten()
+            .filter(|d| d.file_name().len() == 2)
+            .map(|d| std::fs::read_dir(d.path()).map_or(0, Iterator::count))
+            .sum()
+    }
+
+    #[test]
+    fn preview_writes_no_object() {
+        let mut t = TempRepo::new("pv-nowrite");
+        let lines = |a: &str, z: &str| format!("{a}\n2\n3\n4\n5\n6\n7\n8\n{z}\n");
+        let a = t.commit(
+            Some("refs/heads/main"),
+            "a",
+            &[],
+            &[("f", &lines("1", "9"))],
+        );
+        t.commit(
+            Some("refs/heads/main"),
+            "b",
+            &[a],
+            &[("f", &lines("x", "9"))],
+        );
+        t.commit(
+            Some("refs/heads/feat"),
+            "c",
+            &[a],
+            &[("f", &lines("1", "y"))],
+        );
+        let before = loose_objects(&t);
+        let p = merge_preview(&t.dir, "refs/heads/feat", "main").expect("preview");
+        assert_eq!(p.kind, MergeKind::Merge);
+        assert!(p.conflicts.is_empty());
+        assert_eq!(loose_objects(&t), before);
     }
 
     #[test]
