@@ -10,6 +10,7 @@ use iced::Task;
 use super::{App, Message, NoticeAction, background};
 use crate::changes;
 use crate::editor::{self, Choice, Detected, OpenError};
+use crate::i18n;
 use crate::merge;
 use crate::repo;
 
@@ -51,13 +52,16 @@ impl EditorState {
 pub enum EditorMsg {
     /// Opens a file of the working tree (relative path), at a line if any.
     Open(String, Option<u32>),
+    /// Opens a conflicted file at its `n`-th conflict marker on disk, else
+    /// at the line given.
+    OpenConflict(String, usize, Option<u32>),
     Failed(OpenError),
     /// Editors found, and git's editor program.
     Detected(Vec<Detected>, Option<String>),
     Choose(Choice),
     CommandChanged(String),
-    /// A diff's file is (or is not) in the working tree.
-    Presence(String, bool),
+    /// A diff's file of a project is (or is not) in the working tree.
+    Presence(PathBuf, String, bool),
     /// "Open Settings" of the notice of a failure.
     OpenSettings,
     /// Conflict files whose disk content changed (project, paths).
@@ -77,27 +81,13 @@ impl From<EditorMsg> for Message {
 impl App {
     pub(super) fn editor_update(&mut self, msg: EditorMsg) -> Task<Message> {
         match msg {
-            EditorMsg::Open(path, line) => {
-                let dir = self.path.clone();
-                let choice = self.editor.choice;
-                let command = self.editor.command.clone();
-                Task::perform(
-                    background(move || {
-                        let file = changes::file_on_disk(&dir, &path)
-                            .map_err(|e| OpenError::Other(e.to_string()))?;
-                        let git = (choice == Choice::Auto)
-                            .then(|| repo::editor(&dir))
-                            .flatten();
-                        editor::open(choice, &command, git.as_deref(), &file, line)
-                    }),
-                    |r| match r {
-                        Some(Err(e)) => EditorMsg::Failed(e).into(),
-                        _ => Message::Noop,
-                    },
-                )
-            }
+            EditorMsg::Open(path, line) => self.open_file(path, None, line),
+            EditorMsg::OpenConflict(path, n, line) => self.open_file(path, Some(n), line),
             EditorMsg::Failed(e) => {
-                self.notice_action = e.needs_settings().then_some(NoticeAction::EditorSettings);
+                // The rules editor changed: Settings could not show over it.
+                let offer =
+                    e.needs_settings() && !self.rules_editor.as_ref().is_some_and(|r| r.dirty());
+                self.notice_action = offer.then_some(NoticeAction::EditorSettings);
                 self.remote_notice = Some((false, e.to_string()));
                 self.arm_notice()
             }
@@ -106,6 +96,42 @@ impl App {
                 self.editor.auto = auto;
                 Task::none()
             }
+            other => self.editor_settings_update(other),
+        }
+    }
+
+    /// Opens `path` at `line`, or at its `conflict`-th marker on disk.
+    fn open_file(&self, path: String, conflict: Option<usize>, line: Option<u32>) -> Task<Message> {
+        let dir = self.path.clone();
+        let choice = self.editor.choice;
+        let command = self.editor.command.clone();
+        Task::perform(
+            background(move || {
+                let file = changes::file_on_disk(&dir, &path).map_err(|e| {
+                    let lead = if i18n::is_fr() {
+                        "Impossible d'ouvrir le fichier\u{a0}: "
+                    } else {
+                        "Could not open the file: "
+                    };
+                    OpenError::Other(format!("{lead}{e}"))
+                })?;
+                let line = conflict
+                    .and_then(|n| editor::conflict_line(&file, n))
+                    .or(line);
+                let git = (choice == Choice::Auto)
+                    .then(|| repo::editor(&dir))
+                    .flatten();
+                editor::open(choice, &command, git.as_deref(), &file, line)
+            }),
+            |r| match r {
+                Some(Err(e)) => EditorMsg::Failed(e).into(),
+                _ => Message::Noop,
+            },
+        )
+    }
+
+    fn editor_settings_update(&mut self, msg: EditorMsg) -> Task<Message> {
+        match msg {
             EditorMsg::Choose(choice) => {
                 if self.editor.choice == choice {
                     return Task::none();
@@ -117,8 +143,11 @@ impl App {
                 self.editor.command = command;
                 self.save_settings()
             }
-            EditorMsg::Presence(path, there) => {
-                self.editor.present.insert(path, there);
+            // A late answer for a project left since: dropped.
+            EditorMsg::Presence(dir, path, there) => {
+                if dir == self.path {
+                    self.editor.present.insert(path, there);
+                }
                 Task::none()
             }
             EditorMsg::DiskChanged(dir, paths) => {
@@ -132,6 +161,10 @@ impl App {
                     .or_else(|| (0..m.files.len()).find(changed));
                 Task::none()
             }
+            EditorMsg::Open(..)
+            | EditorMsg::OpenConflict(..)
+            | EditorMsg::Failed(_)
+            | EditorMsg::Detected(..) => Task::none(),
             EditorMsg::Reload(file) => {
                 self.editor.conflict_changed = None;
                 let dir = self.path.clone();
@@ -155,6 +188,10 @@ impl App {
             EditorMsg::OpenSettings => {
                 self.remote_notice = None;
                 self.notice_action = None;
+                // An unchanged rules editor would hide Settings: it closes.
+                if self.rules_editor.as_ref().is_some_and(|r| !r.dirty()) {
+                    self.rules_editor = None;
+                }
                 self.settings_open = true;
                 self.editor_detect()
             }
@@ -212,10 +249,10 @@ impl App {
         Task::perform(
             background(move || {
                 let there = changes::file_on_disk(&dir, &path).is_ok_and(|f| f.is_file());
-                (path, there)
+                (dir, path, there)
             }),
             |r| match r {
-                Some((path, there)) => EditorMsg::Presence(path, there).into(),
+                Some((dir, path, there)) => EditorMsg::Presence(dir, path, there).into(),
                 None => Message::Noop,
             },
         )

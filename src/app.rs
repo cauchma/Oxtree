@@ -1508,6 +1508,7 @@ impl App {
         match message {
             Message::Loaded(asked, _) if asked != self.path => Task::none(),
             Message::Loaded(_, result) => {
+                self.editor.present.clear();
                 match Arc::try_unwrap(result) {
                     Ok(Ok(mut loaded)) => {
                         let refresh = matches!(self.state, LoadState::Ready(_));

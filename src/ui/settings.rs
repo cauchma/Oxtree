@@ -523,14 +523,8 @@ struct Pick(Choice);
 impl std::fmt::Display for Pick {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self.0 {
-            Choice::Auto => i18n::tr(
-                "Automatic (Git editor, else system default)",
-                "Automatique (éditeur de Git, sinon application par défaut)",
-            ),
-            Choice::System => i18n::tr(
-                "System default application",
-                "Application par défaut du système",
-            ),
+            Choice::Auto => i18n::tr("Automatic", "Automatique"),
+            Choice::System => i18n::tr("System default app", "Application par défaut"),
             Choice::Custom => i18n::tr("Custom command…", "Commande personnalisée…"),
             Choice::Editor(k) => k.name(),
         })
@@ -560,16 +554,33 @@ fn editor(app: &App) -> Element<'_, Message> {
     options.extend([Pick(Choice::System), Pick(Choice::Custom)]);
 
     let muted = theme::p().text_muted;
+    let error = theme::p().error_text;
+    // The path of a found editor in mono, as the settings file's.
+    let mut mono = false;
     let (status, color) = match ed.choice {
-        _ if detected.is_none() => ("…".to_string(), muted),
-        Choice::Auto => (
+        Choice::Custom if ed.command.trim().is_empty() => (
             format!(
-                "→ {}",
-                ed.auto.as_deref().unwrap_or(i18n::tr(
-                    "system default application",
-                    "application par défaut du système",
-                ))
+                "⚠ {}",
+                i18n::tr(
+                    "No command: files won't open",
+                    "Aucune commande\u{a0}: les fichiers ne s'ouvriront pas",
+                )
             ),
+            error,
+        ),
+        Choice::Auto | Choice::Editor(_) if detected.is_none() => ("…".to_string(), muted),
+        Choice::Auto => (
+            match ed.auto.as_deref() {
+                Some(p) if i18n::is_fr() => format!("→ {p} (éditeur de Git)"),
+                Some(p) => format!("→ {p} (Git editor)"),
+                None => format!(
+                    "→ {}",
+                    i18n::tr(
+                        "system default application",
+                        "application par défaut du système",
+                    )
+                ),
+            },
             muted,
         ),
         Choice::System => (
@@ -593,10 +604,19 @@ fn editor(app: &App) -> Element<'_, Message> {
             .iter()
             .find(|d| d.editor == k)
         {
-            Some(d) => (format!("✓ {}", d.path.display()), muted),
+            Some(d) => {
+                mono = true;
+                (format!("✓ {}", d.path.display()), muted)
+            }
             None => (
-                format!("⚠ {}", i18n::tr("not found", "introuvable")),
-                theme::p().error_text,
+                format!(
+                    "⚠ {}",
+                    i18n::tr(
+                        "not found: install it or pick another",
+                        "introuvable\u{a0}: installez-le ou choisissez-en un autre",
+                    )
+                ),
+                error,
             ),
         },
     };
@@ -605,17 +625,24 @@ fn editor(app: &App) -> Element<'_, Message> {
     })
     .text_size(13)
     .text_line_height(theme::lh(16.0))
-    .padding(Padding::from([6.0, 8.0]))
+    .padding(Padding::from([6.0, 10.0]))
     .handle(Handle::Arrow {
         size: Some(10.into()),
     })
     .style(theme::pick_list_style)
     .width(Fill);
+    let mut status = text(status)
+        .size(12)
+        .color(color)
+        .wrapping(Wrapping::WordOrGlyph);
+    if mono {
+        status = status.font(theme::MONO);
+    }
     let mut body = column![
         row![
             column![
                 text(i18n::tr("Open files with", "Ouvrir les fichiers avec")).size(13),
-                text(status).size(12).color(color),
+                status,
             ]
             .spacing(4)
             .width(Fill),

@@ -113,6 +113,8 @@ pub struct ConflictFile {
     /// The file on disk when Oxtree read or last wrote it (`None`: absent):
     /// a different file on disk was edited outside, it is not overwritten.
     pub disk: Option<Vec<u8>>,
+    /// A side is binary: nothing to open in an editor.
+    pub binary: bool,
 }
 
 impl ConflictFile {
@@ -419,6 +421,7 @@ fn read_conflict(
     let ours = blob_text(repo, conflict.our.as_ref())?;
     let theirs = blob_text(repo, conflict.their.as_ref())?;
 
+    let binary = [&base, &ours, &theirs].iter().any(|b| b.contains(&0));
     let unsupported = [&base, &ours, &theirs].iter().find_map(|b| {
         if b.contains(&0) {
             Some(
@@ -447,6 +450,7 @@ fn read_conflict(
             unsupported,
             written: false,
             disk,
+            binary,
         });
     }
 
@@ -471,6 +475,7 @@ fn read_conflict(
         unsupported: None,
         written: false,
         disk,
+        binary: false,
     })
 }
 
@@ -852,6 +857,7 @@ mod tests {
             unsupported: None,
             written: false,
             disk: None,
+            binary: false,
         };
         let mut file = file;
         if let Some(b) = file.block_mut(0) {

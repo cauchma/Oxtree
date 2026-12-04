@@ -649,23 +649,32 @@ fn bottom_bar<'a>(app: &'a App, m: &'a MergeState) -> Element<'a, Message> {
     let mut bar = row![container(left).width(Fill).clip(true)]
         .spacing(12)
         .align_y(Alignment::Center);
-    // The file at the current conflict (its line in our version: the file
-    // on disk may have moved a little, the editor gets close enough).
-    if let Some(f) = file.filter(|f| f.unsupported.is_none()) {
-        let line = f
-            .blocks()
-            .nth(app.conflict_cursor)
-            .and_then(|b| u32::try_from(b.line).ok());
-        let hint = match line {
-            Some(n) if i18n::is_fr() => format!("Ouvrir le fichier à la ligne {n}"),
-            Some(n) => format!("Open the file at line {n}"),
-            None => i18n::tr("Open the file", "Ouvrir le fichier").to_string(),
+    // The file at the current conflict: the task finds its marker on disk
+    // (`Block::line`, our version's line, if there is none).
+    if let Some(f) = file.filter(|f| !f.binary) {
+        let block = f.blocks().nth(app.conflict_cursor);
+        let line = block.and_then(|b| u32::try_from(b.line).ok());
+        let k = app.conflict_cursor + 1;
+        let (msg, hint) = if block.is_some() {
+            (
+                EditorMsg::OpenConflict(f.path.clone(), app.conflict_cursor, line),
+                if i18n::is_fr() {
+                    format!("Ouvrir le fichier au conflit {k}")
+                } else {
+                    format!("Open the file at conflict {k}")
+                },
+            )
+        } else {
+            (
+                EditorMsg::Open(f.path.clone(), None),
+                i18n::tr("Open the file", "Ouvrir le fichier").to_string(),
+            )
         };
         bar = bar.push(tip(
             text_button(
                 i18n::tr("Open in editor", "Ouvrir dans l'éditeur"),
                 theme::CONTROL_L,
-                Some(Message::Editor(EditorMsg::Open(f.path.clone(), line))),
+                Some(Message::Editor(msg)),
             ),
             hint,
         ));

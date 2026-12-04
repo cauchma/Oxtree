@@ -52,7 +52,7 @@ enum Syntax {
 }
 
 impl Known {
-    pub const ALL: [Known; 15] = [
+    pub(crate) const ALL: [Known; 15] = [
         Known::VsCode,
         Known::Codium,
         Known::Cursor,
@@ -71,7 +71,7 @@ impl Known {
     ];
 
     /// Stable name in the settings file.
-    pub fn id(self) -> &'static str {
+    pub(crate) fn id(self) -> &'static str {
         match self {
             Known::VsCode => "vscode",
             Known::Codium => "codium",
@@ -92,7 +92,7 @@ impl Known {
     }
 
     /// Name shown to the user.
-    pub fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Known::VsCode => "Visual Studio Code",
             Known::Codium => "VSCodium",
@@ -113,7 +113,7 @@ impl Known {
     }
 
     /// Its command names on the PATH, the usual one first.
-    pub fn programs(self) -> &'static [&'static str] {
+    pub(crate) fn programs(self) -> &'static [&'static str] {
         match self {
             Known::VsCode => &["code"],
             Known::Codium => &["codium"],
@@ -153,12 +153,12 @@ impl Known {
         self.syntax() == Syntax::LineFlag
     }
 
-    pub fn from_id(id: &str) -> Option<Known> {
+    pub(crate) fn from_id(id: &str) -> Option<Known> {
         Known::ALL.into_iter().find(|k| k.id() == id)
     }
 
     /// The editor a program is ("/usr/bin/code", "Code.exe", "subl.cmd").
-    pub fn from_program(program: &str) -> Option<Known> {
+    pub(crate) fn from_program(program: &str) -> Option<Known> {
         let name = program.rsplit(['/', '\\']).next()?.to_ascii_lowercase();
         let name = [".exe", ".cmd", ".bat"]
             .iter()
@@ -237,7 +237,7 @@ pub enum Choice {
 }
 
 impl Choice {
-    pub fn key(self) -> &'static str {
+    pub(crate) fn key(self) -> &'static str {
         match self {
             Choice::Auto => "auto",
             Choice::System => "system",
@@ -247,7 +247,7 @@ impl Choice {
     }
 
     /// An unknown value (a newer version's editor): Automatic.
-    pub fn from_key(key: &str) -> Choice {
+    pub(crate) fn from_key(key: &str) -> Choice {
         match key {
             "system" => Choice::System,
             "custom" => Choice::Custom,
@@ -265,7 +265,7 @@ pub struct Detected {
 
 /// The editors found on this computer (PATH and usual folders). Reads the
 /// disk: never from `view`.
-pub fn detect() -> Vec<Detected> {
+pub(crate) fn detect() -> Vec<Detected> {
     Known::ALL
         .into_iter()
         .filter_map(|editor| locate(editor).map(|path| Detected { editor, path }))
@@ -273,7 +273,7 @@ pub fn detect() -> Vec<Detected> {
 }
 
 /// Where `editor` is installed, if it is.
-pub fn locate(editor: Known) -> Option<PathBuf> {
+pub(crate) fn locate(editor: Known) -> Option<PathBuf> {
     editor
         .programs()
         .iter()
@@ -335,7 +335,7 @@ fn editor_args(editor: Known, file: &Path, line: Option<u32>) -> Vec<OsString> {
 /// Words of a command line: separated by spaces, grouped by single or double
 /// quotes (no escapes: Windows paths keep their backslashes). An unclosed
 /// quote runs to the end.
-pub fn split_command(command: &str) -> Vec<String> {
+pub(crate) fn split_command(command: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut word = String::new();
     let mut in_word = false;
@@ -369,7 +369,7 @@ pub fn split_command(command: &str) -> Vec<String> {
 /// Program and arguments of the custom command for `file` at `line`:
 /// `{file}` and `{line}` replaced (line 1 without a line), the file added at
 /// the end when the command has no `{file}`. `None`: an empty command.
-pub fn custom_args(
+pub(crate) fn custom_args(
     command: &str,
     file: &Path,
     line: Option<u32>,
@@ -391,7 +391,8 @@ pub fn custom_args(
             out
         })
         .collect();
-    if args.is_empty() {
+    // No program: `'' {file}` would start the file itself.
+    if args.first().is_none_or(|p| p.is_empty()) {
         return None;
     }
     if !has_file {
@@ -409,7 +410,7 @@ const TERMINAL_EDITORS: &[&str] = &[
 /// The program of a git editor command line, without its options: they are
 /// for editing a commit message ("code --wait", "notepad++ -multiInst
 /// -nosession"), not a file of the project. `None` for a terminal editor.
-pub fn editor_program(command: &str) -> Option<String> {
+pub(crate) fn editor_program(command: &str) -> Option<String> {
     let command = command.trim();
     let program = match command.strip_prefix(['"', '\'']) {
         Some(rest) => {
@@ -418,12 +419,9 @@ pub fn editor_program(command: &str) -> Option<String> {
         }
         None => command.split_whitespace().next()?,
     };
-    let name = program
-        .rsplit(['/', '\\'])
-        .next()?
-        .trim_end_matches(".exe")
-        .to_ascii_lowercase();
-    (!name.is_empty() && !TERMINAL_EDITORS.contains(&name.as_str())).then(|| program.to_string())
+    let name = program.rsplit(['/', '\\']).next()?.to_ascii_lowercase();
+    let name = name.trim_end_matches(".exe");
+    (!name.is_empty() && !TERMINAL_EDITORS.contains(&name)).then(|| program.to_string())
 }
 
 /// Extensions Windows runs on a double click (or hands to a script host).
@@ -483,7 +481,7 @@ fn runs_when_opened(file: &Path) -> bool {
 
 /// First line of the new version a diff changes: the first added line, or
 /// for a removal, the line that follows it (else the one before).
-pub fn first_changed_line(lines: &[DiffLine]) -> Option<u32> {
+pub(crate) fn first_changed_line(lines: &[DiffLine]) -> Option<u32> {
     let i = lines
         .iter()
         .position(|l| matches!(l.kind, LineKind::Added | LineKind::Removed))?;
@@ -491,6 +489,19 @@ pub fn first_changed_line(lines: &[DiffLine]) -> Option<u32> {
         .iter()
         .find_map(|l| l.new_no)
         .or_else(|| lines[..i].iter().rev().find_map(|l| l.new_no))
+}
+
+/// Line of the `n`-th conflict marker (`<<<<<<<`, from 0) of `file` on
+/// disk. Reads the file: off the UI thread.
+pub(crate) fn conflict_line(file: &Path, n: usize) -> Option<u32> {
+    let text = std::fs::read(file).ok()?;
+    let i = text
+        .split(|b| *b == b'\n')
+        .enumerate()
+        .filter(|(_, l)| l.starts_with(b"<<<<<<<"))
+        .nth(n)?
+        .0;
+    u32::try_from(i + 1).ok()
 }
 
 /// Why a file did not open.
@@ -520,7 +531,7 @@ pub enum OpenError {
 
 impl OpenError {
     /// The setting is the way out: the notice offers to open Settings.
-    pub fn needs_settings(&self) -> bool {
+    pub(crate) fn needs_settings(&self) -> bool {
         !matches!(self, OpenError::Missing(_) | OpenError::Other(_))
     }
 }
@@ -580,7 +591,7 @@ impl fmt::Display for OpenError {
 /// (`repo::editor`, Automatic only). Only Automatic falls back to the
 /// system's default application; a chosen editor that does not start is an
 /// error. Starts a program: run it off the UI thread.
-pub fn open(
+pub(crate) fn open(
     choice: Choice,
     command: &str,
     git_editor: Option<&str>,
@@ -605,7 +616,7 @@ pub fn open(
         }
         Choice::System => open_with_system(file),
         Choice::Editor(k) => {
-            let program = k.programs()[0].to_string();
+            let program = k.programs().first().copied().unwrap_or(k.id()).to_string();
             let not_found = || OpenError::NotFound {
                 editor: k.name().to_string(),
                 program: program.clone(),
@@ -735,6 +746,11 @@ mod tests {
         assert_eq!(p, "kitty");
         assert_eq!(args, os(&["nvim", "+1", "/w/my dir/a.rs"]));
         assert!(custom_args("  ", file, Some(1)).is_none());
+        assert!(custom_args("'' {file}", file, Some(1)).is_none());
+        // A path that looks like a placeholder is not read again.
+        let odd = Path::new("/w/{line}{file}.txt");
+        let (_, args) = custom_args("ed +{line} {file}", odd, Some(3)).expect("cmd");
+        assert_eq!(args, os(&["+3", "/w/{line}{file}.txt"]));
     }
 
     #[test]
@@ -856,6 +872,22 @@ mod tests {
         ];
         assert_eq!(first_changed_line(&at_end), Some(4));
         assert_eq!(first_changed_line(&[]), None);
+    }
+
+    #[test]
+    fn conflict_line_finds_the_nth_marker() {
+        let dir = std::env::temp_dir().join(format!("oxtree-editor-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let f = dir.join("c.txt");
+        std::fs::write(
+            &f,
+            "a\n<<<<<<< ours\nx\n=======\ny\n>>>>>>> t\nb\n<<<<<<< ours\n",
+        )
+        .expect("write");
+        assert_eq!(conflict_line(&f, 0), Some(2));
+        assert_eq!(conflict_line(&f, 1), Some(8));
+        assert_eq!(conflict_line(&f, 2), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
