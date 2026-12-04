@@ -12,7 +12,7 @@ use crate::branch::{self, SwitchError, SwitchTarget, Switched};
 use crate::format::plural;
 use crate::graph;
 use crate::i18n;
-use crate::repo::{HeadState, RefKind};
+use crate::repo::{HeadState, RefInfo, RefKind};
 
 /// What a switch from a ref row would do, read from the loaded graph.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,7 +82,7 @@ fn refusal(name: &str, e: &SwitchError) -> String {
             let n = plural(files.len(), "file", "files", "fichier", "fichiers");
             let advice = i18n::tr(
                 "Commit or discard them, then try again.",
-                "Commitez-les ou annulez-les, puis recommencez.",
+                "Commitez-les ou abandonnez-les, puis recommencez.",
             );
             if fr {
                 format!(
@@ -191,51 +191,74 @@ fn success(name: &str, s: &Switched) -> String {
     lines.join("\n")
 }
 
+/// What switching from `refs[index]` would do, `head` being checked out;
+/// `None` for a tag or a remote branch of no known remote.
+pub(crate) fn plan_switch(refs: &[RefInfo], head: &HeadState, index: usize) -> Option<SwitchPlan> {
+    let r = refs.get(index)?;
+    let head_branch = match head {
+        HeadState::Branch { name, .. } | HeadState::Unborn { name } => Some(name.as_str()),
+        HeadState::Detached { .. } => None,
+    };
+    match r.kind {
+        RefKind::Tag => None,
+        RefKind::Local => Some(SwitchPlan {
+            target: SwitchTarget::Local {
+                name: r.name.clone(),
+            },
+            current: head_branch == Some(r.name.as_str()),
+            homonym: None,
+        }),
+        RefKind::Remote => {
+            // Resolved on load: a remote name may hold a "/".
+            let remote = r.remote.as_deref()?;
+            let branch = r.name.strip_prefix(remote)?.strip_prefix('/')?;
+            let local = refs
+                .iter()
+                .find(|l| l.kind == RefKind::Local && l.name == branch);
+            Some(match local {
+                Some(l) => SwitchPlan {
+                    target: SwitchTarget::Local {
+                        name: l.name.clone(),
+                    },
+                    current: head_branch == Some(l.name.as_str()),
+                    homonym: (l.upstream.as_deref() != Some(r.name.as_str()))
+                        .then(|| l.upstream.clone()),
+                },
+                None => SwitchPlan {
+                    target: SwitchTarget::Track {
+                        local: branch.to_string(),
+                        // Full name: never ambiguous, never read as an option.
+                        remote_ref: format!("refs/remotes/{}", r.name),
+                    },
+                    current: false,
+                    homonym: None,
+                },
+            })
+        }
+    }
+}
+
 impl App {
-    /// What switching from the ref at `index` would do; `None` for a tag or
-    /// a remote branch of no known remote.
+    /// What switching from the ref at `index` would do (`plan_switch`).
     pub fn switch_plan(&self, index: usize) -> Option<SwitchPlan> {
         let data = &self.loaded()?.data;
-        let r = data.refs.get(index)?;
-        let head_branch = match &data.head {
-            HeadState::Branch { name, .. } | HeadState::Unborn { name } => Some(name.as_str()),
-            HeadState::Detached { .. } => None,
+        plan_switch(&data.refs, &data.head, index)
+    }
+
+    /// Commits of a detached HEAD on no branch, and its short hash.
+    fn detached_orphans(&self) -> (usize, Option<String>) {
+        let Some(data) = self.loaded().map(|l| &l.data) else {
+            return (0, None);
         };
-        match r.kind {
-            RefKind::Tag => None,
-            RefKind::Local => Some(SwitchPlan {
-                target: SwitchTarget::Local {
-                    name: r.name.clone(),
-                },
-                current: head_branch == Some(r.name.as_str()),
-                homonym: None,
-            }),
-            RefKind::Remote => {
-                let remote = r.remote.as_deref()?;
-                let branch = r.name.strip_prefix(remote)?.strip_prefix('/')?;
-                let local = data
-                    .refs
-                    .iter()
-                    .find(|l| l.kind == RefKind::Local && l.name == branch);
-                Some(match local {
-                    Some(l) => SwitchPlan {
-                        target: SwitchTarget::Local {
-                            name: l.name.clone(),
-                        },
-                        current: head_branch == Some(l.name.as_str()),
-                        homonym: (l.upstream.as_deref() != Some(r.name.as_str()))
-                            .then(|| l.upstream.clone()),
-                    },
-                    None => SwitchPlan {
-                        target: SwitchTarget::Track {
-                            local: branch.to_string(),
-                            remote_ref: r.name.clone(),
-                        },
-                        current: false,
-                        homonym: None,
-                    },
-                })
+        match data.head {
+            HeadState::Detached { target } => {
+                let parents: Vec<Vec<usize>> =
+                    data.commits.iter().map(|c| c.parents.clone()).collect();
+                let others: Vec<usize> = data.refs.iter().map(|r| r.target).collect();
+                let n = graph::unique_commits(&parents, target, &others);
+                (n, data.commits.get(target).map(|c| c.short.clone()))
             }
+            _ => (0, None),
         }
     }
 
@@ -333,6 +356,10 @@ impl App {
             .is_some_and(|c| c.ref_index == index && matches!(c.target, BranchTarget::Switch(_)));
         if asked {
             return Task::none();
+        }
+        // Another question, not confirmed yet: this one replaces it.
+        if self.branch_confirm.as_ref().is_some_and(|c| !c.running) {
+            self.branch_confirm = None;
         }
         let Some(loaded) = self.loaded() else {
             return Task::none();
@@ -467,6 +494,8 @@ impl App {
             HeadState::Branch { name, .. } => Some(name.clone()),
             _ => None,
         });
+        let (orphans, hash) = self.detached_orphans();
+        self.switch_orphans = hash.filter(|_| orphans > 0);
         self.branch_busy = true;
         self.switching = true;
         self.remote_notice = None;
@@ -505,14 +534,34 @@ impl App {
             Ok(s) => {
                 self.highlight = None;
                 self.select_head_on_load = true;
-                self.remote_notice = Some((true, success(name, &s)));
+                // Amending the commit of the branch left makes no sense.
+                if self.amend {
+                    self.amend = false;
+                    if let Some((subject, body)) = self.draft_before_amend.take() {
+                        self.commit_subject = subject;
+                        self.commit_body = iced::widget::text_editor::Content::with_text(&body);
+                    }
+                    self.recheck();
+                }
+                let mut text = success(name, &s);
+                if let Some(hash) = self.switch_orphans.take() {
+                    text.push('\n');
+                    text.push_str(&if i18n::is_fr() {
+                        format!("{hash} n'est plus sur aucune branche")
+                    } else {
+                        format!("{hash} is no longer on any branch")
+                    });
+                }
+                self.remote_notice = Some((true, text));
                 self.notice_action = prev.filter(|p| p != name).map(NoticeAction::SwitchBack);
                 Task::batch([self.reload(), self.arm_notice()])
             }
             Err(e) => {
                 self.remote_notice = Some((false, refusal(name, &e)));
                 self.notice_action = match &e {
-                    SwitchError::WouldOverwrite(_) => Some(NoticeAction::OpenChanges),
+                    SwitchError::WouldOverwrite(_) | SwitchError::Untracked(_) => {
+                        Some(NoticeAction::OpenChanges)
+                    }
                     SwitchError::Worktree(p) => Some(NoticeAction::OpenWorktree(p.clone())),
                     _ => None,
                 };
@@ -542,6 +591,81 @@ mod tests {
         assert!(!is_double_click(Some((2, t0)), 3, soon));
         let late = t0 + Duration::from_millis(800);
         assert!(!is_double_click(Some((3, t0)), 3, late));
+    }
+
+    fn r(name: &str, kind: RefKind, upstream: Option<&str>, remote: Option<&str>) -> RefInfo {
+        RefInfo {
+            name: name.to_string(),
+            kind,
+            target: 0,
+            ahead_behind: None,
+            upstream: upstream.map(str::to_string),
+            is_head: false,
+            remote: remote.map(str::to_string),
+        }
+    }
+
+    fn local(name: &str) -> SwitchTarget {
+        SwitchTarget::Local {
+            name: name.to_string(),
+        }
+    }
+
+    #[test]
+    fn plans() {
+        let refs = vec![
+            r("main", RefKind::Local, Some("origin/main"), None),
+            r("feat", RefKind::Local, None, None),
+            r("fix", RefKind::Local, Some("origin/fix"), None),
+            r("origin/main", RefKind::Remote, None, Some("origin")),
+            r("origin/feat", RefKind::Remote, None, Some("origin")),
+            r("origin/fix", RefKind::Remote, None, Some("origin")),
+            r("origin/new", RefKind::Remote, None, Some("origin")),
+            r("my/remote/x", RefKind::Remote, None, Some("my/remote")),
+            r("lost/y", RefKind::Remote, None, None),
+            r("v1", RefKind::Tag, None, None),
+        ];
+        let head = HeadState::Branch {
+            name: "main".to_string(),
+            target: 0,
+        };
+        let plan = |i| plan_switch(&refs, &head, i);
+        // Local: current or not.
+        let p = plan(0).expect("main");
+        assert!(p.current);
+        let p = plan(1).expect("feat");
+        assert_eq!(
+            (p.target, p.current, p.homonym),
+            (local("feat"), false, None)
+        );
+        // Remote whose local tracks it: that local, current or not.
+        assert!(plan(3).expect("origin/main").current);
+        let p = plan(5).expect("origin/fix");
+        assert_eq!((p.target, p.homonym), (local("fix"), None));
+        // Namesake that does not track it: asked.
+        let p = plan(4).expect("origin/feat");
+        assert_eq!((p.target, p.homonym), (local("feat"), Some(None)));
+        // No local: created, tracking the full remote ref.
+        let track = |l: &str, r: &str| SwitchTarget::Track {
+            local: l.to_string(),
+            remote_ref: r.to_string(),
+        };
+        assert_eq!(
+            plan(6).expect("origin/new").target,
+            track("new", "refs/remotes/origin/new")
+        );
+        // A remote name with a "/".
+        assert_eq!(
+            plan(7).expect("my/remote/x").target,
+            track("x", "refs/remotes/my/remote/x")
+        );
+        // No known remote, tag, out of range: nothing.
+        assert!(plan(8).is_none());
+        assert!(plan(9).is_none());
+        assert!(plan(42).is_none());
+        // Detached HEAD: no branch is current.
+        let detached = HeadState::Detached { target: 0 };
+        assert!(!plan_switch(&refs, &detached, 0).expect("main").current);
     }
 
     #[test]

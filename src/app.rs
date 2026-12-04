@@ -480,6 +480,9 @@ pub struct App {
     pub branch_busy: bool,
     /// That operation is a switch (its button reads "Switching…").
     pub switching: bool,
+    /// Short hash of the detached HEAD a switch leaves with commits on no
+    /// branch (told in the success notice).
+    switch_orphans: Option<String>,
     /// A switch succeeded: select HEAD once the graph is read again.
     select_head_on_load: bool,
     /// Last click on a ref row of the sidebar (double-click: switch).
@@ -1062,6 +1065,7 @@ impl App {
             branch_confirm: None,
             branch_busy: false,
             switching: false,
+            switch_orphans: None,
             select_head_on_load: false,
             last_ref_click: None,
             editor: EditorState::new(saved.editor, saved.editor_command.clone()),
@@ -3394,6 +3398,7 @@ impl App {
             return false;
         };
         !ch.busy_state
+            && !self.switching
             && !self.commit_subject.trim().is_empty()
             && (!ch.staged.is_empty() || self.amend)
             && !(self.commit_level() == Level::Error && !self.violations.is_empty())
@@ -3709,6 +3714,10 @@ impl App {
         is_commit: bool,
         op: impl FnOnce(&std::path::Path) -> Result<(), RepoError> + Send + 'static,
     ) -> Task<Message> {
+        // The working tree is changing under a switch.
+        if self.switching {
+            return Task::none();
+        }
         let path = self.path.clone();
         Task::perform(background(move || op(&path)), move |r| {
             Message::ChangesOpDone(

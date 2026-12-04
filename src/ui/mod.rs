@@ -21,6 +21,7 @@ use iced::widget::{
 use iced::{Alignment, Element, Fill, Length, Padding, mouse};
 
 use crate::app::{App, LoadState, Loaded, Message, NoticeAction};
+use crate::branch::SwitchTarget;
 use crate::format;
 use crate::i18n;
 use crate::remote::RemoteOp;
@@ -980,11 +981,13 @@ fn top_bar(app: &App) -> Element<'_, Message> {
 /// Actions on the highlighted branch, after the text of its bar: "Switch"
 /// (hidden for the current branch and tags; disabled, with the reason on
 /// hover, when it cannot start now). Room for more to its right.
+/// Longest branch name shown whole in the highlight bar.
+const BANNER_NAME_CHARS: usize = 40;
+
 fn branch_actions<'a>(
     app: &App,
     bar: iced::widget::Row<'a, Message>,
     index: usize,
-    name: &str,
 ) -> iced::widget::Row<'a, Message> {
     let Some(plan) = app.switch_plan(index).filter(|p| !p.current) else {
         return bar;
@@ -1020,10 +1023,22 @@ fn branch_actions<'a>(
         i18n::tr("Switch", "Basculer")
     };
     let msg = blocked.is_none().then_some(Message::SwitchBranch(index));
-    let hint = blocked.unwrap_or_else(|| {
-        if i18n::is_fr() {
+    let hint = blocked.unwrap_or_else(|| match (&plan.target, i18n::is_fr()) {
+        (SwitchTarget::Track { local, remote_ref }, fr) => {
+            let up = remote_ref
+                .strip_prefix("refs/remotes/")
+                .unwrap_or(remote_ref);
+            if fr {
+                format!("Créer {local} (suit {up}) et basculer dessus")
+            } else {
+                format!("Create {local} (tracking {up}) and switch to it")
+            }
+        }
+        // From a remote branch: the local branch it lands on.
+        (SwitchTarget::Local { name }, true) => {
             format!("Basculer sur «\u{a0}{name}\u{a0}» (double-clic sur la branche)")
-        } else {
+        }
+        (SwitchTarget::Local { name }, false) => {
             format!("Switch to \u{201c}{name}\u{201d} (double-click the branch)")
         }
     });
@@ -1038,9 +1053,18 @@ fn branch_banner<'a>(app: &'a App, loaded: &'a Loaded) -> Option<Element<'a, Mes
         text(i18n::tr("Highlighted branch:", "Branche mise en avant :"))
             .size(12)
             .color(theme::p().text_2),
-        container(text(&r.name).size(11).font(theme::MONO))
+        // Cut (full name on hover): the actions and ✕ stay in sight.
+        tip(
+            container(
+                text(crate::format::ellipsize(&r.name, BANNER_NAME_CHARS).into_owned())
+                    .size(11)
+                    .font(theme::MONO)
+                    .wrapping(Wrapping::None)
+            )
             .padding(Padding::from([1.0, 7.0]))
             .style(theme::label(color, false)),
+            r.name.as_str(),
+        ),
         container(
             text(i18n::tr("other rows dimmed", "autres lignes estompées"))
                 .size(12)
@@ -1052,7 +1076,7 @@ fn branch_banner<'a>(app: &'a App, loaded: &'a Loaded) -> Option<Element<'a, Mes
     ]
     .spacing(8)
     .align_y(Alignment::Center);
-    let banner = branch_actions(app, banner, h.ref_index, &r.name).push(tip(
+    let banner = branch_actions(app, banner, h.ref_index).push(tip(
         flat_icon_button(
             "✕",
             theme::CONTROL_S,
@@ -1655,7 +1679,7 @@ fn remote_notice(app: &App) -> Option<Element<'_, Message>> {
         }
         Some(NoticeAction::OpenChanges) => {
             bar = bar.push(action(
-                i18n::tr("Open Changes", "Ouvrir Modifications"),
+                i18n::tr("View changes", "Voir les modifications"),
                 Message::OpenChanges,
             ));
         }

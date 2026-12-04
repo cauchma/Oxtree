@@ -242,14 +242,9 @@ fn small_button_w(label: &str) -> f32 {
 fn banner_button<'a>(
     label: String,
     msg: Option<Message>,
-    danger: bool,
+    style: fn(&iced::Theme, button::Status) -> button::Style,
     room: f32,
 ) -> Element<'a, Message> {
-    let style = if danger {
-        theme::button_danger
-    } else {
-        theme::button_secondary
-    };
     if small_button_w(&label) <= room {
         return text_button(label, theme::CONTROL_S, msg)
             .style(style)
@@ -422,6 +417,21 @@ fn switch_banner<'a>(
     } else {
         format!("Switch to \u{201c}{x}\u{201d}?")
     };
+    if ask.homonym.is_some() {
+        // The remote branch the question was asked from.
+        let remote = app
+            .loaded()
+            .and_then(|l| l.data.refs.get(c.ref_index))
+            .map_or("", |r| r.name.as_str());
+        details.push(if fr {
+            format!(
+                "Oxtree basculera sur la branche locale telle quelle{nb}; \
+                 {remote} n'y est pas appliquée."
+            )
+        } else {
+            format!("Oxtree switches to the local branch as it is; {remote} is not applied to it.")
+        });
+    }
     if c.lost > 0 {
         let n = plural(c.lost, "commit", "commits", "commit", "commits");
         let h = &c.hash;
@@ -489,7 +499,7 @@ fn switch_banner<'a>(
             confirm: (!c.running && app.switch_refused(&ask.target).is_none())
                 .then_some(Message::ConfirmSwitch),
             running: c.running,
-            danger: false,
+            danger: c.lost > 0,
         },
         width,
     )
@@ -550,10 +560,16 @@ fn question_banner<'a>(q: Question<'a>, width: f32) -> Element<'a, Message> {
     let cancel = banner_button(
         cancel,
         (!running).then_some(Message::CancelDeleteBranch),
-        false,
+        theme::button_secondary,
         room,
     );
-    let confirm = banner_button(action, confirm, danger, room);
+    // Primary unless it destroys something (deletion, commits left on no branch).
+    let style = if danger {
+        theme::button_danger
+    } else {
+        theme::button_primary
+    };
+    let confirm = banner_button(action, confirm, style, room);
     let tint = if danger {
         theme::p().del
     } else {

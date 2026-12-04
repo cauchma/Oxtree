@@ -598,7 +598,7 @@ mod tests {
             ok(&dir, &["update-ref", "refs/remotes/origin/x", "feat"]);
             let target = SwitchTarget::Track {
                 local: "x".to_string(),
-                remote_ref: "origin/x".to_string(),
+                remote_ref: "refs/remotes/origin/x".to_string(),
             };
             let s = switch(&dir, &target).expect("switch");
             assert!(s.created);
