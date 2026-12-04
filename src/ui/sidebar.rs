@@ -486,7 +486,8 @@ fn switch_banner<'a>(
             details,
             link,
             action,
-            confirm: (!c.running && !app.branch_busy).then_some(Message::ConfirmSwitch),
+            confirm: (!c.running && app.switch_refused(&ask.target).is_none())
+                .then_some(Message::ConfirmSwitch),
             running: c.running,
             danger: false,
         },
@@ -577,6 +578,37 @@ fn question_banner<'a>(q: Question<'a>, width: f32) -> Element<'a, Message> {
         .into()
 }
 
+/// Refs of `kind` listed in the sidebar (filter and "On origin only").
+fn listed<'a>(app: &App, loaded: &'a Loaded, kind: RefKind) -> Vec<(usize, &'a RefInfo)> {
+    let filter = app.ref_filter.trim().to_lowercase();
+    let keep = |name: &str| filter.is_empty() || name.to_lowercase().contains(&filter);
+    let data = &loaded.data;
+    data.refs
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.kind == kind && keep(&r.name))
+        .filter(|(_, r)| !(app.only_origin && kind == RefKind::Local) || on_remote(data, r))
+        .collect()
+}
+
+/// Top of the row of ref `index` in the sidebar's scrolled content (no
+/// question open above it), or `None` when the row is not listed. Mirrors
+/// the layout of `panel`.
+pub(crate) fn row_y(app: &App, loaded: &Loaded, index: usize) -> Option<f32> {
+    // Padding, filter field, gap, "On origin only", gap.
+    let mut y = 16.0 + 28.0 + 16.0 + theme::ITEM_H + 16.0;
+    // Section header: 11 px text and 4 px under it.
+    let header = 18.0;
+    for kind in [RefKind::Local, RefKind::Remote, RefKind::Tag] {
+        let items = listed(app, loaded, kind);
+        if let Some(pos) = items.iter().position(|(i, _)| *i == index) {
+            return Some(y + header + pos as f32 * theme::ITEM_H);
+        }
+        y += header + items.len() as f32 * theme::ITEM_H + 16.0;
+    }
+    None
+}
+
 pub fn panel<'a>(app: &'a App, loaded: &'a Loaded, width: f32) -> Element<'a, Message> {
     let filter = app.ref_filter.trim().to_lowercase();
     let keep = |name: &str| filter.is_empty() || name.to_lowercase().contains(&filter);
@@ -623,13 +655,7 @@ pub fn panel<'a>(app: &'a App, loaded: &'a Loaded, width: f32) -> Element<'a, Me
         ("TAGS".to_string(), RefKind::Tag),
     ];
     for (title, kind) in groups {
-        let items: Vec<(usize, &RefInfo)> = data
-            .refs
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| r.kind == kind && keep(&r.name))
-            .filter(|(_, r)| !(app.only_origin && kind == RefKind::Local) || on_remote(data, r))
-            .collect();
+        let items = listed(app, loaded, kind);
         let mut col = column![section_header(title, items.len())];
         for (i, r) in items {
             col = col.push(ref_item(app, loaded, i, r, width));
@@ -682,6 +708,7 @@ pub fn panel<'a>(app: &'a App, loaded: &'a Loaded, width: f32) -> Element<'a, Me
 
     container(
         scrollable(container(sections).padding(Padding::from([16.0, 12.0])))
+            .id(iced::widget::Id::new(crate::app::SIDEBAR_ID))
             .direction(theme::vertical_scrollbar())
             .style(theme::scroll_style)
             .height(Fill),

@@ -45,6 +45,8 @@ pub const CONFLICT_ID: &str = "conflict-body";
 pub const COMMIT_ID: &str = "commit-subject";
 pub const PR_TITLE_ID: &str = "pr-title";
 pub const OPEN_ID: &str = "open-repo";
+/// Scroll of the branches sidebar.
+pub const SIDEBAR_ID: &str = "sidebar";
 fn busy_switch() -> &'static str {
     i18n::tr(
         "A network operation is in progress: wait for it to finish before switching projects.",
@@ -1901,7 +1903,7 @@ impl App {
                 }
             },
             Message::RemoteRun(op) => {
-                if self.remote_busy.is_some() || self.loaded().is_none() {
+                if self.remote_busy.is_some() || self.branch_busy || self.loaded().is_none() {
                     return Task::none();
                 }
                 // A branch without upstream: the first push publishes it.
@@ -3087,7 +3089,7 @@ impl App {
                     self.click_ref(i)
                 }
             }
-            Message::SwitchBranch(i) => self.ask_switch(i),
+            Message::SwitchBranch(i) => Task::batch([self.ask_switch(i), self.reveal_question()]),
             Message::ConfirmSwitch => self.confirm_switch(),
             Message::BranchSwitched(asked, name, prev, result) => {
                 self.branch_switched(&asked, &name, prev, result)

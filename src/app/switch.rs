@@ -242,6 +242,23 @@ impl App {
     /// Why a switch to `target` cannot start now, from what is already
     /// loaded (git checks the rest in the background).
     pub fn switch_blocked(&self, target: &SwitchTarget) -> Option<String> {
+        if let Some(reason) = self.switch_refused(target) {
+            return Some(reason);
+        }
+        if self.branch_confirm.is_some() {
+            return Some(
+                i18n::tr(
+                    "A confirmation is already open",
+                    "Une confirmation est déjà ouverte",
+                )
+                .to_string(),
+            );
+        }
+        None
+    }
+
+    /// `switch_blocked` except for an open question (the one confirmed).
+    pub fn switch_refused(&self, target: &SwitchTarget) -> Option<String> {
         if self.branch_busy || self.remote_busy.is_some() {
             return Some(
                 i18n::tr(
@@ -259,16 +276,26 @@ impl App {
         {
             return Some(worktree_reason(target.local(), &w.path));
         }
-        if self.branch_confirm.is_some() {
-            return Some(
-                i18n::tr(
-                    "A confirmation is already open",
-                    "Une confirmation est déjà ouverte",
-                )
-                .to_string(),
-            );
-        }
         None
+    }
+
+    /// Scrolls the sidebar to the question just opened (asked from the
+    /// highlight bar or a notice: its row may be out of sight).
+    pub(super) fn reveal_question(&self) -> Task<Message> {
+        let y = self.branch_confirm.as_ref().and_then(|c| {
+            self.loaded()
+                .and_then(|l| crate::ui::sidebar::row_y(self, l, c.ref_index))
+        });
+        match y {
+            Some(y) => iced::widget::operation::scroll_to(
+                iced::widget::Id::new(super::SIDEBAR_ID),
+                iced::widget::scrollable::AbsoluteOffset {
+                    x: None,
+                    y: Some((y - crate::theme::ITEM_H).max(0.0)),
+                },
+            ),
+            None => Task::none(),
+        }
     }
 
     /// Double-click on a ref row (the first click already highlighted it,
@@ -367,22 +394,39 @@ impl App {
             }),
             running: false,
         });
+        // Never a question out of sight ("Back to" with the sidebar hidden
+        // or the row filtered out): its row is shown.
+        let shown = self.sidebar_open
+            && self
+                .loaded()
+                .and_then(|l| crate::ui::sidebar::row_y(self, l, index))
+                .is_some();
+        if !shown {
+            self.sidebar_open = true;
+            self.ref_filter.clear();
+            self.only_origin = false;
+        }
         Task::none()
     }
 
     /// "Switch" of the question.
     pub(super) fn confirm_switch(&mut self) -> Task<Message> {
-        if self.branch_busy {
-            return Task::none();
-        }
-        let Some(c) = self.branch_confirm.as_mut().filter(|c| !c.running) else {
-            return Task::none();
-        };
-        let BranchTarget::Switch(ask) = &c.target else {
+        let Some(BranchTarget::Switch(ask)) = self
+            .branch_confirm
+            .as_ref()
+            .filter(|c| !c.running)
+            .map(|c| &c.target)
+        else {
             return Task::none();
         };
         let target = ask.target.clone();
-        c.running = true;
+        // A Pull started since would move the wrong branch.
+        if self.switch_refused(&target).is_some() {
+            return Task::none();
+        }
+        if let Some(c) = self.branch_confirm.as_mut() {
+            c.running = true;
+        }
         self.run_switch(target)
     }
 
@@ -398,7 +442,7 @@ impl App {
             Some(i) => {
                 self.remote_notice = None;
                 self.notice_action = None;
-                self.ask_switch(i)
+                Task::batch([self.ask_switch(i), self.reveal_question()])
             }
             None => {
                 self.remote_notice = Some((

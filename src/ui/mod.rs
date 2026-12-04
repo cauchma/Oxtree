@@ -12,7 +12,7 @@ mod projects;
 mod rules;
 mod search;
 mod settings;
-mod sidebar;
+pub(crate) mod sidebar;
 
 use iced::widget::text::Wrapping;
 use iced::widget::{
@@ -734,7 +734,8 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
         "Push".to_string()
     };
     let busy = app.remote_busy;
-    let enabled = loaded.is_some() && busy.is_none();
+    // Not during a branch switch either: a Pull would move the wrong branch.
+    let enabled = loaded.is_some() && busy.is_none() && !app.branch_busy;
     // Only one action is highlighted: Push, when there is something to push.
     let sync_button = |op: RemoteOp, label: String, primary: bool, hint: &'static str| {
         let running = busy.is_some_and(|b| b.label() == op.label());
@@ -750,7 +751,7 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
             } else {
                 text_button(label, theme::CONTROL_M, msg)
             },
-            if busy.is_some() && !running {
+            if (busy.is_some() || app.branch_busy) && !running {
                 i18n::tr(
                     "An operation is already in progress…",
                     "Une opération est déjà en cours…",
@@ -988,7 +989,31 @@ fn branch_actions<'a>(
     let Some(plan) = app.switch_plan(index).filter(|p| !p.current) else {
         return bar;
     };
-    let blocked = app.switch_blocked(&plan.target);
+    // The question opens under the row: never out of sight.
+    let row_shown = app.sidebar_open
+        && app
+            .loaded()
+            .and_then(|l| sidebar::row_y(app, l, index))
+            .is_some();
+    let blocked = if !app.sidebar_open {
+        Some(
+            i18n::tr(
+                "Show branches (Ctrl+B) to switch",
+                "Affichez les branches (Ctrl+B) pour basculer",
+            )
+            .to_string(),
+        )
+    } else if !row_shown {
+        Some(
+            i18n::tr(
+                "Clear the branch filter to switch",
+                "Videz le filtre des branches pour basculer",
+            )
+            .to_string(),
+        )
+    } else {
+        app.switch_blocked(&plan.target)
+    };
     let label = if app.switching {
         i18n::tr("Switching…", "Bascule…")
     } else {
