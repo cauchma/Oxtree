@@ -8,11 +8,12 @@ use iced::widget::{
 use iced::{Alignment, Element, Fill, Padding};
 
 use crate::app::{App, Base, MsgLevel, NameCheck, NewBranch, PopupMode, PopupMsg, check_message};
+use crate::format::{self, plural};
 use crate::i18n;
 use crate::repo::RefKind;
 use crate::theme;
 use crate::ui::icons::{Icon, icon};
-use crate::ui::{flat_icon_button, primary_button, text_button, tip};
+use crate::ui::{flat_icon_button, label_w, primary_button, text_button, tip};
 
 use super::Message;
 
@@ -28,7 +29,7 @@ fn msg(m: PopupMsg) -> Message {
 /// `top_bar`), brought back into the window.
 fn left(app: &App, width: f32) -> f32 {
     // Bar padding, sidebar button, gap, logo, gap, project button, gap.
-    let x = theme::PAD_X + theme::CONTROL_M + 12.0 + 18.0 + 12.0 + app.popup_anchor + 12.0;
+    let x = super::IDENTITY_X + app.popup_anchor + 12.0;
     x.min(app.window.width - 20.0 - width).max(20.0)
 }
 
@@ -122,9 +123,12 @@ fn name_message<'a>(app: &'a App, f: &'a NewBranch) -> Element<'a, Message> {
             None
         }
     });
-    let Some((level, message)) = said else {
+    let Some((level, mut message)) = said else {
         return Space::new().height(16).into();
     };
+    if matches!(check, NameCheck::Exists { current: true, .. }) {
+        message.push_str(i18n::tr(" (you are on it)", " (vous êtes dessus)"));
+    }
     let (mark, color) = match level {
         MsgLevel::Muted => (None, theme::p().text_muted),
         MsgLevel::Error => (
@@ -191,7 +195,12 @@ fn name_message<'a>(app: &'a App, f: &'a NewBranch) -> Element<'a, Message> {
     line.push(lines.width(Fill)).into()
 }
 
-/// "From": the base, fixed by the entry used.
+/// Room for "From"'s value: the popup minus its paddings, the labels
+/// column and its gap.
+const BASE_ROOM: f32 = crate::app::POPUP_W - 2.0 * 12.0 - LABEL_W - 8.0;
+
+/// "From": the base, fixed by the entry used: hash first, the refs, then
+/// the subject cut to the room left; all of it on hover.
 fn base_line<'a>(f: &'a NewBranch) -> Element<'a, Message> {
     let b = &f.label;
     let mono = |s: String, c: iced::Color| {
@@ -201,43 +210,62 @@ fn base_line<'a>(f: &'a NewBranch) -> Element<'a, Message> {
             .color(c)
             .wrapping(Wrapping::None)
     };
-    let mut line = row![].spacing(8).align_y(Alignment::Center);
+    let mut used = label_w(&b.short, 12.0) + 8.0;
+    let mut line = row![mono(b.short.clone(), theme::p().link)]
+        .spacing(8)
+        .align_y(Alignment::Center);
+    let mut pill = |line: iced::widget::Row<'a, Message>, name: &str, color| {
+        let shown = format::ellipsize(name, 16).into_owned();
+        used += label_w(&shown, 11.0) + 12.0 + 8.0;
+        line.push(chip(&shown, color))
+    };
+    let mut all = vec![b.short.clone()];
     match f.base {
         Base::Head { .. } => {
             if let Some(branch) = &b.head_branch {
-                line = line.push(chip(branch, theme::p().primary));
-                line = line.push(mono(format!("HEAD · {}", b.short), theme::p().text_2));
+                line = pill(line, branch, theme::p().primary);
+                all.push(branch.clone());
+                line = line.push(mono("HEAD".to_string(), theme::p().text_2));
+                used += label_w("HEAD", 12.0) + 8.0;
             } else {
-                line = line.push(mono(
-                    format!(
-                        "{} · {}",
-                        i18n::tr("detached HEAD", "HEAD détachée"),
-                        b.short
-                    ),
-                    theme::p().text_2,
-                ));
+                let d = i18n::tr("detached HEAD", "HEAD détachée");
+                line = line.push(mono(d.to_string(), theme::p().text_2));
+                used += label_w(d, 12.0) + 8.0;
+                all.push(d.to_string());
             }
         }
         Base::Commit { .. } => {
-            line = line.push(mono(b.short.clone(), theme::p().link));
             for r in &b.refs {
-                line = line.push(chip(r, theme::p().tag));
+                line = pill(line, r, theme::p().tag);
+                all.push(r.clone());
             }
         }
     }
-    line = line.push(
-        text(b.summary.clone())
-            .size(12)
-            .color(theme::p().text)
-            .wrapping(Wrapping::None),
-    );
-    container(line).width(Fill).clip(true).into()
+    all.push(b.summary.clone());
+    let chars = ((BASE_ROOM - used) / theme::mono_width(1, 12.0))
+        .floor()
+        .max(0.0) as usize;
+    if chars >= 4 {
+        line = line.push(
+            text(format::ellipsize(&b.summary, chars).into_owned())
+                .size(12)
+                .color(theme::p().text)
+                .wrapping(Wrapping::None),
+        );
+    }
+    tip(container(line).width(Fill).clip(true), all.join(" "))
 }
 
 /// Under "Switch to it": what happens to the changes, or where you stay.
 fn after_line<'a>(app: &'a App, f: &'a NewBranch) -> Option<Element<'a, Message>> {
     let fr = i18n::is_fr();
-    let x = f.name.as_str();
+    let nb = '\u{a0}';
+    let new_branch = i18n::tr("the new branch", "la nouvelle branche");
+    let x = if f.name.is_empty() {
+        new_branch
+    } else {
+        f.name.as_str()
+    };
     let small = |s: String| {
         text(s)
             .size(11)
@@ -245,33 +273,51 @@ fn after_line<'a>(app: &'a App, f: &'a NewBranch) -> Option<Element<'a, Message>
             .wrapping(Wrapping::WordOrGlyph)
     };
     if !app.new_branch_switches() {
-        let head = f
-            .label
-            .head_branch
-            .clone()
-            .or_else(|| app.loaded().and_then(head_name))
-            .unwrap_or_default();
-        return Some(
-            small(if fr {
-                format!("Vous restez sur {head}.")
-            } else {
-                format!("You stay on {head}.")
-            })
-            .into(),
-        );
+        let stay = match (&f.label.head_branch, f.label.detached, fr) {
+            (_, true, true) => format!("Vous restez sur la HEAD détachée ({}).", f.label.short),
+            (_, true, false) => format!("You stay on the detached HEAD ({}).", f.label.short),
+            (head, false, _) => {
+                let head = head
+                    .clone()
+                    .or_else(|| app.loaded().and_then(head_name))
+                    .unwrap_or_default();
+                if fr {
+                    format!("Vous restez sur {head}.")
+                } else {
+                    format!("You stay on {head}.")
+                }
+            }
+        };
+        return Some(small(stay).into());
     }
     let mut col = column![].spacing(2);
     let lost = app.new_branch_loses();
     if lost > 0 {
+        let n = plural(lost, "commit", "commits", "commit", "commits");
+        let tick = if fr {
+            format!("«{nb}Switcher dessus{nb}»")
+        } else {
+            "\u{201c}Switch to it\u{201d}".to_string()
+        };
         col = col.push(small(if fr {
+            let (sont, ils) = if lost > 1 {
+                ("ne sont", "ils n'apparaîtront")
+            } else {
+                ("n'est", "il n'apparaîtra")
+            };
             format!(
-                "{lost} commit(s) de la HEAD détachée ne seront sur aucune branche\u{a0}: \
-                 ils n'apparaîtront plus dans le graphe."
+                "{n} de la HEAD détachée {sont} sur aucune branche{nb}: {ils} plus dans le \
+                 graphe. Décochez {tick} pour les garder."
             )
         } else {
+            let (are, they) = if lost == 1 {
+                ("is", "it")
+            } else {
+                ("are", "they")
+            };
             format!(
-                "{lost} commit(s) of the detached HEAD will be on no branch: they will no \
-                 longer show in the graph."
+                "{n} of the detached HEAD {are} on no branch: {they} will no longer show in \
+                 the graph. Untick {tick} to keep them."
             )
         }));
     }
@@ -404,6 +450,13 @@ fn form<'a>(app: &'a App, f: &'a NewBranch) -> Element<'a, Message> {
     }
     let main: Element<'a, Message> = match blocked.filter(|_| !f.running) {
         Some(reason) => tip(main, reason),
+        None if lost => tip(
+            main,
+            i18n::tr(
+                "Enter disabled: commits would be lost, confirm with the mouse",
+                "Entrée inactive\u{a0}: des commits seraient perdus, confirmez à la souris",
+            ),
+        ),
         None => main.into(),
     };
     let buttons = row![
@@ -420,14 +473,18 @@ fn form<'a>(app: &'a App, f: &'a NewBranch) -> Element<'a, Message> {
 
     let mut col = column![title, name, from, checks, buttons].spacing(8);
     if let Some((error, changes)) = &f.error {
-        let mut lines = column![
-            text(error.clone())
-                .size(12)
-                .color(theme::p().error_text)
-                .wrapping(Wrapping::WordOrGlyph)
-        ]
-        .spacing(2)
-        .width(Fill);
+        // With files in the way, the second line lists them (in mono).
+        let mut lines = column![].spacing(2).width(Fill);
+        for (i, l) in error.lines().enumerate() {
+            let files = *changes && i == 1;
+            lines = lines.push(
+                text(l.to_string())
+                    .size(if files { 11 } else { 12 })
+                    .font(if files { theme::MONO } else { theme::SANS })
+                    .color(theme::p().error_text)
+                    .wrapping(Wrapping::WordOrGlyph),
+            );
+        }
         if *changes {
             lines = lines.push(
                 button(

@@ -448,8 +448,10 @@ pub struct App {
     /// Width of the project button of the top bar, read from the layout:
     /// the branch button, and the popup under it, start after it.
     pub popup_anchor: f32,
-    /// Short hash of the base of the branch being created (its notice).
+    /// Short hash of the base of the branch being created (its notice),
+    /// and the branch to offer after it ("Create a branch here first").
     new_branch_at: Option<String>,
+    new_branch_then: Option<String>,
     /// Worktrees of the open repository (Projets screen), once read.
     pub worktrees: Option<Result<Vec<WorktreeInfo>, String>>,
     /// "Nouveau worktree" form: branch and folder.
@@ -558,6 +560,9 @@ pub enum NoticeAction {
     SwitchBack(String),
     /// A branch created without switching: "Switch to it".
     SwitchTo(String),
+    /// A branch created first from a detached HEAD: "Switch to y", the
+    /// branch asked for before.
+    SwitchToThen(String),
     /// A switch refused because of local changes: "Open Changes".
     OpenChanges,
     /// A switch refused because the branch is checked out there: open
@@ -1145,6 +1150,7 @@ impl App {
             branch_popup: None,
             popup_anchor: 0.0,
             new_branch_at: None,
+            new_branch_then: None,
             worktrees: None,
             wt_branch: String::new(),
             wt_path: String::new(),
@@ -1738,6 +1744,10 @@ impl App {
             if let Message::Key(key, _) = &message {
                 return self.branch_popup_key(key);
             }
+            // Tab completes the commit subject: not behind the popup.
+            if matches!(message, Message::TabPressed) {
+                return Task::none();
+            }
             if shortcut {
                 self.branch_popup = None;
             }
@@ -1823,6 +1833,7 @@ impl App {
                                     .position(|c| Some(c.oid) == m.theirs_oid)
                             })
                         });
+                        self.refresh_new_branch_lost();
                         // The status read started with the history (open,
                         // switch, F5) is still running: no second one.
                         let count = if self.changes_read.is_running() {
@@ -3960,6 +3971,7 @@ impl App {
                     | NoticeAction::Restore { .. }
                     | NoticeAction::SwitchBack(_)
                     | NoticeAction::SwitchTo(_)
+                    | NoticeAction::SwitchToThen(_)
             )
         );
         let ok = self.remote_notice.as_ref().is_some_and(|(ok, _)| *ok);
@@ -4243,6 +4255,7 @@ impl App {
         self.branch_busy = false;
         self.branch_popup = None;
         self.new_branch_at = None;
+        self.new_branch_then = None;
         self.committing = false;
         self.switching = false;
         self.switch_name = None;

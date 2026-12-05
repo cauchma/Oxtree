@@ -339,9 +339,14 @@ pub fn panel<'a>(app: &'a App, loaded: &'a Loaded, width: f32) -> Element<'a, Me
     // "Create branch here…": under the list, never cut.
     let create = tip(
         button(
-            text(i18n::tr("Create branch here…", "Créer une branche ici…"))
-                .size(12)
-                .wrapping(Wrapping::None),
+            row![
+                icon(Icon::Plus, 12.0),
+                text(i18n::tr("Create branch here…", "Créer une branche ici…"))
+                    .size(12)
+                    .wrapping(Wrapping::None),
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center),
         )
         .padding(Padding::from([4.0, 0.0]))
         .style(theme::button_link)

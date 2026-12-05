@@ -985,6 +985,10 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
     (actions.into(), width)
 }
 
+/// Left edge of the identity (project button) in the top bar: padding,
+/// sidebar button, gap, logo, gap.
+pub(crate) const IDENTITY_X: f32 = theme::PAD_X + theme::CONTROL_M + 12.0 + 18.0 + 12.0;
+
 /// Top bar identity without its two names: gap, branch icon, gap and
 /// paddings, project switcher paddings, gap and chevron.
 const IDENTITY_FIXED_W: f32 = 12.0 + 14.0 + 8.0 + 20.0 + 20.0 + 8.0 + 12.0;
@@ -1875,15 +1879,29 @@ fn remote_notice(app: &App) -> Option<Element<'_, Message>> {
                 Message::Editor(crate::app::EditorMsg::OpenSettings),
             ));
         }
-        Some(NoticeAction::SwitchBack(prev) | NoticeAction::SwitchTo(prev)) => {
-            let label = if matches!(app.notice_action, Some(NoticeAction::SwitchTo(_))) {
-                i18n::tr("Switch to it", "Switcher dessus").to_string()
-            } else if i18n::is_fr() {
-                format!("Revenir sur {prev}")
-            } else {
-                format!("Back to {prev}")
+        Some(
+            NoticeAction::SwitchBack(prev)
+            | NoticeAction::SwitchTo(prev)
+            | NoticeAction::SwitchToThen(prev),
+        ) => {
+            let fr = i18n::is_fr();
+            let label = match (&app.notice_action, fr) {
+                (Some(NoticeAction::SwitchTo(_)), _) => {
+                    i18n::tr("Switch to it", "Switcher dessus").to_string()
+                }
+                (Some(NoticeAction::SwitchToThen(_)), true) => format!("Switcher vers {prev}"),
+                (Some(NoticeAction::SwitchToThen(_)), false) => format!("Switch to {prev}"),
+                (_, true) => format!("Revenir sur {prev}"),
+                (_, false) => format!("Back to {prev}"),
             };
-            let blocked = app.branch_busy || app.remote_busy.is_some();
+            // A branch just created: not before the reload shows it.
+            let loaded = app.loaded().is_some_and(|l| {
+                l.data
+                    .refs
+                    .iter()
+                    .any(|r| r.kind == RefKind::Local && r.name == *prev)
+            });
+            let blocked = app.branch_busy || app.remote_busy.is_some() || !loaded;
             let button = text_button(
                 label,
                 theme::CONTROL_S,

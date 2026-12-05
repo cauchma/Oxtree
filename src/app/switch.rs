@@ -171,8 +171,7 @@ fn success(name: &str, s: &Switched, at: Option<&str>) -> String {
     } else {
         format!("Switched to {name}")
     }];
-    if s.created && s.upstream.is_none() {
-        let at = at.unwrap_or_default();
+    if let Some(at) = at.filter(|_| s.created) {
         lines.push(if fr {
             format!("Branche {name} créée sur {at}, sans upstream\u{a0}: Publish au premier push")
         } else {
@@ -604,6 +603,7 @@ impl App {
         self.branch_confirm = None;
         // The base of a branch created (or not: dropped either way).
         let at = self.new_branch_at.take();
+        let then = self.new_branch_then.take();
         match result {
             Ok(s) => {
                 // The form that asked for it closes (it is done).
@@ -643,9 +643,9 @@ impl App {
                 self.remote_notice = Some((true, text));
                 // One action: back (none when leaving a detached HEAD), else
                 // what to keep of the notice.
-                self.notice_action = prev
-                    .filter(|p| p != name)
-                    .map(NoticeAction::SwitchBack)
+                self.notice_action = then
+                    .map(NoticeAction::SwitchToThen)
+                    .or(prev.filter(|p| p != name).map(NoticeAction::SwitchBack))
                     .or_else(|| orphans.map(NoticeAction::CopyHash))
                     .or_else(|| s.warning.as_ref().map(|_| NoticeAction::CopyMessage));
                 let expire = if keep {
@@ -657,10 +657,12 @@ impl App {
                 };
                 Task::batch([self.reload(), expire])
             }
-            // A creation refused while its form is open: said there, the
-            // name kept.
-            Err(e) if self.creation_refused(name, &e) => Task::none(),
             Err(e) => {
+                // A creation refused while its form is open: said there,
+                // the name kept.
+                if self.creation_refused(name, &e) {
+                    return Task::none();
+                }
                 self.remote_notice = Some((false, refusal(name, &e)));
                 self.notice_action = match &e {
                     SwitchError::WouldOverwrite(_) | SwitchError::Untracked(_) => {

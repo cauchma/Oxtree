@@ -19,7 +19,7 @@ pub const NAME_ID: &str = "branch-popup-name";
 
 /// Popup width, and its top: under the 48 px top bar, 4 px lower.
 pub const POPUP_W: f32 = 440.0;
-pub const POPUP_TOP: f32 = 52.0;
+pub const POPUP_TOP: f32 = crate::theme::TOP_BAR_H + 4.0;
 
 #[derive(Debug, Clone)]
 pub struct BranchPopup {
@@ -81,6 +81,12 @@ pub struct NewBranch {
     pub error: Option<(String, bool)>,
     /// Opened from the list (T-021): ‹ and Esc go back to it.
     pub from_list: bool,
+    /// Commits of a detached HEAD a create-and-switch would leave on no
+    /// branch (kept up to date outside `view`).
+    pub lost: usize,
+    /// Opened from "Leave detached HEAD?": the branch that was asked for,
+    /// offered once the new one is created.
+    pub then_switch: Option<String>,
 }
 
 /// Where "here" is for a new branch.
@@ -94,6 +100,9 @@ pub enum NewFrom {
 #[derive(Debug, Clone)]
 pub enum PopupMsg {
     OpenNew(NewFrom),
+    /// "Create a branch here first" of the question before switching to
+    /// that branch from a detached HEAD.
+    OpenNewThen(String),
     Close,
     Name(String),
     Switch(bool),
@@ -363,6 +372,22 @@ fn refusal(name: &str, e: &SwitchError) -> (String, bool) {
             )
         }
         SwitchError::Other(text) => (failed(name, text), false),
+        SwitchError::Bare => (
+            if fr {
+                format!(
+                    "Dépôt bare{nb}: pas de working tree, switch impossible. Rien n'a été créé. \
+                     Décochez {} pour créer la branche.",
+                    quoted("Switcher dessus")
+                )
+            } else {
+                format!(
+                    "Bare repository: no working tree, cannot switch. Nothing was created. \
+                     Untick {} to create the branch.",
+                    quoted("Switch to it")
+                )
+            },
+            false,
+        ),
         e => (super::switch::refusal(name, e), false),
     }
 }
@@ -411,11 +436,19 @@ impl App {
     /// Creating and switching would leave commits of a detached HEAD on no
     /// branch: their number (a red button, a click only).
     pub fn new_branch_loses(&self) -> usize {
-        match self.new_branch() {
+        self.new_branch().map_or(0, |f| f.lost)
+    }
+
+    /// Recounts `NewBranch::lost` (on opening, ticking, each load, submit).
+    pub(super) fn refresh_new_branch_lost(&mut self) {
+        let lost = match self.new_branch() {
             Some(f) if matches!(f.base, Base::Commit { .. }) && self.new_branch_switches() => {
                 self.detached_orphans().0
             }
             _ => 0,
+        };
+        if let Some(f) = self.new_branch_mut() {
+            f.lost = lost;
         }
     }
 
@@ -429,7 +462,7 @@ impl App {
             let refs = &self.loaded()?.data.refs;
             return check_message(&check, &f.name, refs, true).map(|(_, m)| m);
         }
-        if self.branch_busy || self.remote_busy.is_some() {
+        if self.branch_busy || self.remote_busy.is_some() || self.wt_busy {
             return Some(
                 i18n::tr(
                     "An operation is already in progress…",
@@ -444,7 +477,9 @@ impl App {
     /// Opens the form, the base read now.
     fn open_new_branch(&mut self, from: NewFrom) -> Task<Message> {
         // The Conflicts screen has no branch button to anchor to.
-        if self.conflicts_open && self.merge.is_some() {
+        if (self.conflicts_open && self.merge.is_some())
+            || (self.pr_open && self.remote_busy.is_some())
+        {
             return Task::none();
         }
         let Some(loaded) = self.loaded() else {
@@ -496,9 +531,17 @@ impl App {
                 .map(|r| r.name.clone());
         }
         self.theme_menu = false;
+        // Opened again (Ctrl+Shift+N): the name typed stays, the base changes.
+        let typed = self
+            .new_branch()
+            .filter(|f| !f.running)
+            .map(|f| f.name.clone())
+            .unwrap_or_default();
         self.branch_popup = Some(BranchPopup {
             mode: PopupMode::Form(NewBranch {
-                name: String::new(),
+                name: typed,
+                lost: 0,
+                then_switch: None,
                 base,
                 label,
                 switch: true,
@@ -522,7 +565,18 @@ impl App {
 
     pub(super) fn branch_popup_update(&mut self, msg: PopupMsg) -> Task<Message> {
         match msg {
-            PopupMsg::OpenNew(from) => self.open_new_branch(from),
+            PopupMsg::OpenNew(from) => {
+                let task = self.open_new_branch(from);
+                self.refresh_new_branch_lost();
+                task
+            }
+            PopupMsg::OpenNewThen(then) => {
+                let task = self.open_new_branch(NewFrom::Head);
+                if let Some(f) = self.new_branch_mut() {
+                    f.then_switch = Some(then);
+                }
+                task
+            }
             PopupMsg::Close => {
                 self.branch_popup = None;
                 Task::none()
@@ -541,6 +595,7 @@ impl App {
                     f.switch = on;
                     f.error = None;
                 }
+                self.refresh_new_branch_lost();
                 operation::focus(Id::new(NAME_ID))
             }
             PopupMsg::Submit => self.submit_new_branch(true),
@@ -588,6 +643,7 @@ impl App {
             }
             f.submitted = true;
         }
+        self.refresh_new_branch_lost();
         if self.new_branch_blocked().is_some() || (enter && self.new_branch_loses() > 0) {
             return Task::none();
         }
@@ -599,7 +655,9 @@ impl App {
         f.error = None;
         let name = f.name.clone();
         let base = f.base;
-        self.new_branch_at = Some(f.label.short.clone());
+        let (at, then) = (f.label.short.clone(), f.then_switch.clone());
+        self.new_branch_at = Some(at);
+        self.new_branch_then = then;
         if switches {
             let start = match base {
                 Base::Head { .. } => None,
@@ -639,6 +697,10 @@ impl App {
             Some(f) => {
                 f.running = false;
                 f.error = Some(refusal(name, e));
+                // Bare: creating without switching is what is left.
+                if *e == SwitchError::Bare {
+                    f.switch = false;
+                }
                 true
             }
             None => false,
@@ -661,6 +723,11 @@ impl App {
                 if self.form_running(name).is_some() {
                     self.branch_popup = None;
                 }
+                // A question about leaving the detached HEAD is out of date.
+                if self.branch_confirm.as_ref().is_some_and(|c| !c.running) {
+                    self.branch_confirm = None;
+                }
+                let then = self.new_branch_then.take();
                 let hash = self.new_branch_at.take().unwrap_or_else(|| {
                     let id = oid.to_string();
                     id[..id.len().min(7)].to_string()
@@ -673,7 +740,10 @@ impl App {
                         format!("Branch {name} created at {hash}")
                     },
                 ));
-                self.notice_action = Some(NoticeAction::SwitchTo(name.to_string()));
+                self.notice_action = Some(match then {
+                    Some(y) => NoticeAction::SwitchToThen(y),
+                    None => NoticeAction::SwitchTo(name.to_string()),
+                });
                 let expire = self.arm_notice();
                 Task::batch([self.reload(), expire])
             }

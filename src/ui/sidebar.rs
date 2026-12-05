@@ -583,13 +583,18 @@ fn switch_banner<'a>(
         format!("Switch to {x}")
     };
     let small_link = |label: &str, m: Message| -> Element<'a, Message> {
-        button(text(label.to_string()).size(11).wrapping(Wrapping::None))
-            .padding(Padding::from([4.0, 0.0]))
-            .style(theme::button_link)
-            .on_press(m)
-            .into()
+        button(
+            text(label.to_string())
+                .size(11)
+                .wrapping(Wrapping::WordOrGlyph),
+        )
+        .padding(Padding::from([4.0, 0.0]))
+        .style(theme::button_link)
+        .on_press(m)
+        .into()
     };
-    let mut links = row![].spacing(12);
+    // One per line: they fit a 180 px sidebar.
+    let mut links = column![];
     if c.lost > 0 && !c.running {
         // Keeps the commits: a branch at the detached HEAD first.
         links = links.push(small_link(
@@ -597,7 +602,7 @@ fn switch_banner<'a>(
                 "Create a branch here first",
                 "Créer une branche ici d'abord",
             ),
-            Message::BranchPopup(PopupMsg::OpenNew(NewFrom::Head)),
+            Message::BranchPopup(PopupMsg::OpenNewThen(c.name.clone())),
         ));
     }
     if ask.carried > 0 {
