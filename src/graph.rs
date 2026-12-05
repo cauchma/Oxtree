@@ -516,6 +516,45 @@ mod tests {
         assert_eq!(g.width, 2);
     }
 
+    /// Lane 0 is free above HEAD (no node, segment nor curve there): the
+    /// dashed line of the "Uncommitted changes" row (T-015) crosses nothing.
+    fn assert_lane_zero_free_above(g: &Graph, head: usize, shown: &[usize]) {
+        assert_eq!(g.rows[head].lane, 0);
+        for &i in shown.iter().filter(|&&i| i < head) {
+            let r = &g.rows[i];
+            assert_ne!(r.lane, 0, "node of row {i} on lane 0");
+            let mut segs = r.passing.iter().chain(&r.converging).chain(&r.outgoing);
+            assert!(segs.all(|s| s.lane != 0), "segment on lane 0 in row {i}");
+        }
+    }
+
+    #[test]
+    fn lane_zero_is_free_above_head() {
+        // 0: feature tip -> 2 ; 1: other tip, merge of 2 and 3 ; 2: HEAD ;
+        // 3: branch from 4 merged by 1 ; 4: root.
+        let parents = vec![vec![2], vec![2, 3], vec![4], vec![4], vec![]];
+        let head = first_parent_chain(&parents, Some(2));
+        let g = layout(&parents, &head);
+        check_consistency(&parents, &g);
+        assert_lane_zero_free_above(&g, 2, &[0, 1, 2, 3, 4]);
+
+        // Detached HEAD under main: 0 (main) -> 1 -> 2 (HEAD) -> 3.
+        let parents = vec![vec![1], vec![2], vec![3], vec![]];
+        let head = first_parent_chain(&parents, Some(2));
+        let g = layout(&parents, &head);
+        check_consistency(&parents, &g);
+        assert_lane_zero_free_above(&g, 2, &[0, 1, 2, 3]);
+
+        // "Current branch only": the subgraph keeps it free too.
+        let parents = vec![vec![3], vec![2], vec![3], vec![]];
+        let head = first_parent_chain(&parents, Some(2));
+        let mut keep: Vec<usize> = ancestors(&parents, 2).into_iter().collect();
+        keep.push(1);
+        keep.sort_unstable();
+        let sub = subgraph(&parents, &keep, &head);
+        assert_lane_zero_free_above(&sub, 2, &keep);
+    }
+
     #[test]
     fn head_not_on_top_stays_on_lane_zero() {
         // 0: other branch tip ; 1: HEAD ; 2: base

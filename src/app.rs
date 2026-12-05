@@ -4334,6 +4334,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn wip_row_shifts_the_commits_by_one() {
+        assert_eq!(slot_of(0, true), ListRow::Wip);
+        assert_eq!(slot_of(1, true), ListRow::Commit(0));
+        assert_eq!(slot_of(5, true), ListRow::Commit(4));
+        assert_eq!(slot_of(0, false), ListRow::Commit(0));
+        assert_eq!(slot_of(5, false), ListRow::Commit(5));
+    }
+
+    #[test]
+    fn arrows_go_through_the_wip_row() {
+        // Row 0 is the "Uncommitted changes" row, 4 rows in all.
+        assert_eq!(step_position(Some(1), -1, 4), 0);
+        assert_eq!(step_position(Some(0), 1, 4), 1);
+        assert_eq!(step_position(Some(0), -1, 4), 0);
+        // Home, End, nothing selected.
+        assert_eq!(step_position(Some(3), isize::MIN / 2, 4), 0);
+        assert_eq!(step_position(Some(0), isize::MAX / 2, 4), 3);
+        assert_eq!(step_position(None, 1, 4), 0);
+    }
+
+    #[test]
+    fn scroll_compensates_the_wip_row() {
+        let h = theme::ROW_H;
+        // Comes while scrolled: the visible commits stay; at the top it pushes.
+        assert_eq!(wip_scroll(100.0, false, true), Some(100.0 + h));
+        assert_eq!(wip_scroll(0.0, false, true), None);
+        // Goes: one row back, unless less than a row is scrolled.
+        assert_eq!(wip_scroll(100.0, true, false), Some(100.0 - h));
+        assert_eq!(wip_scroll(h / 2.0, true, false), None);
+        // Stays (counts updated in place).
+        assert_eq!(wip_scroll(100.0, true, true), None);
+        assert_eq!(wip_scroll(100.0, false, false), None);
+    }
+
+    #[test]
     fn rereads_are_merged_while_one_runs() {
         let mut r = Reread::default();
         assert!(r.request());
