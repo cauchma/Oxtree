@@ -192,7 +192,11 @@ impl GraphLayer<'_> {
             0.0
         };
         let radius = theme::WIP_R + grow;
-        frame.fill(&Path::circle(center, radius + 1.0), background);
+        // Hollow up to the ring only: the hover disc shows in its gaps.
+        frame.fill(
+            &Path::circle(center, radius - theme::WIP_STROKE / 2.0),
+            background,
+        );
         let dash = theme::wip_ring_dash(radius);
         frame.stroke(
             &Path::circle(center, radius),

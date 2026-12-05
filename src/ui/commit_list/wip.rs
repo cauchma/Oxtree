@@ -1,10 +1,9 @@
 //! The "Uncommitted changes" row at the top of the commit list (T-015):
 //! what the last status read found, without any git read here.
 
-use std::time::Duration;
-
 use iced::widget::text::{Span, Wrapping};
 use iced::widget::{Space, button, container, rich_text, row, span, text, tooltip};
+
 use iced::{Alignment, Element, Fill, Padding};
 
 use crate::app::{App, Message};
@@ -13,6 +12,7 @@ use crate::format;
 use crate::i18n;
 use crate::theme::{self, alpha};
 use crate::ui::icons::{Icon, icon};
+use crate::ui::tip_slow_at;
 
 use super::SELECTION_BAR;
 
@@ -138,7 +138,7 @@ pub(super) fn wip_row<'a>(
     let dimmed = opacity < 1.0;
     let fr = i18n::is_fr();
     let tier = pick_tier(avail, &c, title(), fr);
-    let conflict = theme::wip_conflict_color(pal);
+    let conflict = theme::wip_conflict_color(pal, selected);
     let spans: Vec<Span<'a, (), iced::Font>> = counter_parts(&c, tier, fr)
         .into_iter()
         .map(|(s, k)| {
@@ -173,15 +173,7 @@ pub(super) fn wip_row<'a>(
     .spacing(TITLE_GAP)
     .align_y(Alignment::Center);
     // On the right: below, it hid the HEAD label of the next row.
-    let tip = tooltip(
-        content,
-        container(text(tip_text(&c, fr)).size(12))
-            .padding(Padding::from([4.0, 8.0]))
-            .style(theme::tooltip_box),
-        tooltip::Position::Right,
-    )
-    .gap(8.0)
-    .delay(Duration::from_millis(700));
+    let tip = tip_slow_at(content, tip_text(&c, fr), tooltip::Position::Right, 8.0);
 
     let r = row![
         Space::new().width(graph_w),

@@ -102,7 +102,7 @@ pub fn wip_panel<'a>(app: &'a App, loaded: &'a Loaded, width: f32) -> Element<'a
     if matches!(data.head, HeadState::Detached { .. }) {
         head_block = head_block.push(
             row![
-                text("⚠").size(13).color(pal.tag),
+                text("⚠").size(12).color(pal.tag),
                 text(i18n::tr(
                     "Detached HEAD: a commit here will not be on any branch.",
                     "HEAD détachée\u{a0}: un commit ici ne sera sur aucune branche.",
@@ -115,15 +115,25 @@ pub fn wip_panel<'a>(app: &'a App, loaded: &'a Loaded, width: f32) -> Element<'a
         );
     }
 
-    let branch = match &data.head {
-        HeadState::Branch { name, .. } => name.clone(),
-        HeadState::Detached { .. } => i18n::tr("detached HEAD", "HEAD détachée").into(),
-        HeadState::Unborn { name } => {
-            format!(
-                "{name} ({})",
-                i18n::tr("no commit yet", "pas encore de commit")
-            )
-        }
+    let mono = |name: &'a str| {
+        text(name)
+            .size(12)
+            .line_height(theme::lh(16.0))
+            .font(theme::MONO)
+            .color(pal.text)
+    };
+    let muted = |label: &'a str| text(label).size(12).color(pal.text_muted);
+    let branch: Element<'a, Message> = match &data.head {
+        HeadState::Branch { name, .. } => mono(name).into(),
+        HeadState::Detached { .. } => muted(i18n::tr("detached HEAD", "HEAD détachée"))
+            .font(theme::SANS)
+            .into(),
+        HeadState::Unborn { name } => row![
+            mono(name),
+            muted(i18n::tr("(no commit yet)", "(pas encore de commit)")),
+        ]
+        .spacing(8)
+        .into(),
     };
     // Parents of the next commit: HEAD, and MERGE_HEAD during a merge.
     let mut parents = row![].spacing(12).align_y(Alignment::Center);
@@ -151,16 +161,7 @@ pub fn wip_panel<'a>(app: &'a App, loaded: &'a Loaded, width: f32) -> Element<'a
         );
     }
     let meta = column![
-        meta_row(
-            i18n::tr("Branch", "Branche"),
-            text(branch)
-                .size(12)
-                .line_height(theme::lh(16.0))
-                .font(theme::MONO)
-                .color(pal.text)
-                .into(),
-            4.0
-        ),
+        meta_row(i18n::tr("Branch", "Branche"), branch, 4.0),
         meta_row(
             if n_parents > 1 { "Parents" } else { "Parent" },
             parents.into(),
@@ -177,7 +178,7 @@ pub fn wip_panel<'a>(app: &'a App, loaded: &'a Loaded, width: f32) -> Element<'a
                 Some(Message::OpenChanges),
             ),
             i18n::tr(
-                "Staging and commit (Enter, Ctrl+Shift+G)",
+                "Stage and commit (Enter, Ctrl+Shift+G)",
                 "Staging et commit (Entrée, Ctrl+Maj+G)",
             ),
         ),
@@ -304,13 +305,9 @@ fn files_box<'a>(app: &'a App, files: usize, box_w: f32) -> Element<'a, Message>
         let more = total - shown;
         list = list.push(
             container(
-                text(if i18n::is_fr() {
-                    format!("… et {more} autres fichiers")
-                } else {
-                    format!("… and {more} more files")
-                })
-                .size(12)
-                .color(pal.text_muted),
+                text(crate::ui::more_files(more))
+                    .size(12)
+                    .color(pal.text_muted),
             )
             .padding(Padding::from([6.0, 12.0])),
         );

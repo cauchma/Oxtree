@@ -1542,10 +1542,15 @@ pub(crate) fn badge_colors(pal: &Palette, conflict: bool) -> (Color, Color) {
 }
 
 /// Conflict count of the "Uncommitted changes" row (T-015): `del`, moved
-/// away from the row backgrounds (towards white on a dark theme, black on a
-/// light one) just enough to read at `BADGE_CONTRAST` on each of them.
-pub(crate) fn wip_conflict_color(pal: &Palette) -> Color {
-    let backs = [pal.app_bg, pal.hover_bg, pal.selected_bg];
+/// away from the row backgrounds of its state (towards white on a dark
+/// theme, black on a light one) just enough to read at `BADGE_CONTRAST` on
+/// each of them (plain and hovered).
+pub(crate) fn wip_conflict_color(pal: &Palette, selected: bool) -> Color {
+    let backs = if selected {
+        [pal.selected_bg, pal.selected_hover_bg]
+    } else {
+        [pal.app_bg, pal.hover_bg]
+    };
     let readable = |c: Color| backs.iter().all(|b| contrast(c, *b) >= BADGE_CONTRAST);
     if readable(pal.del) {
         return pal.del;
@@ -2165,13 +2170,13 @@ mod tests {
     fn wip_conflicts_are_readable_on_every_row_background() {
         for t in ThemeName::ALL {
             let pal = t.palette();
-            let c = wip_conflict_color(pal);
-            for (name, bg) in [
-                ("app", pal.app_bg),
-                ("hover", pal.hover_bg),
-                ("selected", pal.selected_bg),
+            for (name, selected, bg) in [
+                ("app", false, pal.app_bg),
+                ("hover", false, pal.hover_bg),
+                ("selected", true, pal.selected_bg),
+                ("selected hover", true, pal.selected_hover_bg),
             ] {
-                let ratio = contrast(c, bg);
+                let ratio = contrast(wip_conflict_color(pal, selected), bg);
                 assert!(ratio >= BADGE_CONTRAST, "{t}: {name} {ratio:.2}");
             }
         }

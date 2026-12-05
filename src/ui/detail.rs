@@ -188,13 +188,9 @@ fn files_box<'a>(app: &'a App, box_w: f32) -> Element<'a, Message> {
         let more = n - MAX_FILES;
         list = list.push(
             container(
-                text(if i18n::is_fr() {
-                    format!("… et {more} autres fichiers")
-                } else {
-                    format!("… and {more} more files")
-                })
-                .size(12)
-                .color(theme::p().text_muted),
+                text(crate::ui::more_files(more))
+                    .size(12)
+                    .color(theme::p().text_muted),
             )
             .padding(Padding::from([6.0, 12.0])),
         );

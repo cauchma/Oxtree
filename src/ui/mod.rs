@@ -403,15 +403,36 @@ pub(crate) fn tip_slow<'a>(
     content: impl Into<Element<'a, Message>>,
     label: impl text::IntoFragment<'a>,
 ) -> Element<'a, Message> {
+    tip_slow_at(content, label, tooltip::Position::Bottom, 0.0)
+}
+
+/// `tip_slow` on that side of the element, `gap` px away from it.
+pub(crate) fn tip_slow_at<'a>(
+    content: impl Into<Element<'a, Message>>,
+    label: impl text::IntoFragment<'a>,
+    position: tooltip::Position,
+    gap: f32,
+) -> Element<'a, Message> {
     tooltip(
         content,
         container(text(label).size(12))
             .padding(Padding::from([4.0, 8.0]))
             .style(theme::tooltip_box),
-        tooltip::Position::Bottom,
+        position,
     )
+    .gap(gap)
     .delay(std::time::Duration::from_millis(700))
     .into()
+}
+
+/// "… and N more files" under a list cut at its first files.
+pub(crate) fn more_files(more: usize) -> String {
+    match (i18n::is_fr(), more) {
+        (true, 1) => "… et 1 autre fichier".into(),
+        (true, n) => format!("… et {n} autres fichiers"),
+        (false, 1) => "… and 1 more file".into(),
+        (false, n) => format!("… and {n} more files"),
+    }
 }
 
 /// `tip` above the element, for the status bar: below it there is no room,

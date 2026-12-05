@@ -566,18 +566,20 @@ fn commit_row<'a>(
         .into()
 }
 
+fn empty_repo_text() -> &'static str {
+    i18n::tr(
+        "Empty repository: no commits yet.",
+        "Dépôt vide\u{a0}: aucun commit pour l'instant.",
+    )
+}
+
 /// Virtualised list: only rows around the viewport are built. The graph of
 /// those rows is one canvas laid over them.
 pub fn list<'a>(app: &'a App, loaded: &'a Loaded, cols: &Columns) -> Element<'a, Message> {
     let count = app.row_count();
     if count == 0 {
         let empty: Element<'a, Message> = if loaded.data.commits.is_empty() {
-            text(i18n::tr(
-                "Empty repository: no commits yet.",
-                "Dépôt vide : aucun commit pour l'instant.",
-            ))
-            .color(theme::p().text_muted)
-            .into()
+            text(empty_repo_text()).color(theme::p().text_muted).into()
         } else {
             column![
                 text(i18n::tr(
@@ -677,14 +679,7 @@ pub fn list<'a>(app: &'a App, loaded: &'a Loaded, cols: &Columns) -> Element<'a,
     // Empty repository with files: the row alone, then the usual message.
     if loaded.data.commits.is_empty() {
         col = col.push(
-            container(
-                text(i18n::tr(
-                    "Empty repository: no commits yet.",
-                    "Dépôt vide\u{a0}: aucun commit pour l'instant.",
-                ))
-                .color(theme::p().text_muted),
-            )
-            .padding(theme::PAD_X),
+            container(text(empty_repo_text()).color(theme::p().text_muted)).padding(theme::PAD_X),
         );
     }
 
