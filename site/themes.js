@@ -19,7 +19,7 @@ export const THEME_GROUPS = [
   {
     id: 'soft',
     label: { en: 'Soft', fr: 'Doux' },
-    themes: ['sand', 'lavender', 'slate', 'nord', 'matcha', 'sakura'],
+    themes: ['sand', 'lavender', 'matcha', 'sakura', 'slate', 'nord'],
   },
   {
     id: 'originals',

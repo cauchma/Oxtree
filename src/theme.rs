@@ -139,7 +139,7 @@ impl ThemeName {
     /// The menu: groups with (English, French) titles, a separator between groups.
     /// Its order is independent of `ALL`: a theme can change family without
     /// changing its place in `ALL` (Matcha and Sakura, appended last, sit in
-    /// « Doux »).
+    /// « Doux »). Within a family: light themes first, then dark ones.
     pub const GROUPS: [(&'static str, &'static str, &'static [ThemeName]); 4] = [
         (
             "Classics",
@@ -162,10 +162,10 @@ impl ThemeName {
             &[
                 ThemeName::Sand,
                 ThemeName::Lavender,
-                ThemeName::Slate,
-                ThemeName::Nord,
                 ThemeName::Matcha,
                 ThemeName::Sakura,
+                ThemeName::Slate,
+                ThemeName::Nord,
             ],
         ),
         (
@@ -2098,17 +2098,20 @@ mod tests {
 
     #[test]
     fn soft_family_holds_matcha_and_sakura() {
-        let (_, fr, soft) = ThemeName::GROUPS[2];
-        assert_eq!(fr, "Doux");
+        let (_, _, soft) = ThemeName::GROUPS
+            .iter()
+            .find(|(_, fr, _)| *fr == "Doux")
+            .copied()
+            .expect("a « Doux » family");
         assert_eq!(
             soft,
             [
                 ThemeName::Sand,
                 ThemeName::Lavender,
-                ThemeName::Slate,
-                ThemeName::Nord,
                 ThemeName::Matcha,
                 ThemeName::Sakura,
+                ThemeName::Slate,
+                ThemeName::Nord,
             ]
         );
     }
