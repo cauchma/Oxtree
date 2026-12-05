@@ -3047,6 +3047,11 @@ impl App {
             Message::CommitDone(path, ..) if path != self.path => Task::none(),
             Message::CommitDone(_, subject, amend, result) => {
                 self.committing = false;
+                // Nothing committed: no history read follows to place the
+                // selection (see `wip_after_commit`).
+                if result.is_err() {
+                    self.wip_after_commit = false;
+                }
                 self.branch_busy = false;
                 match result {
                     Ok(()) => {
