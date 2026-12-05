@@ -313,7 +313,6 @@ pub enum EnterAction {
 }
 
 /// The footer's text for `a`, and whether it is a warning (⚠).
-#[allow(dead_code)] // Wired in the next commit (the list view).
 pub(crate) fn footer_text(a: &EnterAction) -> (String, bool) {
     let fr = i18n::is_fr();
     let nb = '\u{a0}';

@@ -33,7 +33,6 @@ mod branches;
 mod editor;
 mod merge_bar;
 mod switch;
-#[allow(unused_imports)] // Wired in the next commit (the list view).
 pub(crate) use branch_list::{
     Active, BranchList, EnterAction, HEADER_H, LIST_ID as BRANCH_LIST_ID, ROW_H, Section,
     footer_text,

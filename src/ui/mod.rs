@@ -990,8 +990,9 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
 pub(crate) const IDENTITY_X: f32 = theme::PAD_X + theme::CONTROL_M + 12.0 + 18.0 + 12.0;
 
 /// Top bar identity without its two names: gap, branch icon, gap and
-/// paddings, project switcher paddings, gap and chevron.
-const IDENTITY_FIXED_W: f32 = 12.0 + 14.0 + 8.0 + 20.0 + 20.0 + 8.0 + 12.0;
+/// paddings, gap and chevron of the branch button, project switcher
+/// paddings, gap and chevron.
+const IDENTITY_FIXED_W: f32 = 12.0 + 14.0 + 8.0 + 20.0 + 8.0 + 12.0 + 20.0 + 8.0 + 12.0;
 
 /// Characters kept for the branch and the repository names: the tier's caps
 /// (`caps`), cut further, the longer first and down to 8 each, so that both
@@ -1058,7 +1059,7 @@ fn top_bar(app: &App) -> Element<'_, Message> {
         let name = format::ellipsize(&l.repo_name, name_chars);
         // Branch button: icon, gap, label, 10 px paddings. Project button:
         // 10 px paddings, gap and chevron.
-        let head_w = 14.0 + 8.0 + label_w(&shown, 13.0) + 20.0;
+        let head_w = 14.0 + 8.0 + label_w(&shown, 13.0) + 8.0 + 12.0 + 20.0;
         let switcher_w = 20.0 + 8.0 + 12.0;
         let parent_w = room - label_w(&name, 14.0) - 12.0 - head_w - switcher_w;
         let switcher = button(
@@ -1091,7 +1092,8 @@ fn top_bar(app: &App) -> Element<'_, Message> {
             ))
             .on_resize(|s| Message::BranchPopup(PopupMsg::Anchor(s.width))),
         );
-        // Current branch: a flat button that selects the HEAD commit.
+        // Current branch: opens the branch selector (pressed while open).
+        let open = app.branch_list().is_some();
         let head = button(
             row![
                 icon(Icon::Branch, 14.0),
@@ -1099,6 +1101,7 @@ fn top_bar(app: &App) -> Element<'_, Message> {
                     .font(theme::MONO)
                     .color(theme::p().text)
                     .wrapping(Wrapping::None),
+                icon(Icon::Chevron, 12.0),
             ]
             .spacing(8)
             .height(Fill)
@@ -1106,11 +1109,17 @@ fn top_bar(app: &App) -> Element<'_, Message> {
         )
         .height(theme::CONTROL_M)
         .padding(Padding::from([0.0, 10.0]))
-        .style(theme::button_item(false))
-        .on_press_maybe(l.data.head.target().map(Message::SelectCommit));
+        .style(theme::button_item(open))
+        .on_press(Message::BranchPopup(PopupMsg::Toggle));
         identity = identity.push(tip(
             head,
-            format!("{} · {full}", i18n::tr("Go to HEAD", "Aller à HEAD")),
+            format!(
+                "{full} · {}",
+                i18n::tr(
+                    "Switch branch or create one (Ctrl+Shift+B)",
+                    "Switcher de branche ou en créer une (Ctrl+Maj+B)"
+                )
+            ),
         ));
     }
 

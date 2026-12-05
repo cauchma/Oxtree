@@ -1,16 +1,20 @@
 //! The branch popup under the branch button of the top bar: its frame and
-//! layer, and the creation form (T-020). T-021 adds the list.
+//! layer, the selector (T-021) and the creation form (T-020).
 
 use iced::widget::text::Wrapping;
 use iced::widget::{
-    Id, Space, button, checkbox, column, container, mouse_area, opaque, row, text, text_input,
+    Id, Space, button, checkbox, column, container, mouse_area, opaque, row, scrollable, text,
+    text_input,
 };
 use iced::{Alignment, Element, Fill, Padding};
 
-use crate::app::{App, Base, MsgLevel, NameCheck, NewBranch, PopupMode, PopupMsg, check_message};
+use crate::app::{
+    Active, App, Base, BranchList, EnterAction, HEADER_H, Loaded, MsgLevel, NameCheck, NewBranch,
+    PopupMode, PopupMsg, ROW_H, Section, check_message, footer_text,
+};
 use crate::format::{self, plural};
 use crate::i18n;
-use crate::repo::RefKind;
+use crate::repo::{HeadState, RefKind};
 use crate::theme;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::{flat_icon_button, label_w, primary_button, text_button, tip};
@@ -37,13 +41,13 @@ fn left(app: &App, width: f32) -> f32 {
 /// nothing below.
 pub(super) fn layer(app: &App) -> Option<Element<'_, Message>> {
     let width = crate::app::POPUP_W.min(app.window.width - 40.0).max(200.0);
-    let content = match &app.branch_popup.as_ref()?.mode {
-        PopupMode::Form(f) => form(app, f),
-        PopupMode::List(_) => return None,
+    let (content, pad) = match &app.branch_popup.as_ref()?.mode {
+        PopupMode::List(l) => (list(app, l, width), 8),
+        PopupMode::Form(f) => (form(app, f), 12),
     };
     let frame = container(content)
         .width(width)
-        .padding(12)
+        .padding(pad)
         .style(theme::menu_box);
     Some(opaque(
         mouse_area(
@@ -370,18 +374,31 @@ fn head_name(l: &crate::app::Loaded) -> Option<String> {
 }
 
 fn form<'a>(app: &'a App, f: &'a NewBranch) -> Element<'a, Message> {
-    let title = row![
-        text(i18n::tr("New branch", "Nouvelle branche"))
-            .size(13)
-            .font(theme::SANS_SEMIBOLD)
-            .color(theme::p().text)
-            .width(Fill),
-        tip(
-            flat_icon_button("✕", theme::CONTROL_S, Some(msg(PopupMsg::Close))),
-            i18n::tr("Close (Esc)", "Fermer (Échap)"),
-        ),
-    ]
-    .align_y(Alignment::Center);
+    let mut title = row![].spacing(4).align_y(Alignment::Center);
+    if f.from_list.is_some() {
+        title = title.push(tip(
+            flat_icon_button(
+                "‹",
+                theme::CONTROL_S,
+                (!f.running).then_some(msg(PopupMsg::Back)),
+            ),
+            i18n::tr("Back to the list (Esc)", "Retour à la liste (Échap)"),
+        ));
+    }
+    let title = title.push(
+        row![
+            text(i18n::tr("New branch", "Nouvelle branche"))
+                .size(13)
+                .font(theme::SANS_SEMIBOLD)
+                .color(theme::p().text)
+                .width(Fill),
+            tip(
+                flat_icon_button("✕", theme::CONTROL_S, Some(msg(PopupMsg::Close))),
+                i18n::tr("Close (Esc)", "Fermer (Échap)"),
+            ),
+        ]
+        .align_y(Alignment::Center),
+    );
 
     let mut field = text_input(i18n::tr("branch-name", "nom-de-la-branche"), &f.name)
         .id(Id::new(crate::app::NAME_ID))
@@ -519,4 +536,478 @@ fn form<'a>(app: &'a App, f: &'a NewBranch) -> Element<'a, Message> {
         );
     }
     col.into()
+}
+
+/// HEAD as the create row says it: its branch, or the detached commit.
+fn head_label(l: &Loaded) -> String {
+    match &l.data.head {
+        HeadState::Branch { name, .. } | HeadState::Unborn { name } => name.clone(),
+        HeadState::Detached { target } => {
+            let short = l.data.commits.get(*target).map_or("", |c| c.short.as_str());
+            if i18n::is_fr() {
+                format!("HEAD détachée ({short})")
+            } else {
+                format!("detached HEAD ({short})")
+            }
+        }
+    }
+}
+
+fn rule<'a>() -> Element<'a, Message> {
+    container(Space::new())
+        .width(Fill)
+        .height(1)
+        .style(theme::divider)
+        .into()
+}
+
+/// The selector: the field, the pinned create row, the sections, the
+/// footer.
+fn list<'a>(app: &'a App, l: &'a BranchList, width: f32) -> Element<'a, Message> {
+    let Some(loaded) = app.loaded() else {
+        return Space::new().into();
+    };
+    // Inside the popup's 8 px paddings.
+    let room = width - 2.0 * 8.0;
+    let field = text_input(
+        i18n::tr(
+            "Filter, or type a new branch name…",
+            "Filtrer, ou taper le nom d'une nouvelle branche…",
+        ),
+        &l.filter,
+    )
+    .id(Id::new(crate::app::NAME_ID))
+    .font(theme::MONO)
+    .size(12)
+    .line_height(theme::lh(16.0))
+    .padding(Padding::from([6.0, 8.0]))
+    .style(theme::input(theme::p().link))
+    .on_input(|s| msg(PopupMsg::Name(s)))
+    .on_submit(msg(PopupMsg::Submit));
+
+    let mut col = column![field, create_line(app, loaded, l, room)].spacing(4);
+    if l.rows.is_empty() {
+        if !l.filter.is_empty() {
+            let none = if i18n::is_fr() {
+                format!("Aucune branche ne contient «\u{a0}{}\u{a0}».", l.filter)
+            } else {
+                format!("No branch contains \u{201c}{}\u{201d}.", l.filter)
+            };
+            col = col.push(rule()).push(
+                container(
+                    text(none)
+                        .size(12)
+                        .color(theme::p().text_muted)
+                        .wrapping(Wrapping::WordOrGlyph),
+                )
+                .padding(Padding::from([6.0, 8.0])),
+            );
+        }
+    } else {
+        // The list shrinks with a low window (3 rows at least); the field
+        // and the footer stay.
+        let max_h = (app.window.height - crate::app::POPUP_TOP - 40.0 - 140.0).max(3.0 * ROW_H);
+        col = col.push(rule()).push(
+            container(
+                scrollable(sections(app, loaded, l, room))
+                    .id(Id::new(crate::app::BRANCH_LIST_ID))
+                    .on_scroll(|v| {
+                        msg(PopupMsg::Scrolled(v.absolute_offset().y, v.bounds().height))
+                    }),
+            )
+            .max_height(max_h),
+        );
+    }
+    col.push(rule()).push(footer(app, room)).into()
+}
+
+/// The pinned create row (always from HEAD) and its "Options…".
+fn create_line<'a>(
+    app: &'a App,
+    loaded: &'a Loaded,
+    l: &'a BranchList,
+    room: f32,
+) -> Element<'a, Message> {
+    let Some(c) = app.list_create() else {
+        return Space::new().into();
+    };
+    let fr = i18n::is_fr();
+    let color = if c.enabled {
+        theme::p().text
+    } else {
+        theme::p().text_muted
+    };
+    let label = if c.new {
+        i18n::tr("New branch…", "Nouvelle branche…").to_string()
+    } else if fr {
+        format!("Créer la branche «\u{a0}{}\u{a0}»", l.filter)
+    } else {
+        format!("Create branch \u{201c}{}\u{201d}", l.filter)
+    };
+    let from = if fr {
+        format!("depuis {}", head_label(loaded))
+    } else {
+        format!("from {}", head_label(loaded))
+    };
+    let options = c.options && !c.new;
+    let options_label = i18n::tr("Options…", "Options…");
+    // What the label and "from …" have once the +, the paddings and the
+    // right side are placed.
+    let mut right_w = if options {
+        label_w(options_label, 12.0) + 24.0 + 8.0
+    } else {
+        0.0
+    };
+    if let Some(note) = &c.note {
+        right_w += label_w(note, 12.0) + 8.0 + if c.mark { 18.0 } else { 0.0 };
+    }
+    let label_room = room - 2.0 * 8.0 - 12.0 - 8.0 - right_w;
+    let label_chars = (label_room / label_w("x", 13.0)).floor().max(8.0) as usize;
+    let shown_label = format::ellipsize(&label, label_chars).into_owned();
+    let from_room = label_room - label_w(&shown_label, 13.0) - 8.0;
+    let from_chars = (from_room / label_w("x", 12.0)).floor().max(0.0) as usize;
+    let mut line = row![
+        text("+").size(14).color(theme::p().text_muted),
+        text(shown_label)
+            .size(13)
+            .color(color)
+            .wrapping(Wrapping::None),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    if from_chars >= 8 {
+        line = line.push(
+            text(format::ellipsize(&from, from_chars).into_owned())
+                .size(12)
+                .color(theme::p().text_muted)
+                .wrapping(Wrapping::None),
+        );
+    }
+    line = line.push(Space::new().width(Fill));
+    if let Some(note) = &c.note {
+        if c.mark {
+            line = line.push(icon(
+                Icon::Problem {
+                    warning: false,
+                    color: theme::p().del,
+                },
+                12.0,
+            ));
+        }
+        line = line.push(
+            text(note.clone())
+                .size(12)
+                .color(theme::p().text_muted)
+                .wrapping(Wrapping::None),
+        );
+    }
+    let active = l.active == Active::Create && app.branch_confirm.is_none();
+    let main = button(line.height(Fill))
+        .width(Fill)
+        .height(ROW_H)
+        .padding(Padding::from([0.0, 8.0]))
+        .style(theme::button_item(active && c.enabled))
+        .on_press_maybe(c.enabled.then(|| msg(PopupMsg::PickCreate)));
+    let main: Element<'a, Message> = match c.reason.clone().filter(|_| !c.enabled) {
+        Some(reason) => tip(main, reason),
+        None => main.into(),
+    };
+    if !options {
+        return main;
+    }
+    row![
+        main,
+        tip(
+            text_button(
+                options_label,
+                theme::CONTROL_S,
+                Some(msg(PopupMsg::Options))
+            ),
+            i18n::tr(
+                "Create without switching, or check the base (Shift+Enter)",
+                "Créer sans switcher, ou vérifier la base (Maj+Entrée)",
+            ),
+        ),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+fn section_title(loaded: &Loaded, section: Section) -> String {
+    match section {
+        Section::Recent => i18n::tr("RECENT", "RÉCENTES").to_string(),
+        Section::Local => "LOCAL".to_string(),
+        Section::Remote => format!(
+            "{} · {}",
+            super::sidebar::remote_title(loaded),
+            i18n::tr("not local yet", "pas encore en local")
+        ),
+    }
+}
+
+/// The rows under their section headers, the question under its row, and
+/// "… and n more".
+fn sections<'a>(
+    app: &'a App,
+    loaded: &'a Loaded,
+    l: &'a BranchList,
+    room: f32,
+) -> Element<'a, Message> {
+    let mut col = column![].width(Fill);
+    let mut last = None;
+    for (i, r) in l.rows.iter().enumerate() {
+        if last != Some(r.section) {
+            last = Some(r.section);
+            let count = l.rows.iter().filter(|x| x.section == r.section).count();
+            col = col.push(
+                row![
+                    text(section_title(loaded, r.section))
+                        .size(11)
+                        .font(theme::SANS_SEMIBOLD)
+                        .color(theme::p().text_muted)
+                        .width(Fill)
+                        .wrapping(Wrapping::None),
+                    text(count.to_string())
+                        .size(11)
+                        .color(theme::p().text_muted),
+                ]
+                .height(HEADER_H)
+                .padding(Padding::from([0.0, 8.0]))
+                .align_y(Alignment::Center),
+            );
+        }
+        col = col.push(branch_row(app, loaded, l, i, room));
+        if let Some(c) = app
+            .branch_confirm
+            .as_ref()
+            .filter(|c| c.popup && c.ref_index == r.ref_index)
+        {
+            // The sidebar's question, given the room it has in a sidebar
+            // that wide (its paddings and scrollbar added back).
+            col = col.push(super::sidebar::confirm_banner(
+                app,
+                c,
+                room + 2.0 * 12.0 + 8.0,
+            ));
+        }
+    }
+    if l.more > 0 {
+        let n = l.more;
+        let more = if i18n::is_fr() {
+            format!("… et {n} autres\u{a0}: précisez le filtre")
+        } else {
+            format!("… and {n} more: refine the filter")
+        };
+        col = col.push(
+            container(text(more).size(12).color(theme::p().text_muted))
+                .height(ROW_H)
+                .center_y(ROW_H)
+                .padding(Padding::from([0.0, 8.0])),
+        );
+    }
+    col.into()
+}
+
+/// The name with the part matching the filter highlighted.
+fn highlighted<'a>(name: &str, filter: &str, color: iced::Color) -> Element<'a, Message> {
+    let mono = |s: &str, c: iced::Color| {
+        text(s.to_string())
+            .size(13)
+            .font(theme::MONO)
+            .color(c)
+            .wrapping(Wrapping::None)
+    };
+    match format::find_ci(name, filter) {
+        Some((a, b)) => row![
+            mono(&name[..a], color),
+            container(mono(&name[a..b], theme::p().match_text))
+                .style(theme::filled(theme::p().match_bg)),
+            mono(&name[b..], color),
+        ]
+        .into(),
+        None => mono(name, color).into(),
+    }
+}
+
+/// A branch row: mark, name, badges, date (hidden first when the name is
+/// long, then the name is cut, complete on hover).
+fn branch_row<'a>(
+    app: &'a App,
+    loaded: &'a Loaded,
+    l: &'a BranchList,
+    i: usize,
+    room: f32,
+) -> Element<'a, Message> {
+    let Some(r) = l
+        .rows
+        .get(i)
+        .and_then(|row| loaded.data.refs.get(row.ref_index))
+    else {
+        return Space::new().into();
+    };
+    let local = r.kind == RefKind::Local;
+    let lane = theme::lane_color(app.color_of(loaded, r.target));
+    let mark = container(icon(
+        Icon::Dot {
+            color: lane,
+            filled: local,
+        },
+        10.0,
+    ))
+    .width(16)
+    .center_x(16);
+    // A badge: its text, its paddings (pills only) and the gap.
+    let badge_w = |label: &str, pill: bool| {
+        theme::mono_width(label.chars().count(), 11.0) + if pill { 12.0 } else { 0.0 } + 8.0
+    };
+    let mut badges = row![].spacing(8).align_y(Alignment::Center);
+    let mut badges_w = 0.0;
+    if r.is_head {
+        badges_w += badge_w("HEAD", true);
+        badges = badges.push(
+            container(
+                text("HEAD")
+                    .size(11)
+                    .font(theme::MONO_BOLD)
+                    .color(theme::p().primary_text),
+            )
+            .padding(Padding::from([1.0, 6.0]))
+            .style(theme::label(theme::p().primary, true)),
+        );
+    }
+    if let Some((ahead, behind)) = r.ahead_behind.filter(|_| local) {
+        for (n, glyph, color) in [(ahead, "↑", theme::p().add), (behind, "↓", theme::p().del)] {
+            if n > 0 {
+                let label = format!("{glyph}{n}");
+                badges_w += badge_w(&label, false);
+                badges = badges.push(
+                    text(label)
+                        .size(11)
+                        .font(theme::MONO)
+                        .color(color)
+                        .wrapping(Wrapping::None),
+                );
+            }
+        }
+    }
+    if let Some(path) = local.then(|| app.worktree_of(&r.name)).flatten() {
+        badges_w += badge_w("worktree", true);
+        badges = badges.push(tip(
+            container(
+                text("worktree")
+                    .size(11)
+                    .font(theme::MONO)
+                    .color(theme::p().text_2),
+            )
+            .padding(Padding::from([1.0, 6.0]))
+            .style(theme::label(theme::p().text_muted, false)),
+            path.display().to_string(),
+        ));
+    }
+    let date = l.dates.get(i).cloned().unwrap_or_default();
+    let date_w = label_w(&date, 12.0) + 8.0;
+    // Inside the row: its paddings, the mark and its gap, the badges.
+    let name_room = room - 2.0 * 8.0 - 16.0 - 8.0 - badges_w;
+    let show_date = theme::mono_width(r.name.chars().count(), 13.0) + date_w <= name_room;
+    let chars = (name_room / theme::mono_width(1, 13.0)).floor().max(4.0) as usize;
+    let shown = format::ellipsize(&r.name, chars);
+    let cut = matches!(shown, std::borrow::Cow::Owned(_));
+    let color = if local {
+        theme::p().text
+    } else {
+        theme::p().text_2
+    };
+    let mut line = row![mark, highlighted(&shown, &l.filter, color), badges]
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .push(Space::new().width(Fill));
+    if show_date {
+        line = line.push(
+            text(date)
+                .size(12)
+                .color(theme::p().text_muted)
+                .wrapping(Wrapping::None),
+        );
+    }
+    let b = button(line.height(Fill))
+        .width(Fill)
+        .height(ROW_H)
+        .padding(Padding::from([0.0, 8.0]))
+        .style(theme::button_item(l.active == Active::Row(i)))
+        .on_press(msg(PopupMsg::Pick(i)));
+    if cut {
+        tip(b, r.name.clone())
+    } else {
+        b.into()
+    }
+}
+
+/// What Enter does (or why nothing, with ⚠), and the keys on the right
+/// only when it fits; cut last ("…"), a path by its start.
+fn footer<'a>(app: &'a App, room: f32) -> Element<'a, Message> {
+    let Some(enter) = app.list_enter() else {
+        return Space::new().height(ROW_H).into();
+    };
+    let question = matches!(enter, EnterAction::Question { .. });
+    let (full, warn) = footer_text(&enter);
+    let hint = if question {
+        i18n::tr("Esc cancel", "Échap annuler")
+    } else {
+        i18n::tr("↑↓ select · Esc close", "↑↓ choisir · Échap fermer")
+    };
+    let inner = room - 2.0 * 8.0 - if warn { 18.0 } else { 0.0 };
+    let full_w = label_w(&full, 12.0);
+    let show_hint = full_w + 16.0 + theme::mono_width(hint.chars().count(), 11.0) <= inner;
+    let shown = if full_w <= inner {
+        full.clone()
+    } else {
+        let chars = (inner / label_w("x", 12.0)).floor().max(8.0) as usize;
+        match &enter {
+            EnterAction::Worktree(path) => {
+                let head = footer_text(&EnterAction::Worktree(String::new())).0;
+                let keep = chars.saturating_sub(head.chars().count()).max(8);
+                footer_text(&EnterAction::Worktree(
+                    format::ellipsize_start(path, keep).into_owned(),
+                ))
+                .0
+            }
+            _ => format::ellipsize(&full, chars).into_owned(),
+        }
+    };
+    let cut = shown != full;
+    let mut line = row![].spacing(6).align_y(Alignment::Center);
+    if warn {
+        line = line.push(icon(
+            Icon::Problem {
+                warning: true,
+                color: theme::p().tag,
+            },
+            12.0,
+        ));
+    }
+    line = line
+        .push(
+            text(shown)
+                .size(12)
+                .color(theme::p().text_2)
+                .wrapping(Wrapping::None),
+        )
+        .push(Space::new().width(Fill));
+    if show_hint {
+        line = line.push(
+            text(hint)
+                .size(11)
+                .font(theme::MONO)
+                .color(theme::p().text_muted)
+                .wrapping(Wrapping::None),
+        );
+    }
+    let bar = container(line)
+        .width(Fill)
+        .height(ROW_H)
+        .center_y(ROW_H)
+        .padding(Padding::from([0.0, 8.0]))
+        .clip(true);
+    if cut { tip(bar, full) } else { bar.into() }
 }
