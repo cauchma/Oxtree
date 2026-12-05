@@ -65,8 +65,8 @@ pub enum Icon {
     /// "−": unstage.
     Minus,
     /// A page with a "+" over a "−": the working tree changes (the
-    /// "Changes" button).
-    Changes,
+    /// "Changes" button and the "Uncommitted changes" row), in that colour.
+    Changes(Color),
     /// Files one under another (List of the Changes screen).
     List(Color),
     /// Files grouped by folder (Tree of the Changes screen).
@@ -343,8 +343,7 @@ impl<Message> canvas::Program<Message> for Icon {
                     frame.stroke(&Path::line(p(12.0, 5.0), p(12.0, 19.0)), stroke(c, 1.8));
                 }
             }
-            Icon::Changes => {
-                let c = theme::p().text_2;
+            Icon::Changes(c) => {
                 let page = Path::new(|b| {
                     b.move_to(p(5.0, 3.0));
                     b.line_to(p(14.0, 3.0));

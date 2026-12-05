@@ -53,7 +53,7 @@ const STATUS_W: f32 = 12.0;
 /// Description field: lines of 18 px.
 const BODY_LH: f32 = 18.0;
 
-fn kind_color(kind: ChangeKind) -> Color {
+pub(crate) fn kind_color(kind: ChangeKind) -> Color {
     match kind {
         ChangeKind::Added | ChangeKind::Untracked => theme::p().add,
         ChangeKind::Modified => theme::p().tag,

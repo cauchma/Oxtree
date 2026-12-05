@@ -318,9 +318,10 @@ impl<M> canvas::Program<M> for Schema {
             frame.fill(&dot, color);
             frame.stroke(&dot, line(theme::p().panel_bg));
         }
-        let node = Path::circle(Point::new(100.0, 34.0), 6.0);
+        // Not a commit yet: the dashed ring of the "Uncommitted changes" row.
+        let node = Path::circle(Point::new(100.0, 34.0), theme::WIP_R);
         frame.fill(&node, theme::p().panel_bg);
-        let dash = [3.0f32, 2.0];
+        let dash = theme::wip_ring_dash(theme::WIP_R);
         frame.stroke(
             &node,
             Stroke {
@@ -328,7 +329,7 @@ impl<M> canvas::Program<M> for Schema {
                     segments: &dash,
                     offset: 0,
                 },
-                ..line(colors::yellow())
+                ..line(colors::yellow()).with_width(theme::WIP_STROKE)
             },
         );
         vec![frame.into_geometry()]

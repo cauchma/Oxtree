@@ -8,15 +8,17 @@ use iced::widget::{
 };
 use iced::{Alignment, Color, Element, Fill, Length, Padding};
 
-use crate::app::{App, LIST_ID, Loaded, Message};
+use crate::app::{App, LIST_ID, ListRow, Loaded, Message};
 use crate::format;
 use crate::i18n;
 use crate::repo::{HeadState, RefKind};
 use crate::sizes::Divider;
 use crate::theme::{self, alpha};
-use crate::ui::graph_canvas::{Emphasis, GraphLayer, LayerRow};
+use crate::ui::graph_canvas::{Emphasis, GraphLayer, LayerRow, WipNode};
 use crate::ui::icons::{Icon, icon};
 use crate::ui::{column_handle, current_size};
+
+mod wip;
 
 /// Rows built above and below the visible area.
 const MARGIN_ROWS: usize = 12;
@@ -37,6 +39,19 @@ pub struct Columns {
     pub date: Option<f32>,
     /// Width of the description cell (labels and message).
     pub desc: f32,
+}
+
+impl Columns {
+    /// From the graph column to the right padding: the text of the
+    /// "Uncommitted changes" row covers the author, commit and date cells.
+    fn text_span(&self) -> f32 {
+        self.desc
+            + [self.author, self.hash, self.date]
+                .into_iter()
+                .flatten()
+                .map(|w| w + theme::COL_GAP)
+                .sum::<f32>()
+    }
 }
 
 /// Rows built for the current scroll position: visible ones plus a margin.
@@ -100,7 +115,7 @@ pub fn columns(app: &App, list_w: f32) -> Columns {
     fit_columns(
         graph,
         inner,
-        app.detail_open && app.selected.is_some(),
+        app.detail_open && (app.selected.is_some() || app.wip_selected),
         widths,
     )
 }
@@ -424,6 +439,16 @@ fn row_opacity(app: &App, commit: usize) -> f32 {
     }
 }
 
+/// Opacity of the "Uncommitted changes" row: dimmed during a search (never
+/// a result), otherwise exactly as HEAD's row (highlighted branch).
+fn wip_opacity(app: &App, head: Option<usize>) -> f32 {
+    if app.search.is_active() && app.search.results.is_some() {
+        theme::DIM
+    } else {
+        head.map_or(1.0, |h| row_opacity(app, h))
+    }
+}
+
 fn commit_row<'a>(
     app: &'a App,
     loaded: &'a Loaded,
@@ -576,25 +601,60 @@ pub fn list<'a>(app: &'a App, loaded: &'a Loaded, cols: &Columns) -> Element<'a,
     }
     let (first, last) = built_range(app);
 
+    let head = loaded.data.head.target();
+    let wip = app.wip_shown().then(|| {
+        let lane = head.map_or(0, |h| app.color_of(loaded, h));
+        (lane, wip_opacity(app, head))
+    });
     let mut rows = column![].width(Fill);
     let mut layer_rows = Vec::with_capacity(last - first);
+    let mut built_rows = 0;
+    let mut first_slot = 0;
     for pos in first..last {
-        let Some(commit) = app.commit_at(pos) else {
-            continue;
-        };
-        rows = rows.push(commit_row(app, loaded, commit, cols));
-        layer_rows.push(LayerRow {
-            index: commit,
-            row: &app.graph(loaded).rows[commit],
-            selected: app.selected == Some(commit),
-            opacity: row_opacity(app, commit),
-        });
+        match app.row_at(pos) {
+            Some(ListRow::Wip) => {
+                let (lane, opacity) = wip.unwrap_or((0, 1.0));
+                rows = rows.push(wip::wip_row(
+                    app,
+                    cols.graph,
+                    cols.text_span(),
+                    opacity,
+                    lane,
+                ));
+                first_slot = 1;
+            }
+            Some(ListRow::Commit(commit)) => {
+                rows = rows.push(commit_row(app, loaded, commit, cols));
+                layer_rows.push(LayerRow {
+                    index: commit,
+                    row: &app.graph(loaded).rows[commit],
+                    selected: app.selected == Some(commit),
+                    opacity: row_opacity(app, commit),
+                });
+            }
+            None => continue,
+        }
+        built_rows += 1;
     }
-    let built_rows = layer_rows.len();
+    // Rows above the built ones are a whole number of rows: the
+    // "Uncommitted changes" row (position 0) is at `-first` rows.
+    let rel = |pos: usize| (pos as f32 - first as f32) * theme::ROW_H;
+    let wip_node = wip.map(|(color, opacity)| WipNode {
+        top: rel(0),
+        head_y: head
+            .and_then(|h| app.position_of(h))
+            .map(|p| rel(p) + theme::ROW_H / 2.0),
+        color,
+        selected: app.wip_selected,
+        opacity,
+        built: first == 0,
+    });
     let built = built_rows as f32 * theme::ROW_H;
     let graph = canvas(GraphLayer {
         rows: layer_rows,
-        head: loaded.data.head.target(),
+        first_slot,
+        wip: wip_node,
+        head,
         x0: theme::PAD_X,
         width: cols.graph,
         node_only: app.nodes_only(),
@@ -608,12 +668,25 @@ pub fn list<'a>(app: &'a App, loaded: &'a Loaded, cols: &Columns) -> Element<'a,
     .height(built);
 
     let below = count.saturating_sub(first + built_rows);
-    let col = column![
+    let mut col = column![
         Space::new().height(first as f32 * theme::ROW_H),
         stack![rows, graph],
         Space::new().height(below as f32 * theme::ROW_H),
     ]
     .width(Fill);
+    // Empty repository with files: the row alone, then the usual message.
+    if loaded.data.commits.is_empty() {
+        col = col.push(
+            container(
+                text(i18n::tr(
+                    "Empty repository: no commits yet.",
+                    "Dépôt vide\u{a0}: aucun commit pour l'instant.",
+                ))
+                .color(theme::p().text_muted),
+            )
+            .padding(theme::PAD_X),
+        );
+    }
 
     scrollable(col)
         .id(LIST_ID)

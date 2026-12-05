@@ -70,6 +70,13 @@ pub(crate) struct ChangeCount {
     /// merge could lose on abort.
     pub tracked: usize,
     pub conflicts: usize,
+    /// Entries of the Modifications screen's lists, for the "Uncommitted
+    /// changes" row of the graph (T-015): `staged.len()`, the unstaged
+    /// entries neither untracked nor conflicted, and the untracked ones. A
+    /// file staged then modified again counts in `staged` and `unstaged`.
+    pub staged: usize,
+    pub unstaged: usize,
+    pub untracked: usize,
 }
 
 impl Changes {
@@ -95,10 +102,18 @@ impl Changes {
             .iter()
             .filter(|c| c.kind == ChangeKind::Conflicted)
             .count();
+        let untracked = self
+            .unstaged
+            .iter()
+            .filter(|c| c.kind == ChangeKind::Untracked)
+            .count();
         ChangeCount {
             files,
             tracked,
             conflicts,
+            staged: self.staged.len(),
+            unstaged: self.unstaged.len() - untracked - conflicts,
+            untracked,
         }
     }
 }
@@ -738,7 +753,10 @@ mod tests {
             ChangeCount {
                 files: 3,
                 tracked: 2,
-                conflicts: 0
+                conflicts: 0,
+                staged: 2,
+                unstaged: 1,
+                untracked: 1,
             }
         );
         let _ = fs::remove_dir_all(&dir);
@@ -756,15 +774,19 @@ mod tests {
                 change("a", ChangeKind::Modified),
                 change("b", ChangeKind::Conflicted),
                 change("c", ChangeKind::Conflicted),
+                change("d", ChangeKind::Untracked),
             ],
             ..Changes::default()
         };
         assert_eq!(
             c.count(),
             ChangeCount {
-                files: 3,
+                files: 4,
                 tracked: 3,
-                conflicts: 2
+                conflicts: 2,
+                staged: 1,
+                unstaged: 1,
+                untracked: 1,
             }
         );
     }

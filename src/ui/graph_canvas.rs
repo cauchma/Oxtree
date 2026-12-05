@@ -10,7 +10,7 @@
 use std::collections::HashSet;
 
 use iced::mouse;
-use iced::widget::canvas::{self, Frame, Geometry, Path, Stroke};
+use iced::widget::canvas::{self, Frame, Geometry, LineDash, Path, Stroke};
 use iced::{Color, Point, Rectangle, Renderer, Size, Theme};
 
 use crate::graph::{Row, Segment};
@@ -33,8 +33,28 @@ pub struct LayerRow<'a> {
     pub opacity: f32,
 }
 
+/// The "Uncommitted changes" row (T-015), always first in the list.
+pub struct WipNode {
+    /// Top of its row in canvas coordinates: 0 when built, negative when
+    /// scrolled above the built rows (its line is then cut by the clip).
+    pub top: f32,
+    /// Centre of HEAD's node in canvas coordinates, if HEAD is displayed
+    /// (possibly below the built rows); no line without it.
+    pub head_y: Option<f32>,
+    /// Lane colour index of HEAD.
+    pub color: usize,
+    pub selected: bool,
+    pub opacity: f32,
+    /// Its row is built (drawn, hoverable).
+    pub built: bool,
+}
+
 pub struct GraphLayer<'a> {
     pub rows: Vec<LayerRow<'a>>,
+    /// Canvas row of `rows[0]`: 1 when the "Uncommitted changes" row is
+    /// built above it.
+    pub first_slot: usize,
+    pub wip: Option<WipNode>,
     pub head: Option<usize>,
     /// Left edge of the graph column and its width, in canvas coordinates.
     pub x0: f32,
@@ -134,6 +154,60 @@ impl GraphLayer<'_> {
         }
     }
 
+    /// Dashed line from the "Uncommitted changes" node down to HEAD's, on
+    /// lane 0 (`graph::layout` keeps it free above HEAD). One path for every
+    /// built row: the dashes run on without a break. Never bold.
+    fn draw_wip_line(&self, frame: &mut Frame, w: &WipNode) {
+        let Some(head_y) = w.head_y else {
+            return;
+        };
+        let x = self.x0 + lane_x(0);
+        let from = w.top + theme::ROW_H / 2.0 + theme::WIP_R + 1.0;
+        if head_y <= from {
+            return;
+        }
+        frame.stroke(
+            &Path::line(Point::new(x, from), Point::new(x, head_y)),
+            Stroke {
+                line_dash: LineDash {
+                    segments: &theme::WIP_LINE_DASH,
+                    offset: 0,
+                },
+                ..Stroke::default()
+                    .with_color(alpha(lane_color(w.color), w.opacity))
+                    .with_width(theme::WIP_STROKE)
+            },
+        );
+    }
+
+    /// Hollow dashed ring of the "Uncommitted changes" row.
+    fn draw_wip_node(frame: &mut Frame, x: f32, w: &WipNode, hovered: bool) {
+        let color = alpha(lane_color(w.color), w.opacity);
+        let center = Point::new(x, w.top + theme::ROW_H / 2.0);
+        let background = theme::row_bg(w.selected, hovered).unwrap_or(theme::p().app_bg);
+        let grow = if hovered {
+            frame.fill(&Path::circle(center, theme::HOVER_R), alpha(color, 0.22));
+            theme::HOVER_GROW
+        } else {
+            0.0
+        };
+        let radius = theme::WIP_R + grow;
+        frame.fill(&Path::circle(center, radius + 1.0), background);
+        let dash = theme::wip_ring_dash(radius);
+        frame.stroke(
+            &Path::circle(center, radius),
+            Stroke {
+                line_dash: LineDash {
+                    segments: &dash,
+                    offset: 0,
+                },
+                ..Stroke::default()
+                    .with_color(color)
+                    .with_width(theme::WIP_STROKE)
+            },
+        );
+    }
+
     fn draw_node(&self, frame: &mut Frame, r: &LayerRow<'_>, top: f32, hovered: bool) {
         let row = r.row;
         let emphasized = self.node_emphasized(r.index);
@@ -208,15 +282,27 @@ impl<Message> canvas::Program<Message> for GraphLayer<'_> {
             Point::ORIGIN,
             Size::new(self.x0 + self.width, bounds.height),
         );
+        let slot = |i: usize| self.first_slot + i;
         frame.with_clip(clip, |frame| {
             if !self.node_only {
                 for (i, r) in self.rows.iter().enumerate() {
-                    self.draw_edges(frame, r, i as f32 * theme::ROW_H);
+                    self.draw_edges(frame, r, slot(i) as f32 * theme::ROW_H);
+                }
+                if let Some(w) = &self.wip {
+                    self.draw_wip_line(frame, w);
                 }
             }
             // Nodes after every edge, so that no line crosses a node.
+            if let Some(w) = self.wip.as_ref().filter(|w| w.built) {
+                Self::draw_wip_node(frame, self.x0 + lane_x(0), w, hovered == Some(0));
+            }
             for (i, r) in self.rows.iter().enumerate() {
-                self.draw_node(frame, r, i as f32 * theme::ROW_H, hovered == Some(i));
+                self.draw_node(
+                    frame,
+                    r,
+                    slot(i) as f32 * theme::ROW_H,
+                    hovered == Some(slot(i)),
+                );
             }
         });
         vec![frame.into_geometry()]

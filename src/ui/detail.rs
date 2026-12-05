@@ -23,6 +23,9 @@ use crate::ui::icons::{Icon, icon};
 use crate::ui::minimap::{MINIMAP_W, Mark, Minimap};
 use crate::ui::{back_button, current_size, flat_icon_button, panel_divider, tip};
 
+mod wip;
+pub use wip::wip_panel;
+
 /// Lines of diff rendered at most (the widget tree must stay small).
 const MAX_RENDERED_LINES: usize = 1500;
 /// Diff text: brief 12 px, line height 20 px.

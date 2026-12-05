@@ -1364,6 +1364,22 @@ pub const HOVER_R: f32 = 10.0;
 pub const HOVER_GROW: f32 = 1.0;
 pub const STROKE: f32 = 2.0;
 pub const STROKE_BOLD: f32 = 3.0;
+/// Node of the "Uncommitted changes" row (T-015): a dashed ring, "not a
+/// commit yet", one px wider than a commit node, in `WIP_DASHES` regular
+/// dashes; the line down to HEAD is dashed by `WIP_LINE_DASH`. The merge
+/// node of the conflict summary uses the same ring.
+pub const WIP_R: f32 = NODE_R + 1.0;
+pub const WIP_STROKE: f32 = STROKE;
+pub const WIP_DASHES: f32 = 8.0;
+pub const WIP_LINE_DASH: [f32; 2] = [2.0 * STROKE, 1.5 * STROKE];
+
+/// Dash and gap of a ring of `radius` px cut in `WIP_DASHES` regular dashes
+/// (dash: 55 % of each period). With 8 dashes, a quarter turn is two whole
+/// periods: the pattern starts at the top as it does on the right.
+pub fn wip_ring_dash(radius: f32) -> [f32; 2] {
+    let period = std::f32::consts::TAU * radius / WIP_DASHES;
+    [0.55 * period, 0.45 * period]
+}
 pub const COL_GRAPH: f32 = 80.0;
 pub const COL_GRAPH_MAX: f32 = 420.0;
 pub const COL_AUTHOR: f32 = 150.0;
@@ -1523,6 +1539,26 @@ pub(crate) fn badge_colors(pal: &Palette, conflict: bool) -> (Color, Color) {
         .find(|c| contrast(*c, fg) >= BADGE_CONTRAST)
         .unwrap_or(away);
     (bg, fg)
+}
+
+/// Conflict count of the "Uncommitted changes" row (T-015): `del`, moved
+/// away from the row backgrounds (towards white on a dark theme, black on a
+/// light one) just enough to read at `BADGE_CONTRAST` on each of them.
+pub(crate) fn wip_conflict_color(pal: &Palette) -> Color {
+    let backs = [pal.app_bg, pal.hover_bg, pal.selected_bg];
+    let readable = |c: Color| backs.iter().all(|b| contrast(c, *b) >= BADGE_CONTRAST);
+    if readable(pal.del) {
+        return pal.del;
+    }
+    let away = if luminance(pal.app_bg) < 0.5 {
+        Color::WHITE
+    } else {
+        Color::BLACK
+    };
+    (1..=20)
+        .map(|i| mix(pal.del, away, i as f32 * 0.05))
+        .find(|c| readable(*c))
+        .unwrap_or(away)
 }
 
 /// Count badge (changed files of the "Changes" button): amber, red when
@@ -2123,6 +2159,30 @@ mod tests {
     fn contrast_matches_wcag() {
         assert!((contrast(Color::BLACK, Color::WHITE) - 21.0).abs() < 0.01);
         assert!((contrast(rgb(0x77_7777), rgb(0xFF_FFFF)) - 4.48).abs() < 0.01);
+    }
+
+    #[test]
+    fn wip_conflicts_are_readable_on_every_row_background() {
+        for t in ThemeName::ALL {
+            let pal = t.palette();
+            let c = wip_conflict_color(pal);
+            for (name, bg) in [
+                ("app", pal.app_bg),
+                ("hover", pal.hover_bg),
+                ("selected", pal.selected_bg),
+            ] {
+                let ratio = contrast(c, bg);
+                assert!(ratio >= BADGE_CONTRAST, "{t}: {name} {ratio:.2}");
+            }
+        }
+    }
+
+    #[test]
+    fn wip_ring_has_regular_dashes() {
+        let [dash, gap] = wip_ring_dash(WIP_R);
+        let turn = (dash + gap) * WIP_DASHES;
+        assert!((turn - std::f32::consts::TAU * WIP_R).abs() < 1e-3);
+        assert!((dash / (dash + gap) - 0.55).abs() < 1e-4);
     }
 
     #[test]

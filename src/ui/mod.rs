@@ -128,7 +128,7 @@ pub fn list_width(app: &App) -> f32 {
     } else {
         0.0
     };
-    let detail = if app.detail_open && app.selected.is_some() && !full {
+    let detail = if app.detail_open && (app.selected.is_some() || app.wip_selected) && !full {
         current_size(app, Divider::Detail) + theme::DIVIDER_HIT
     } else {
         0.0
@@ -658,7 +658,7 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
         // the first read, after a failed one (bare repository…) or at 0.
         let counted = app.change_count.filter(|c| c.files > 0);
         let mut content = row![
-            icon(Icon::Changes, 14.0),
+            icon(Icon::Changes(theme::p().text_2), 14.0),
             text(changes_word)
                 .size(13)
                 .font(theme::SANS)
@@ -1252,7 +1252,7 @@ fn main_screen<'a>(app: &'a App, loaded: &'a Loaded) -> Element<'a, Message> {
     // gets the rest.
     let full = app.diff_full && app.selected.is_some();
     let show_side = app.sidebar_open && !full;
-    let show_detail = app.detail_open && app.selected.is_some() && !full;
+    let show_detail = app.detail_open && (app.selected.is_some() || app.wip_selected) && !full;
     let side_w = current_size(app, Divider::Sidebar);
     let detail_w = current_size(app, Divider::Detail);
     let cols = commit_list::columns(app, list_width(app));
@@ -1283,7 +1283,11 @@ fn main_screen<'a>(app: &'a App, loaded: &'a Loaded) -> Element<'a, Message> {
     };
     let (detail, detail_line) = if show_detail {
         (
-            detail::panel(app, loaded, detail_w),
+            if app.wip_selected {
+                detail::wip_panel(app, loaded, detail_w)
+            } else {
+                detail::panel(app, loaded, detail_w)
+            },
             panel_divider(app, Divider::Detail),
         )
     } else {

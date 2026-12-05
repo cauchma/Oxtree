@@ -328,6 +328,16 @@ pub struct App {
     pub state: LoadState,
     pub now: i64,
     pub selected: Option<usize>,
+    /// The "Uncommitted changes" row is selected (T-015): `selected` is then
+    /// `None`, the detail panel shows its summary.
+    pub(crate) wip_selected: bool,
+    /// A commit was started with that row selected: if the status comes
+    /// back empty before the history, the selection waits for the history
+    /// (then goes to the new commit) instead of the old HEAD.
+    wip_after_commit: bool,
+    /// MERGE_HEAD's commit during a merge (second parent of the next
+    /// commit), found once per history read.
+    pub(crate) merge_parent: Option<usize>,
     pub detail_open: bool,
     /// Full-window diff view (files on the left, diff on the right).
     pub diff_full: bool,
@@ -355,8 +365,8 @@ pub struct App {
     window_maximized: bool,
     pub drag: Option<Drag>,
     pub hovered_divider: Option<Divider>,
-    /// Last click on a commit row (rows are buttons: no double-click event).
-    pub last_click: Option<(usize, Instant)>,
+    /// Last click on a row of the list (rows are buttons: no double-click event).
+    pub(crate) last_click: Option<(ListRow, Instant)>,
     pub merge: Option<MergeState>,
     pub conflicts_open: bool,
     /// Kept for the whole session (not saved on disk).
@@ -548,6 +558,10 @@ pub enum Message {
     Loaded(PathBuf, Arc<Result<Loaded, RepoError>>),
     Scrolled(scrollable::Viewport),
     SelectRow(usize),
+    /// Click on the "Uncommitted changes" row (double-click: `OpenChanges`).
+    SelectWip,
+    /// A file of that row's summary: the Modifications screen on it.
+    OpenChangesAt(String, bool),
     SelectCommit(usize),
     Key(Key, Modifiers),
     ModifiersChanged(Modifiers),
@@ -882,6 +896,43 @@ impl Reread {
 }
 
 /// Loads `path` in the background; the result names the path asked for.
+/// A row of the commit list: the "Uncommitted changes" row (T-015) or a
+/// commit (its index; in `slot_of`, its place among the displayed commits).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ListRow {
+    Wip,
+    Commit(usize),
+}
+
+/// What list position `pos` holds: with the "Uncommitted changes" row, it
+/// is first and the commits come one row lower.
+fn slot_of(pos: usize, wip: bool) -> ListRow {
+    match (wip, pos) {
+        (true, 0) => ListRow::Wip,
+        (true, p) => ListRow::Commit(p - 1),
+        (false, p) => ListRow::Commit(p),
+    }
+}
+
+/// Position after a move of `delta` rows from `current` (none: the first row).
+fn step_position(current: Option<usize>, delta: isize, count: usize) -> usize {
+    match current {
+        Some(p) => (p as isize + delta).clamp(0, count as isize - 1) as usize,
+        None => 0,
+    }
+}
+
+/// New scroll offset when the "Uncommitted changes" row comes (`after`) or
+/// goes (`before`): moved by one row so that the visible commits stay put;
+/// at the top, the row coming pushes the list down (it is seen there).
+fn wip_scroll(scroll_y: f32, before: bool, after: bool) -> Option<f32> {
+    match (before, after) {
+        (false, true) if scroll_y > 0.0 => Some(scroll_y + theme::ROW_H),
+        (true, false) if scroll_y >= theme::ROW_H => Some(scroll_y - theme::ROW_H),
+        _ => None,
+    }
+}
+
 fn load_task(path: PathBuf) -> Task<Message> {
     let asked = path.clone();
     Task::perform(background(move || load_all(path)), move |r| {
@@ -1008,6 +1059,9 @@ impl App {
             state: LoadState::Loading,
             now: format::now_secs(),
             selected: None,
+            wip_selected: false,
+            wip_after_commit: false,
+            merge_parent: None,
             detail_open: false,
             diff_full: false,
             diff_layout: if saved.diff_split {
@@ -1115,7 +1169,10 @@ impl App {
             conflicts_on_load: false,
             editor: EditorState::new(saved.editor, saved.editor_command.clone()),
         };
-        let task = load_task(path);
+        let mut app = app;
+        // Status read with the history: the "Uncommitted changes" row comes
+        // with the graph instead of pushing the list just after it.
+        let task = Task::batch([load_task(path), app.refresh_changes()]);
         (app, task)
     }
 
@@ -1252,25 +1309,110 @@ impl App {
         graph.rows.get(commit).map_or(0, |r| r.color)
     }
 
-    pub fn row_count(&self) -> usize {
+    /// A repository is shown and its last successful status read has
+    /// changed files: it has an "Uncommitted changes" row (T-015).
+    pub(crate) fn has_wip(&self) -> bool {
+        self.loaded().is_some() && self.change_count.is_some_and(|c| c.files > 0)
+    }
+
+    /// That row is in the list: not when it only shows search results.
+    pub(crate) fn wip_shown(&self) -> bool {
+        self.has_wip() && !(self.search.hide && self.search.is_active())
+    }
+
+    /// Commits displayed (the "Uncommitted changes" row left out).
+    fn commit_rows(&self) -> usize {
         match self.display() {
             Some(d) => d.len(),
             None => self.loaded().map_or(0, |l| l.data.commits.len()),
         }
     }
 
-    pub fn commit_at(&self, pos: usize) -> Option<usize> {
-        match self.display() {
-            Some(d) => d.get(pos).copied(),
-            None => (pos < self.row_count()).then_some(pos),
+    /// Rows of the list, the "Uncommitted changes" row included.
+    pub fn row_count(&self) -> usize {
+        self.commit_rows() + usize::from(self.wip_shown())
+    }
+
+    /// What the row at list position `pos` shows.
+    pub(crate) fn row_at(&self, pos: usize) -> Option<ListRow> {
+        match slot_of(pos, self.wip_shown()) {
+            ListRow::Wip => Some(ListRow::Wip),
+            ListRow::Commit(i) => match self.display() {
+                Some(d) => d.get(i).copied().map(ListRow::Commit),
+                None => (i < self.commit_rows()).then_some(ListRow::Commit(i)),
+            },
         }
     }
 
-    fn position_of(&self, commit: usize) -> Option<usize> {
-        match self.display() {
-            Some(d) => d.binary_search(&commit).ok(),
-            None => Some(commit),
+    pub fn commit_at(&self, pos: usize) -> Option<usize> {
+        match self.row_at(pos)? {
+            ListRow::Commit(c) => Some(c),
+            ListRow::Wip => None,
         }
+    }
+
+    pub(crate) fn position_of(&self, commit: usize) -> Option<usize> {
+        let i = match self.display() {
+            Some(d) => d.binary_search(&commit).ok()?,
+            None => commit,
+        };
+        Some(i + usize::from(self.wip_shown()))
+    }
+
+    /// List position of the selection (a commit or the "Uncommitted
+    /// changes" row), if displayed.
+    fn selected_position(&self) -> Option<usize> {
+        if self.wip_selected {
+            self.wip_shown().then_some(0)
+        } else {
+            self.selected.and_then(|c| self.position_of(c))
+        }
+    }
+
+    /// Selects the "Uncommitted changes" row: its summary in the detail
+    /// panel, read from the last status (no git read here).
+    fn select_wip(&mut self) -> Task<Message> {
+        self.wip_selected = true;
+        self.selected = None;
+        self.detail_open = true;
+        self.diff_full = false;
+        self.copied = false;
+        self.detail = None;
+        self.branches.clear();
+        self.selected_file = None;
+        self.file_diff = None;
+        if self.wip_shown() {
+            self.scroll_to_row(0, false)
+        } else {
+            Task::none()
+        }
+    }
+
+    /// The "Uncommitted changes" row came or went (`before` / `after`: shown
+    /// in the list; `had` / `has`: there are changes): the visible commits
+    /// keep their place, and a selected row that is gone gives way to HEAD.
+    fn wip_changed(&mut self, before: bool, after: bool, had: bool, has: bool) -> Task<Message> {
+        let mut tasks = Vec::new();
+        if let Some(y) = wip_scroll(self.scroll_y, before, after) {
+            self.scroll_y = y;
+            tasks.push(operation::scroll_to(
+                Id::new(LIST_ID),
+                scrollable::AbsoluteOffset {
+                    x: None,
+                    y: Some(y),
+                },
+            ));
+        }
+        // After a commit, the history decides (see `Loaded`): HEAD may still
+        // be the old one here.
+        if had && !has && self.wip_selected && !self.wip_after_commit {
+            self.wip_selected = false;
+            match self.loaded().and_then(|l| l.data.head.target()) {
+                Some(head) => tasks.push(self.select(head, false)),
+                None => self.detail_open = false,
+            }
+        }
+        Task::batch(tasks)
     }
 
     fn scroll_to_row(&mut self, pos: usize, center: bool) -> Task<Message> {
@@ -1311,6 +1453,7 @@ impl App {
         let branches = containing_branches(loaded, commit);
         let changed = self.selected != Some(commit);
         self.selected = Some(commit);
+        self.wip_selected = false;
         self.detail_open = true;
         let scroll = match self.position_of(commit) {
             Some(pos) => self.scroll_to_row(pos, center),
@@ -1338,18 +1481,26 @@ impl App {
         Task::batch([scroll, load])
     }
 
+    /// Records a click on `row`: whether it is the second of a double-click.
+    fn click(&mut self, row: ListRow) -> bool {
+        let now = Instant::now();
+        let double = self
+            .last_click
+            .is_some_and(|(r, t)| r == row && now.duration_since(t) < DOUBLE_CLICK);
+        // A third click starts a new pair.
+        self.last_click = (!double).then_some((row, now));
+        double
+    }
+
     fn move_selection(&mut self, delta: isize) -> Task<Message> {
         let count = self.row_count();
         if count == 0 {
             return Task::none();
         }
-        let current = self.selected.and_then(|c| self.position_of(c));
-        let pos = match current {
-            Some(p) => (p as isize + delta).clamp(0, count as isize - 1) as usize,
-            None => 0,
-        };
-        match self.commit_at(pos) {
-            Some(c) => self.select(c, false),
+        let pos = step_position(self.selected_position(), delta, count);
+        match self.row_at(pos) {
+            Some(ListRow::Commit(c)) => self.select(c, false),
+            Some(ListRow::Wip) => self.select_wip(),
             None => Task::none(),
         }
     }
@@ -1576,6 +1727,7 @@ impl App {
             Message::OpenDiffFull
                 | Message::ToggleSidebar
                 | Message::OpenChanges
+                | Message::OpenChangesAt(..)
                 | Message::OpenProjects
                 | Message::OpenPr
                 | Message::OpenConflicts
@@ -1617,6 +1769,8 @@ impl App {
                             .zip(self.loaded())
                             .filter(|_| self.detail_open)
                             .and_then(|(i, l)| l.data.commits.get(i).map(|c| c.oid));
+                        let keep_wip = self.wip_selected && self.detail_open;
+                        self.wip_after_commit = false;
                         self.apply_merge(loaded.merge.take(), refresh);
                         if refresh {
                             self.reset_after_reload();
@@ -1624,6 +1778,14 @@ impl App {
                         let again = keep
                             .and_then(|oid| loaded.data.commits.iter().position(|c| c.oid == oid));
                         self.state = LoadState::Ready(Box::new(loaded));
+                        self.merge_parent = self.merge.as_ref().and_then(|m| {
+                            self.loaded().and_then(|l| {
+                                l.data
+                                    .commits
+                                    .iter()
+                                    .position(|c| c.short == m.theirs_short)
+                            })
+                        });
                         let count = self.refresh_changes();
                         if std::mem::take(&mut self.conflicts_on_load) && self.merge.is_some() {
                             self.conflicts_open = true;
@@ -1641,6 +1803,17 @@ impl App {
                             && let Some(t) = self.loaded().and_then(|l| l.data.head.target())
                         {
                             return Task::batch([self.select(t, true), count, save]);
+                        }
+                        // The "Uncommitted changes" row selected: kept while
+                        // it has changes, otherwise HEAD (after a commit: the
+                        // new commit).
+                        if keep_wip {
+                            if self.has_wip() {
+                                return Task::batch([self.select_wip(), count, save]);
+                            }
+                            if let Some(t) = self.loaded().and_then(|l| l.data.head.target()) {
+                                return Task::batch([self.select(t, false), count, save]);
+                            }
                         }
                         if let Some(i) = again {
                             return Task::batch([self.select(i, false), count, save]);
@@ -1682,18 +1855,26 @@ impl App {
                 Task::none()
             }
             Message::SelectRow(commit) => {
-                let now = Instant::now();
-                let double = self
-                    .last_click
-                    .is_some_and(|(c, t)| c == commit && now.duration_since(t) < DOUBLE_CLICK);
-                // A third click starts a new pair.
-                self.last_click = (!double).then_some((commit, now));
+                let double = self.click(ListRow::Commit(commit));
                 let select = self.select(commit, false);
                 if double {
                     Task::batch([select, self.update(Message::OpenDiffFull)])
                 } else {
                     select
                 }
+            }
+            Message::SelectWip => {
+                let double = self.click(ListRow::Wip);
+                let select = self.select_wip();
+                if double {
+                    Task::batch([select, self.update(Message::OpenChanges)])
+                } else {
+                    select
+                }
+            }
+            Message::OpenChangesAt(path, staged) => {
+                let open = self.update(Message::OpenChanges);
+                Task::batch([open, self.update(Message::ChangeSelect(path, staged))])
             }
             Message::SelectCommit(commit) => {
                 // "Aller à HEAD" from another screen: back to the graph.
@@ -1729,6 +1910,9 @@ impl App {
                     Key::Named(Named::F3) => self.goto_result(1),
                     Key::Named(Named::Enter) if self.selected.is_some() => {
                         self.update(Message::OpenDiffFull)
+                    }
+                    Key::Named(Named::Enter) if self.wip_selected => {
+                        self.update(Message::OpenChanges)
                     }
                     // Only opens the confirmation (sidebar shown).
                     Key::Named(Named::Delete) if self.sidebar_open => self.delete_key(),
@@ -1807,7 +1991,7 @@ impl App {
             Message::Reload if self.changes_open => {
                 Task::batch([self.reload(), self.refresh_changes()])
             }
-            Message::Reload => self.reload(),
+            Message::Reload => Task::batch([self.reload(), self.refresh_changes()]),
             // Whatever the screen: the badge of "Changes" follows edits made
             // outside Oxtree (local read only, no network).
             Message::WindowFocused if self.conflicts_open && self.merge.is_some() => {
@@ -1960,6 +2144,7 @@ impl App {
                 if self.merge_ending_commit {
                     // `git commit`: hooks may take seconds.
                     self.committing = true;
+                    self.wip_after_commit = self.wip_selected;
                     self.branch_busy = true;
                     self.merge_error = None;
                     self.hold_notice(i18n::tr("Committing…", "Commit en cours…").into());
@@ -2835,6 +3020,7 @@ impl App {
                 // `git commit` (hooks, signing) may take seconds: the button
                 // reads "Committing…", the other writes wait (`branch_busy`).
                 self.committing = true;
+                self.wip_after_commit = self.wip_selected;
                 self.branch_busy = true;
                 self.hold_notice(i18n::tr("Committing…", "Commit en cours…").into());
                 let path = self.path.clone();
@@ -3615,6 +3801,7 @@ impl App {
             | Message::OpenConflicts
             | Message::OpenPr
             | Message::OpenChanges
+            | Message::OpenChangesAt(..)
             | Message::ToggleChanges
             | Message::ToggleMergeBar
             | Message::CloseChanges
@@ -3751,8 +3938,17 @@ impl App {
         })
     }
 
-    /// Takes a status read: lists, selection, badge count, diff to read.
+    /// Takes a status read (see `take_changes`), then places the
+    /// "Uncommitted changes" row if it came or went.
     fn apply_changes(&mut self, result: Arc<Result<Changes, RepoError>>) -> Task<Message> {
+        let (before, had) = (self.wip_shown(), self.has_wip());
+        let task = self.take_changes(result);
+        let (after, has) = (self.wip_shown(), self.has_wip());
+        Task::batch([task, self.wip_changed(before, after, had, has)])
+    }
+
+    /// Takes a status read: lists, selection, badge count, diff to read.
+    fn take_changes(&mut self, result: Arc<Result<Changes, RepoError>>) -> Task<Message> {
         match Arc::unwrap_or_clone(result) {
             Ok(c) => {
                 let has = |list: &[changes::Change], p: &str| list.iter().any(|x| x.path == p);
@@ -3989,6 +4185,8 @@ impl App {
         self.switching = false;
         self.switch_name = None;
         self.select_head_on_load = false;
+        self.wip_after_commit = false;
+        self.last_click = None;
         self.last_ref_click = None;
         self.merge_bar = None;
         self.merge_return = None;
@@ -4039,7 +4237,7 @@ impl App {
         self.pr_base.clear();
         self.pr_branch.clear();
         self.state = LoadState::Loading;
-        self.reload()
+        Task::batch([self.reload(), self.refresh_changes()])
     }
 
     /// Projects whose folder is gone, shown "introuvable". Off the UI
@@ -4060,6 +4258,7 @@ impl App {
     /// Indices into the commit list are stale after a reload.
     fn reset_after_reload(&mut self) {
         self.selected = None;
+        self.wip_selected = false;
         self.detail = None;
         self.detail_open = false;
         self.diff_full = false;
