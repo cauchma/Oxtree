@@ -14,7 +14,10 @@ pub enum Icon {
     /// Two overlapping rectangles.
     Copy,
     /// Filled (local) or hollow (remote) dot.
-    Dot { color: Color, filled: bool },
+    Dot {
+        color: Color,
+        filled: bool,
+    },
     /// Tag diamond.
     Tag,
     /// Stash box.
@@ -53,6 +56,10 @@ pub enum Icon {
     OpenFileOff,
     /// Arrow turning back to the left: discard the changes.
     Discard,
+    /// `Discard`, `Plus`, `Minus` muted: not now (a commit runs).
+    DiscardOff,
+    PlusOff,
+    MinusOff,
     /// "+": stage.
     Plus,
     /// "−": unstage.
@@ -68,7 +75,10 @@ pub enum Icon {
     Gear,
     /// A broken commit rule: a circled ✕ (error) or a triangle with "!"
     /// (warning), in `color`: the shape tells them apart, not the hue.
-    Problem { warning: bool, color: Color },
+    Problem {
+        warning: bool,
+        color: Color,
+    },
 }
 
 /// Icon of a file of the changed files list, by type (issue #13): one hue
@@ -266,8 +276,12 @@ impl<Message> canvas::Program<Message> for Icon {
                 });
                 frame.stroke(&head, stroke(c, 1.8));
             }
-            Icon::Discard => {
-                let c = theme::p().text_2;
+            Icon::Discard | Icon::DiscardOff => {
+                let c = if matches!(self, Icon::DiscardOff) {
+                    theme::p().text_muted
+                } else {
+                    theme::p().text_2
+                };
                 // From the head, left, then a half turn down to the tail.
                 let arc = Path::new(|b| {
                     b.move_to(p(5.0, 9.0));
@@ -318,10 +332,14 @@ impl<Message> canvas::Program<Message> for Icon {
                     frame.stroke(&Path::line(p(15.5, 8.5), p(8.5, 15.5)), stroke(color, 2.0));
                 }
             }
-            Icon::Plus | Icon::Minus => {
-                let c = theme::p().text_2;
+            Icon::Plus | Icon::Minus | Icon::PlusOff | Icon::MinusOff => {
+                let c = if matches!(self, Icon::PlusOff | Icon::MinusOff) {
+                    theme::p().text_muted
+                } else {
+                    theme::p().text_2
+                };
                 frame.stroke(&Path::line(p(5.0, 12.0), p(19.0, 12.0)), stroke(c, 1.8));
-                if matches!(self, Icon::Plus) {
+                if matches!(self, Icon::Plus | Icon::PlusOff) {
                     frame.stroke(&Path::line(p(12.0, 5.0), p(12.0, 19.0)), stroke(c, 1.8));
                 }
             }

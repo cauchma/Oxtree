@@ -1,12 +1,12 @@
 //! Starting a merge (T-014): `git merge` into the checked-out branch, on
 //! the user's click, after checking nothing moved since the preview.
 
-use crate::changes::git_cmd;
 use std::collections::BTreeSet;
 use std::path::Path;
 
 use git2::{Oid, RepositoryState};
 
+use crate::changes::git_cmd;
 use crate::i18n;
 use crate::repo::{self, lossy};
 
@@ -200,6 +200,7 @@ mod tests {
     /// main: a <- b (checked out); feat: b <- c (changes g).
     fn setup(name: &str) -> (TempRepo, Oid, Oid) {
         let mut t = TempRepo::new(name);
+        crate::changes::git_cmd::isolate(&t.repo);
         let a = t.commit(
             Some("refs/heads/main"),
             "a",

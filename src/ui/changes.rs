@@ -99,7 +99,11 @@ fn small_action(label: String, msg: Option<Message>) -> Element<'static, Message
         container(
             text(label)
                 .size(12)
-                .color(theme::p().link)
+                .color(if msg.is_some() {
+                    theme::p().link
+                } else {
+                    theme::p().text_muted
+                })
                 .wrapping(Wrapping::None),
         )
         .height(Fill)
@@ -110,6 +114,21 @@ fn small_action(label: String, msg: Option<Message>) -> Element<'static, Message
     .style(theme::button_item(false))
     .on_press_maybe(msg)
     .into()
+}
+
+/// A write muted while a commit runs says why on hover.
+fn while_committing<'a>(app: &App, e: Element<'a, Message>) -> Element<'a, Message> {
+    if app.committing {
+        tip(
+            e,
+            i18n::tr(
+                "Committing: wait for it to finish.",
+                "Commit en cours\u{a0}: attendez la fin.",
+            ),
+        )
+    } else {
+        e
+    }
 }
 
 /// Colour of a file name, by status, as in VS Code (issue #14): changed in
@@ -207,7 +226,7 @@ fn file_row<'a>(
     .height(Fill)
     .align_y(Alignment::Center);
     if !actions.is_empty() {
-        line = line.push(action_bar(actions));
+        line = line.push(action_bar(actions, app.committing));
     }
     let line = line.push(tip(
         text(c.kind.letter())
@@ -310,9 +329,40 @@ fn file_actions(c: &Change, staged: bool) -> Vec<Action> {
 }
 
 /// The action icons of a row, side by side.
-fn action_bar<'a>(actions: Vec<Action>) -> Element<'a, Message> {
+/// While a commit runs (`committing`), the writes (stage, unstage,
+/// discard, resolve) stay in place, muted and inactive.
+fn action_bar<'a>(actions: Vec<Action>, committing: bool) -> Element<'a, Message> {
     let mut bar = row![].spacing(ACTION_GAP).align_y(Alignment::Center);
     for (glyph, label, msg) in actions {
+        let writes = matches!(
+            msg,
+            Some(
+                Message::Stage(_)
+                    | Message::Unstage(_)
+                    | Message::AskDiscard(..)
+                    | Message::MarkResolved(_)
+            )
+        );
+        if committing && writes {
+            let muted = match glyph {
+                Icon::Plus => Icon::PlusOff,
+                Icon::Minus => Icon::MinusOff,
+                Icon::Discard => Icon::DiscardOff,
+                other => other,
+            };
+            bar = bar.push(tip(
+                button(container(icon(muted, 16.0)).center(Fill))
+                    .width(ACTION_W)
+                    .height(ACTION_W)
+                    .padding(0)
+                    .style(theme::button_row_action),
+                i18n::tr(
+                    "Committing: wait for it to finish.",
+                    "Commit en cours\u{a0}: attendez la fin.",
+                ),
+            ));
+            continue;
+        }
         // An action that cannot run leaves its place empty (icons stay aligned).
         bar = bar.push(match msg {
             Some(msg) => tip(
@@ -597,7 +647,7 @@ fn folder_row<'a>(
     .height(Fill)
     .align_y(Alignment::Center);
     if !actions.is_empty() {
-        line = line.push(action_bar(actions));
+        line = line.push(action_bar(actions, app.committing));
     }
     let head = button(line)
         .height(theme::ITEM_H)
@@ -763,10 +813,13 @@ fn file_lists(app: &App) -> Element<'_, Message> {
             "STAGED · dans le prochain commit",
         ),
         ch.staged.len(),
-        small_action(
-            i18n::tr("Unstage all", "Tout unstager").to_string(),
-            (!ch.staged.is_empty())
-                .then(|| Message::Unstage(ch.staged.iter().map(|c| c.path.clone()).collect())),
+        while_committing(
+            app,
+            small_action(
+                i18n::tr("Unstage all", "Tout unstager").to_string(),
+                (!app.committing && !ch.staged.is_empty())
+                    .then(|| Message::Unstage(ch.staged.iter().map(|c| c.path.clone()).collect())),
+            ),
         ),
     ));
     if ch.staged.is_empty() {
@@ -795,13 +848,16 @@ fn file_lists(app: &App) -> Element<'_, Message> {
     col = col.push(section_header(
         i18n::tr("UNSTAGED", "UNSTAGED"),
         ch.unstaged.len(),
-        small_action(
-            format!(
-                "{} ({})",
-                i18n::tr("Stage all", "Tout stager"),
-                stageable.len()
+        while_committing(
+            app,
+            small_action(
+                format!(
+                    "{} ({})",
+                    i18n::tr("Stage all", "Tout stager"),
+                    stageable.len()
+                ),
+                (!app.committing && !stageable.is_empty()).then(|| Message::Stage(stageable)),
             ),
-            (!stageable.is_empty()).then(|| Message::Stage(stageable)),
         ),
     ));
     for r in list_rows(app, &ch.unstaged, false) {
@@ -853,10 +909,7 @@ fn commit_form(app: &App) -> Element<'_, Message> {
             "Switch de branche en cours\u{a0}: attendez la fin.",
         )
     } else if app.committing {
-        i18n::tr(
-            "git commit is running (hooks, signing)…",
-            "git commit en cours (hooks, signature)…",
-        )
+        i18n::tr("Running hooks and signing…", "Hooks et signature en cours…")
     } else if app.branch_busy || app.remote_busy == Some(RemoteOp::Pull) {
         i18n::tr(
             "An operation is already in progress…",
@@ -1024,7 +1077,21 @@ fn commit_form(app: &App) -> Element<'_, Message> {
     } else {
         format!("Commit ({staged})")
     };
-    let go = primary_button(label, theme::CONTROL_L, ready.then_some(Message::DoCommit));
+    // As wide as its widest label: it does not jump when the label changes.
+    let widest = [
+        format!("Commit ({staged})"),
+        i18n::tr("Amend commit", "Amender le commit").to_string(),
+        i18n::tr("Committing…", "Commit en cours…").to_string(),
+    ]
+    .iter()
+    .map(|l| super::label_w(l, 13.0) + 28.0)
+    .fold(0.0, f32::max);
+    let go = container(primary_button(
+        label,
+        theme::CONTROL_L,
+        ready.then_some(Message::DoCommit),
+    ))
+    .align_right(widest);
     col = col.push(
         row![
             text(hint).size(12).color(theme::p().text_muted).width(Fill),

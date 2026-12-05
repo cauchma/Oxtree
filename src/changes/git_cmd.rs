@@ -1,11 +1,15 @@
 //! Spawning `git` for the operations that must behave as in a terminal
 //! (T-023: hooks, `commit.gpgsign`, LFS): `git commit`, `git merge`.
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use crate::i18n;
+
+/// A hook or a GPG prompt waiting for ever: git is stopped after that.
+const TIMEOUT: Duration = Duration::from_secs(600);
 
 /// `git -C <workdir> -c core.quotePath=false`, with no prompt and no TTY:
 /// English output (`LC_ALL=C`, read back), no credential prompt, an editor
@@ -23,6 +27,17 @@ pub(crate) fn command(workdir: &Path) -> Command {
         // Read before LC_ALL by gettext on some systems.
         .env_remove("LANGUAGE")
         .env_remove("GPG_TTY");
+    // A repository chosen by `-C`, not by a variable inherited from a hook
+    // or a terminal Oxtree was started from.
+    for var in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+    ] {
+        cmd.env_remove(var);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -69,24 +84,61 @@ pub(crate) fn run(workdir: &Path, args: &[&str], stdin: Option<&str>) -> Result<
         .stderr(Stdio::piped())
         .spawn()
         .map_err(launch)?;
+    // Written and read on their own threads: `pre-commit` runs before git
+    // reads the message, and a hook's long output must not fill a pipe
+    // while git waits on another. A write error (git already gone) shows
+    // in its exit status.
     if let (Some(input), Some(mut pipe)) = (stdin, child.stdin.take()) {
-        // Git reads the whole message before running any hook; a write
-        // error (git already gone) shows in its exit status below.
-        let _ = pipe.write_all(input.as_bytes());
+        let input = input.to_string();
+        std::thread::spawn(move || {
+            let _ = pipe.write_all(input.as_bytes());
+        });
     }
-    let out = child.wait_with_output().map_err(launch)?;
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(launch)? {
+            break status;
+        }
+        if started.elapsed() > TIMEOUT {
+            let _ = child.kill();
+            let _ = child.wait();
+            // The readers are left: a process started by a hook may keep
+            // the pipes open.
+            return Err(Failure::Refused(
+                i18n::tr(
+                    "git commit stopped after 10 minutes (hook or GPG prompt waiting?)",
+                    "git commit arrêté après 10 minutes (hook ou demande GPG en attente\u{a0}?)",
+                )
+                .to_string(),
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
     let text = format!(
         "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
+        String::from_utf8_lossy(&stdout.join().unwrap_or_default()),
+        String::from_utf8_lossy(&stderr.join().unwrap_or_default())
     )
     .trim()
     .to_string();
-    if out.status.success() {
+    if status.success() {
         Ok(text)
     } else {
         Err(Failure::Refused(text))
     }
+}
+
+/// Reads `pipe` to its end on a thread of its own.
+fn drain(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    })
 }
 
 /// Test repositories: the user's global hooks and signing stay out.

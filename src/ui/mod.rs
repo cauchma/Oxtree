@@ -262,7 +262,11 @@ pub fn view(app: &App) -> Element<'_, Message> {
         LoadState::Ready(loaded) if app.conflicts_open && app.merge.is_some() => {
             // An editor that did not start, as on the other screens.
             let screen = column![
-                conflicts::top_bar(loaded, app.conflicts_from_changes),
+                conflicts::top_bar(
+                    loaded,
+                    app.conflicts_from_changes,
+                    app.branch_busy || app.remote_busy == Some(RemoteOp::Pull),
+                ),
                 hline(),
                 notice_slot(app),
                 conflicts::view(app),
@@ -1864,6 +1868,12 @@ fn remote_notice(app: &App) -> Option<Element<'_, Message>> {
             bar = bar.push(action(
                 i18n::tr("Copy hash", "Copier le hash"),
                 Message::CopyText(hash.clone()),
+            ));
+        }
+        Some(NoticeAction::CopyOutput(out)) => {
+            bar = bar.push(action(
+                i18n::tr("Copy output", "Copier la sortie"),
+                Message::CopyText(out.clone()),
             ));
         }
         Some(NoticeAction::CopyMessage) => {

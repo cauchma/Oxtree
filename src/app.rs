@@ -530,6 +530,8 @@ pub enum NoticeAction {
     CopyHash(String),
     /// A success notice kept for its detail (git's warning): "Copy message".
     CopyMessage,
+    /// A refused commit: "Copy output" (git's and the hooks' output).
+    CopyOutput(String),
     /// After a switch: back to the branch checked out before.
     SwitchBack(String),
     /// A switch refused because of local changes: "Open Changes".
@@ -744,7 +746,9 @@ pub enum Message {
     /// Result of a stage / unstage / discard.
     ChangesOpDone(Result<(), String>),
     /// Result of `git commit` from the commit form.
-    CommitDone(Result<(), changes::CommitError>),
+    /// The repository, the subject and amend of that commit come back
+    /// with it: the form may have changed meanwhile.
+    CommitDone(PathBuf, String, bool, Result<(), changes::CommitError>),
     /// The cursor enters (`true`) / leaves a ref row of the sidebar.
     RefRowHover(usize, bool),
     /// ✕ of a branch row (or Del on the highlighted one): asks to confirm.
@@ -1945,7 +1949,8 @@ impl App {
                 Task::none()
             }
             Message::ConfirmYes => {
-                if self.branch_busy || self.remote_busy.is_some() {
+                // As `can_commit`: a Pull would move HEAD under the commit.
+                if self.branch_busy || self.remote_busy == Some(RemoteOp::Pull) {
                     return Task::none();
                 }
                 let Some(action) = self.confirm.take() else {
@@ -1957,6 +1962,7 @@ impl App {
                     self.committing = true;
                     self.branch_busy = true;
                     self.merge_error = None;
+                    self.hold_notice(i18n::tr("Committing…", "Commit en cours…").into());
                 }
                 let path = self.path.clone();
                 Task::perform(
@@ -2521,6 +2527,7 @@ impl App {
             }
             Message::OpenChangedFile(path) => self.editor_update(EditorMsg::Open(path, None)),
             Message::Editor(m) => self.editor_update(m),
+            Message::AskDiscard(..) if self.committing => Task::none(),
             Message::AskDiscard(row, paths) => {
                 self.discard_confirm = (!paths.is_empty()).then_some((row, paths));
                 Task::none()
@@ -2816,7 +2823,7 @@ impl App {
             }
             Message::DoCommit if !self.can_commit() => Task::none(),
             Message::DoCommit => {
-                let subject = self.commit_subject.trim();
+                let subject = self.commit_subject.trim().to_string();
                 let body = self.commit_body.text();
                 let message = if body.trim().is_empty() {
                     subject.to_string()
@@ -2829,37 +2836,51 @@ impl App {
                 // reads "Committing…", the other writes wait (`branch_busy`).
                 self.committing = true;
                 self.branch_busy = true;
+                self.hold_notice(i18n::tr("Committing…", "Commit en cours…").into());
                 let path = self.path.clone();
+                let asked = path.clone();
                 Task::perform(
                     background(move || changes::commit(&path, &message, amend).map(|_| ())),
-                    |r| {
-                        Message::CommitDone(r.unwrap_or_else(|| {
-                            Err(changes::CommitError::Invalid(
-                                i18n::tr("operation interrupted", "opération interrompue").into(),
-                            ))
-                        }))
+                    move |r| {
+                        Message::CommitDone(
+                            asked.clone(),
+                            subject.clone(),
+                            amend,
+                            r.unwrap_or_else(|| {
+                                Err(changes::CommitError::Invalid(
+                                    i18n::tr("operation interrupted", "opération interrompue")
+                                        .into(),
+                                ))
+                            }),
+                        )
                     },
                 )
             }
-            Message::CommitDone(result) => {
+            // Another repository was opened meanwhile (not possible while
+            // `branch_busy`, kept as a guard): its state is not touched.
+            Message::CommitDone(path, ..) if path != self.path => Task::none(),
+            Message::CommitDone(_, subject, amend, result) => {
                 self.committing = false;
                 self.branch_busy = false;
                 match result {
                     Ok(()) => {
-                        let what = if self.amend {
+                        let what = if amend {
                             i18n::tr("Commit amended", "Commit amendé")
                         } else {
                             i18n::tr("Commit created", "Commit créé")
                         };
-                        self.remote_notice =
-                            Some((true, format!("{what}\n{}", self.commit_subject.trim())));
+                        self.remote_notice = Some((true, format!("{what}\n{subject}")));
                         self.notice_action = None;
-                        self.commit_subject.clear();
-                        self.commit_body = text_editor::Content::new();
+                        // A message typed meanwhile is kept.
+                        if self.commit_subject.trim() == subject {
+                            self.commit_subject.clear();
+                            self.commit_body = text_editor::Content::new();
+                            self.prefilled_for = None;
+                            self.violations.clear();
+                        }
                         self.draft_before_amend = None;
                         self.amend = false;
-                        self.prefilled_for = None;
-                        self.violations.clear();
+                        self.recheck();
                         Task::batch([self.refresh_changes(), self.reload(), self.arm_notice()])
                     }
                     // Nothing committed: message and staging stay as they were.
@@ -3033,7 +3054,7 @@ impl App {
                         self.update(Message::CloseProjects)
                     }
                     // A fetch started meanwhile would end on the new repository.
-                    Ok(_) if self.remote_busy.is_some() => {
+                    Ok(_) if self.remote_busy.is_some() || self.branch_busy => {
                         self.projects_error = Some(busy_switch().into());
                         Task::none()
                     }
@@ -3868,8 +3889,12 @@ impl App {
             return Task::none();
         };
         // No diff shown, or one being read again after a stage: nothing to
-        // pick from.
-        if refs.is_empty() || self.diff_stale || !matches!(self.change_diff, Some(Ok(_))) {
+        // pick from. Nothing staged while the index is being committed.
+        if self.committing
+            || refs.is_empty()
+            || self.diff_stale
+            || !matches!(self.change_diff, Some(Ok(_)))
+        {
             return Task::none();
         }
         self.clear_pick();
@@ -3904,12 +3929,17 @@ impl App {
     /// output, to copy. "fatal:" is git's own refusal; otherwise a hook
     /// said no (its output, if any).
     fn commit_refused(&mut self, output: &str) {
-        let headline = if output.contains("fatal:") {
+        let headline = if output.contains("gpg failed to sign") {
+            i18n::tr(
+                "GPG signing failed: use a graphical pinentry or turn off commit.gpgsign",
+                "Signature GPG impossible\u{a0}: utilisez un pinentry graphique ou désactivez commit.gpgsign",
+            )
+        } else if output.contains("fatal:") {
             i18n::tr("Commit refused by git", "Commit refusé par git")
         } else if output.is_empty() {
             i18n::tr(
                 "Commit refused by a hook (no output)",
-                "Commit refusé par un hook (sans message)",
+                "Commit refusé par un hook (aucune sortie)",
             )
         } else {
             i18n::tr(
@@ -3918,7 +3948,8 @@ impl App {
             )
         };
         self.remote_notice = Some((false, format!("{headline}\n{output}").trim().to_string()));
-        self.notice_action = Some(NoticeAction::CopyMessage);
+        self.notice_action =
+            (!output.is_empty()).then(|| NoticeAction::CopyOutput(output.to_string()));
     }
 
     /// Reloads history and merge state from disk.

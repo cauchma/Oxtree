@@ -676,7 +676,9 @@ pub fn load(workdir: &Path) -> Result<Option<MergeState>, MergeError> {
 
 /// Creates the merge commit (HEAD and MERGE_HEAD as parents) and ends the
 /// merge with `git commit --no-edit`, as in a terminal: hooks and
-/// `commit.gpgsign` apply, the message is MERGE_MSG as git prepared it.
+/// `commit.gpgsign` apply, the message is MERGE_MSG as git prepared it,
+/// its "# Conflicts:" lines dropped (`--cleanup=strip`, as when saved from
+/// the editor in a terminal).
 pub fn commit(workdir: &Path) -> Result<Oid, MergeError> {
     let repo = repo::discover(workdir)?;
     if repo.state() != RepositoryState::Merge {
@@ -695,17 +697,18 @@ pub fn commit(workdir: &Path) -> Result<Oid, MergeError> {
         ));
     }
     let before = repo.head()?.peel_to_commit()?.id();
-    crate::changes::git_cmd::run(workdir, &["commit", "--no-edit"], None).map_err(|e| match e {
-        crate::changes::git_cmd::Failure::Refused(text) => MergeError::Refused(text),
-        launch @ crate::changes::git_cmd::Failure::Launch(_) => {
-            MergeError::Invalid(launch.to_string())
-        }
-    })?;
+    crate::changes::git_cmd::run(workdir, &["commit", "--no-edit", "--cleanup=strip"], None)
+        .map_err(|e| match e {
+            crate::changes::git_cmd::Failure::Refused(text) => MergeError::Refused(text),
+            launch @ crate::changes::git_cmd::Failure::Launch(_) => {
+                MergeError::Invalid(launch.to_string())
+            }
+        })?;
     // Read again: git moved HEAD and ended the merge.
     let repo = repo::discover(workdir)?;
     let now = repo.head()?.peel_to_commit()?.id();
     if now == before || repo.state() == RepositoryState::Merge {
-        return Err(MergeError::Refused(
+        return Err(MergeError::Invalid(
             i18n::tr("git created no commit", "git n'a créé aucun commit").into(),
         ));
     }

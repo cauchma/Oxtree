@@ -18,6 +18,7 @@ use crate::app::{App, CONFLICT_ID, Choice, Confirm, ConflictsView, EditorMsg, Lo
 use crate::format::{self, plural};
 use crate::i18n;
 use crate::merge::{Block, ConflictFile, MergeState, Segment, Side};
+use crate::remote::RemoteOp;
 use crate::theme::{self, alpha};
 
 use super::icons::{Icon, icon};
@@ -236,7 +237,8 @@ pub fn merge_banner(app: &App) -> Option<Element<'_, Message>> {
 
 /// Top bar of the conflict screen: back (to the graph, or to the
 /// Modifications screen it was opened from), repository, merge, abort.
-pub fn top_bar<'a>(loaded: &'a Loaded, from_changes: bool) -> Element<'a, Message> {
+/// `blocked`: a commit or another write runs, aborting waits.
+pub fn top_bar<'a>(loaded: &'a Loaded, from_changes: bool, blocked: bool) -> Element<'a, Message> {
     let back = if from_changes {
         i18n::tr("Changes", "Modifications")
     } else {
@@ -252,12 +254,19 @@ pub fn top_bar<'a>(loaded: &'a Loaded, from_changes: bool) -> Element<'a, Messag
             text_button(
                 i18n::tr("Abort merge", "Annuler le merge"),
                 theme::CONTROL_M,
-                Some(Message::AskAbort)
+                (!blocked).then_some(Message::AskAbort)
             ),
-            i18n::tr(
-                "Reset to HEAD (asks for confirmation)",
-                "Revenir à HEAD (demande confirmation)",
-            )
+            if blocked {
+                i18n::tr(
+                    "An operation is already in progress…",
+                    "Une opération est déjà en cours…",
+                )
+            } else {
+                i18n::tr(
+                    "Reset to HEAD (asks for confirmation)",
+                    "Revenir à HEAD (demande confirmation)",
+                )
+            }
         ),
     ]
     .spacing(12)
@@ -696,7 +705,8 @@ fn bottom_bar<'a>(app: &'a App, m: &'a MergeState) -> Element<'a, Message> {
         ));
     }
     // `git commit` runs (hooks may take seconds): said on the button.
-    bar = bar.push(action_button(
+    let blocked = app.branch_busy || app.remote_busy == Some(RemoteOp::Pull);
+    let go = action_button(
         if app.committing {
             i18n::tr("Committing…", "Commit en cours…")
         } else {
@@ -704,8 +714,19 @@ fn bottom_bar<'a>(app: &'a App, m: &'a MergeState) -> Element<'a, Message> {
         },
         colors::green(),
         colors::green_text(),
-        (m.ready() && !app.branch_busy).then_some(Message::AskCommit),
-    ));
+        (m.ready() && !blocked).then_some(Message::AskCommit),
+    );
+    bar = bar.push(if blocked && !app.committing {
+        tip(
+            go,
+            i18n::tr(
+                "An operation is already in progress…",
+                "Une opération est déjà en cours…",
+            ),
+        )
+    } else {
+        go
+    });
     container(bar)
         .padding(Padding::from([12.0, theme::PAD_X]))
         .width(Fill)

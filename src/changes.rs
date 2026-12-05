@@ -678,7 +678,9 @@ pub fn commit(workdir: &Path, message: &str, amend: bool) -> Result<Oid, CommitE
     let before = parent.map(|p| p.id());
     let result = git_cmd::run(workdir, &args, Some(&format!("{message}\n")));
     // Git's own wording is kept for anything else (hooks, signing).
-    if matches!(result, Err(git_cmd::Failure::Refused(_))) && repo.signature().is_err() {
+    if let Err(git_cmd::Failure::Refused(out)) = &result
+        && (out.contains("Please tell me who you are") || out.contains("unable to auto-detect"))
+    {
         return Err(CommitError::Invalid(
             i18n::tr(
                 "unknown identity: set user.name and user.email in Git",
@@ -691,7 +693,7 @@ pub fn commit(workdir: &Path, message: &str, amend: bool) -> Result<Oid, CommitE
     // Read again: git moved HEAD.
     let now = open(workdir)?.head()?.peel_to_commit()?.id();
     if Some(now) == before {
-        return Err(CommitError::Refused(
+        return Err(CommitError::Invalid(
             i18n::tr("git created no commit", "git n'a créé aucun commit").into(),
         ));
     }

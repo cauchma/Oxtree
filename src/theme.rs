@@ -1975,6 +1975,7 @@ pub fn menu_box(_: &Theme) -> container::Style {
 }
 
 pub fn checkbox_style(_: &Theme, status: checkbox::Status) -> checkbox::Style {
+    let disabled = matches!(status, checkbox::Status::Disabled { .. });
     let (checked, hovered) = match status {
         checkbox::Status::Active { is_checked } | checkbox::Status::Disabled { is_checked } => {
             (is_checked, false)
@@ -1986,6 +1987,7 @@ pub fn checkbox_style(_: &Theme, status: checkbox::Status) -> checkbox::Style {
         icon_color: p().link,
         border: Border {
             color: match (checked, hovered) {
+                _ if disabled => alpha(p().control_border, 0.5),
                 (true, _) => p().selected_border,
                 (false, true) => p().control_border_hover,
                 (false, false) => p().control_border,
@@ -1993,7 +1995,7 @@ pub fn checkbox_style(_: &Theme, status: checkbox::Status) -> checkbox::Style {
             width: 1.0,
             radius: RADIUS.into(),
         },
-        text_color: Some(p().text_2),
+        text_color: Some(if disabled { p().text_muted } else { p().text_2 }),
     }
 }
 
