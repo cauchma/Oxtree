@@ -35,7 +35,7 @@ mod merge_bar;
 mod switch;
 pub(crate) use branch_list::{
     Active, BranchList, EnterAction, HEADER_H, LIST_ID as BRANCH_LIST_ID, ROW_H, Section,
-    footer_text,
+    footer_text, list_max_h,
 };
 pub(crate) use branch_popup::{
     Base, BranchPopup, MsgLevel, NAME_ID, NameCheck, NewBranch, NewFrom, POPUP_TOP, POPUP_W,

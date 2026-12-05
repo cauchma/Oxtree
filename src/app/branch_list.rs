@@ -184,6 +184,12 @@ pub(crate) fn step(active: Active, len: usize, create: bool, up: bool, by: usize
     }
 }
 
+/// Height the list may take: the window under the popup's top, minus a
+/// 40 px margin and the field, create row and footer; 3 rows at least.
+pub(crate) fn list_max_h(window_h: f32) -> f32 {
+    (window_h - super::branch_popup::POPUP_TOP - 40.0 - 140.0).max(3.0 * ROW_H)
+}
+
 /// Top of row `i` in the scrolled list (a header before each section).
 pub(crate) fn row_top(rows: &[ListRow], i: usize) -> f32 {
     let headers = rows
@@ -563,7 +569,14 @@ impl App {
         let Some(list) = self.branch_list() else {
             return Task::none();
         };
-        let (offset, height) = list.scroll;
+        // Its viewport is only reported on a scroll: until then, the
+        // height the view gives it (`scroll_to` stops at the content's end).
+        let (offset, seen) = list.scroll;
+        let height = if seen > 0.0 {
+            seen
+        } else {
+            list_max_h(self.window.height)
+        };
         let y = match list.active {
             Active::Row(i) => Some(row_top(&list.rows, i)),
             Active::Create => None,

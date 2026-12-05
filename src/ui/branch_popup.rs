@@ -606,7 +606,7 @@ fn list<'a>(app: &'a App, l: &'a BranchList, width: f32) -> Element<'a, Message>
     } else {
         // The list shrinks with a low window (3 rows at least); the field
         // and the footer stay.
-        let max_h = (app.window.height - crate::app::POPUP_TOP - 40.0 - 140.0).max(3.0 * ROW_H);
+        let max_h = crate::app::list_max_h(app.window.height);
         col = col.push(rule()).push(
             container(
                 scrollable(sections(app, loaded, l, room))
