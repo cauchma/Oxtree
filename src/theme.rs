@@ -139,7 +139,8 @@ impl ThemeName {
     /// The menu: groups with (English, French) titles, a separator between groups.
     /// Its order is independent of `ALL`: a theme can change family without
     /// changing its place in `ALL` (Matcha and Sakura, appended last, sit in
-    /// « Doux »). Within a family: light themes first, then dark ones.
+    /// « Doux »). In « Doux », light themes first, then dark ones;
+    /// « Classiques » starts with the default theme.
     pub const GROUPS: [(&'static str, &'static str, &'static [ThemeName]); 4] = [
         (
             "Classics",
