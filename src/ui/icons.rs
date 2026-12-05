@@ -26,6 +26,8 @@ pub enum Icon {
     /// Inverted "Y" with an arrow: two lines joining into one (merge), in
     /// that colour (muted when disabled).
     Merge(Color),
+    /// Magnifier (circle and handle): search, in that colour.
+    Search(Color),
     /// Window with a left panel (show/hide the branches pane).
     Sidebar,
     /// Four corners pointing out (full-window diff).
@@ -172,6 +174,10 @@ impl<Message> canvas::Program<Message> for Icon {
                     b.line_to(p(15.0, 17.0));
                 });
                 frame.stroke(&head, stroke(c, 2.0));
+            }
+            Icon::Search(c) => {
+                frame.stroke(&Path::circle(p(10.5, 10.5), 6.5 * s), stroke(c, 2.0));
+                frame.stroke(&Path::line(p(15.5, 15.5), p(20.0, 20.0)), stroke(c, 2.0));
             }
             Icon::Chevron => {
                 let v = Path::new(|b| {

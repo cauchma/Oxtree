@@ -725,8 +725,7 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
             hint,
         ));
 
-        // Merge bar (T-014): a toggle, pressed while the bar is open; icon
-        // only in tier S, like the gear.
+        // Merge bar (T-014): a toggle, pressed while the bar is open.
         let merge_open = app.merge_bar.is_some() && !other_screen;
         let merge_word = i18n::tr("Merge…", "Merge…");
         let blocked = app.merge_bar_blocked();
@@ -765,26 +764,18 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
             theme::p().text_2
         };
         let merge_msg = blocked.is_none().then_some(Message::ToggleMergeBar);
-        let merge_button = if tier == Tier::S {
-            width += theme::CONTROL_M;
-            button(container(icon(Icon::Merge(merge_icon), 16.0)).center(Fill))
-                .width(theme::CONTROL_M)
-                .height(theme::CONTROL_M)
-                .padding(0)
-        } else {
-            width += 14.0 + 8.0 + button_w(merge_word);
-            button(
-                row![
-                    icon(Icon::Merge(merge_icon), 14.0),
-                    text(merge_word).size(13).wrapping(Wrapping::None)
-                ]
-                .spacing(8)
-                .height(Fill)
-                .align_y(Alignment::Center),
-            )
-            .height(theme::CONTROL_M)
-            .padding(Padding::from([0.0, 12.0]))
-        };
+        width += 14.0 + 8.0 + button_w(merge_word);
+        let merge_button = button(
+            row![
+                icon(Icon::Merge(merge_icon), 14.0),
+                text(merge_word).size(13).wrapping(Wrapping::None)
+            ]
+            .spacing(8)
+            .height(Fill)
+            .align_y(Alignment::Center),
+        )
+        .height(theme::CONTROL_M)
+        .padding(Padding::from([0.0, 12.0]));
         count += 1;
         actions = actions.push(tip(
             merge_button
@@ -793,29 +784,42 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
             merge_hint,
         ));
 
-        // A toggle: shown pressed while the search bar is open.
+        // A toggle: shown pressed while the search bar is open; icon only
+        // in tier S, like the gear, so that « Merge… » keeps its label.
         let open = app.search.open && !other_screen;
         let search_word = i18n::tr("Search", "Rechercher");
-        let mut search = row![text(search_word).wrapping(Wrapping::None)]
+        let search_button = if tier == Tier::S {
+            width += theme::CONTROL_M;
+            button(container(icon(Icon::Search(theme::p().text_2), 16.0)).center(Fill))
+                .width(theme::CONTROL_M)
+                .height(theme::CONTROL_M)
+                .padding(0)
+        } else {
+            let mut search = row![
+                icon(Icon::Search(theme::p().text_2), 14.0),
+                text(search_word).wrapping(Wrapping::None)
+            ]
             .spacing(8)
             .height(Fill)
             .align_y(Alignment::Center);
-        width += button_w(search_word);
-        if tier == Tier::L {
-            search = search.push(
-                text("Ctrl+F")
-                    .size(11)
-                    .font(theme::MONO)
-                    .color(theme::p().text_muted)
-                    .wrapping(Wrapping::None),
-            );
-            width += 8.0 + label_w("Ctrl+F", 11.0);
-        }
-        count += 1;
-        actions = actions.push(tip(
+            width += 14.0 + 8.0 + button_w(search_word);
+            if tier == Tier::L {
+                search = search.push(
+                    text("Ctrl+F")
+                        .size(11)
+                        .font(theme::MONO)
+                        .color(theme::p().text_muted)
+                        .wrapping(Wrapping::None),
+                );
+                width += 8.0 + label_w("Ctrl+F", 11.0);
+            }
             button(search)
                 .height(theme::CONTROL_M)
                 .padding(Padding::from([0.0, 12.0]))
+        };
+        count += 1;
+        actions = actions.push(tip(
+            search_button
                 .style(theme::button_toggle(open))
                 .on_press(Message::ToggleSearch),
             if open {
@@ -1956,8 +1960,10 @@ mod tests {
             + 8.0
             + label_w("!99+", theme::BADGE_TEXT)
             + 10.0
+            + 14.0
+            + 8.0
+            + button_w("Merge…")
             + theme::CONTROL_M
-            + button_w("Rechercher")
             + BAR_SEPARATOR_W
             + button_w("Fetch…")
             + button_w("Pull…")
