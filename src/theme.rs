@@ -137,6 +137,9 @@ impl ThemeName {
     ];
 
     /// The menu: groups with (English, French) titles, a separator between groups.
+    /// Its order is independent of `ALL`: a theme can change family without
+    /// changing its place in `ALL` (Matcha and Sakura, appended last, sit in
+    /// « Doux »).
     pub const GROUPS: [(&'static str, &'static str, &'static [ThemeName]); 4] = [
         (
             "Classics",
@@ -161,6 +164,8 @@ impl ThemeName {
                 ThemeName::Lavender,
                 ThemeName::Slate,
                 ThemeName::Nord,
+                ThemeName::Matcha,
+                ThemeName::Sakura,
             ],
         ),
         (
@@ -173,8 +178,6 @@ impl ThemeName {
                 ThemeName::Creative,
                 ThemeName::France,
                 ThemeName::Belgium,
-                ThemeName::Matcha,
-                ThemeName::Sakura,
             ],
         ),
     ];
@@ -2083,12 +2086,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn menu_groups_list_every_theme_once_in_order() {
-        let flat: Vec<ThemeName> = ThemeName::GROUPS
+    fn menu_groups_list_every_theme_once() {
+        let mut flat: Vec<ThemeName> = ThemeName::GROUPS
             .iter()
             .flat_map(|(_, _, g)| g.iter().copied())
             .collect();
+        assert_eq!(flat.len(), ThemeName::ALL.len());
+        flat.sort_by_key(|t| t.index());
         assert_eq!(flat, ThemeName::ALL);
+    }
+
+    #[test]
+    fn soft_family_holds_matcha_and_sakura() {
+        let (_, fr, soft) = ThemeName::GROUPS[2];
+        assert_eq!(fr, "Doux");
+        assert_eq!(
+            soft,
+            [
+                ThemeName::Sand,
+                ThemeName::Lavender,
+                ThemeName::Slate,
+                ThemeName::Nord,
+                ThemeName::Matcha,
+                ThemeName::Sakura,
+            ]
+        );
     }
 
     #[test]

@@ -19,12 +19,12 @@ export const THEME_GROUPS = [
   {
     id: 'soft',
     label: { en: 'Soft', fr: 'Doux' },
-    themes: ['sand', 'lavender', 'slate', 'nord'],
+    themes: ['sand', 'lavender', 'slate', 'nord', 'matcha', 'sakura'],
   },
   {
     id: 'originals',
     label: { en: 'Originals', fr: 'Originaux' },
-    themes: ['forest', 'gruvbox', 'monokai', 'creative', 'france', 'belgium', 'matcha', 'sakura'],
+    themes: ['forest', 'gruvbox', 'monokai', 'creative', 'france', 'belgium'],
   },
 ];
 
