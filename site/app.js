@@ -428,7 +428,7 @@ function initLightbox() {
 }
 
 /* ==========================================================================
-   Interactive 15-Theme Previewer (exact palettes from src/theme.rs)
+   Interactive 19-Theme Previewer (exact palettes from src/theme.rs)
    ========================================================================== */
 
 function buildThemePicker() {

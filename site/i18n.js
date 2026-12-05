@@ -4,7 +4,7 @@ export const TRANSLATIONS = {
   en: {
     'meta.title': 'Oxtree — Native Rust Git Client with History Graph',
     'meta.description':
-      'Native Linux & Windows Git desktop client built in Rust with iced and git2. Loads 50k commits in ~0.7s, zero Electron, read-only by default, hunk/line staging, and 15 built-in themes.',
+      'Native Linux & Windows Git desktop client built in Rust with iced and git2. Loads 50k commits in ~0.7s, zero Electron, read-only by default, hunk/line staging, and 19 built-in themes.',
     'skip.main': 'Skip to main content',
 
     'nav.aria': 'Primary navigation',
@@ -60,7 +60,7 @@ export const TRANSLATIONS = {
     'features.worktrees.desc':
       'Switch between recent repositories with Ctrl+O. List, open, create, and safely delete linked Git worktrees (with automatic dirty-tree protection) right from the Projects screen.',
 
-    'features.themes.title': '15 built-in themes',
+    'features.themes.title': '19 built-in themes',
     'features.themes.desc':
       'Four curated groups — Classics, High contrast, Soft, and Originals — with live menu previews. Window geometry, panel widths, and view preferences persist automatically across sessions.',
 
@@ -109,7 +109,7 @@ export const TRANSLATIONS = {
     'lightbox.counter': '{current} / {total}',
 
     'themes.eyebrow': 'Live palette switcher',
-    'themes.title': '15 handcrafted themes, 4 families',
+    'themes.title': '19 handcrafted themes, 4 families',
     'themes.subtitle':
       'Every colour below comes directly from src/theme.rs. Click any theme to preview Oxtree’s graph, pills, and diff surface live.',
     'themes.selector_aria': 'Oxtree theme selector',
@@ -219,7 +219,7 @@ export const TRANSLATIONS = {
   fr: {
     'meta.title': 'Oxtree — Client Git natif en Rust avec historique en graphe',
     'meta.description':
-      'Client Git desktop natif Linux & Windows écrit en Rust avec iced et git2. Charge 50 000 commits en ~0,7 s, zéro Electron, lecture seule par défaut, staging par bloc/ligne et 15 thèmes intégrés.',
+      'Client Git desktop natif Linux & Windows écrit en Rust avec iced et git2. Charge 50 000 commits en ~0,7 s, zéro Electron, lecture seule par défaut, staging par bloc/ligne et 19 thèmes intégrés.',
     'skip.main': 'Aller au contenu principal',
 
     'nav.aria': 'Navigation principale',
@@ -275,7 +275,7 @@ export const TRANSLATIONS = {
     'features.worktrees.desc':
       'Passez d’un dépôt récent à l’autre avec Ctrl+O. Listez, ouvrez, créez et supprimez vos worktrees Git en sécurité (refus automatique si des modifications non commitées subsistent).',
 
-    'features.themes.title': '15 thèmes intégrés',
+    'features.themes.title': '19 thèmes intégrés',
     'features.themes.desc':
       'Quatre familles soignées — Classiques, Haut contraste, Doux et Originaux — avec aperçu direct dans le menu. Taille de fenêtre, volets et préférences de vue sont conservés entre sessions.',
 
@@ -324,7 +324,7 @@ export const TRANSLATIONS = {
     'lightbox.counter': '{current} / {total}',
 
     'themes.eyebrow': 'Prévisualisation en direct',
-    'themes.title': '15 thèmes soignés, 4 familles',
+    'themes.title': '19 thèmes soignés, 4 familles',
     'themes.subtitle':
       'Chaque couleur ci-dessous est extraite directement de src/theme.rs. Cliquez sur un thème pour voir le graphe, les badges et les diffs d’Oxtree changer instantanément.',
     'themes.selector_aria': 'Sélecteur de thème Oxtree',
