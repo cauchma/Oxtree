@@ -1093,7 +1093,7 @@ fn top_bar(app: &App) -> Element<'_, Message> {
             .on_resize(|s| Message::BranchPopup(PopupMsg::Anchor(s.width))),
         );
         // Current branch: opens the branch selector (pressed while open).
-        let open = app.branch_list().is_some();
+        let open = app.branch_popup.is_some();
         let head = button(
             row![
                 icon(Icon::Branch, 14.0),

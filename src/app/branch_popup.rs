@@ -581,6 +581,9 @@ impl App {
     pub(super) fn branch_popup_update(&mut self, msg: PopupMsg) -> Task<Message> {
         match msg {
             PopupMsg::OpenNew(from) => {
+                if self.popup_question() {
+                    self.branch_confirm = None;
+                }
                 let task = self.open_new_branch(from);
                 self.refresh_new_branch_lost();
                 task

@@ -380,12 +380,23 @@ pub fn load(path: &Path) -> Result<RepoData, RepoError> {
     }
 
     // A missing reflog (new repository, `core.logAllRefUpdates` off): none.
+    let locals: Vec<&str> = refs
+        .iter()
+        .filter(|r| r.kind == RefKind::Local)
+        .map(|r| r.name.as_str())
+        .collect();
+    let current = match &head {
+        HeadState::Branch { name, .. } | HeadState::Unborn { name } => Some(name.as_str()),
+        HeadState::Detached { .. } => None,
+    };
     let recent = repo
         .reflog("HEAD")
         .map(|log| {
             recent_branches(
                 log.iter()
                     .filter_map(|e| e.message().ok().flatten().map(str::to_string)),
+                &locals,
+                current,
             )
         })
         .unwrap_or_default();
@@ -403,8 +414,13 @@ pub fn load(path: &Path) -> Result<RepoData, RepoError> {
 }
 
 /// Branches left by the checkouts of a reflog (newest entry first:
-/// "checkout: moving from A to B" gives A), without repeats, at most 10.
-pub(crate) fn recent_branches(messages: impl Iterator<Item = String>) -> Vec<String> {
+/// "checkout: moving from A to B" gives A): only local branches that still
+/// exist (`locals`), not the `current` one, without repeats, at most 10.
+pub(crate) fn recent_branches(
+    messages: impl Iterator<Item = String>,
+    locals: &[&str],
+    current: Option<&str>,
+) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for m in messages {
         let Some(rest) = m.strip_prefix("checkout: moving from ") else {
@@ -413,7 +429,7 @@ pub(crate) fn recent_branches(messages: impl Iterator<Item = String>) -> Vec<Str
         let Some((from, _)) = rest.rsplit_once(" to ") else {
             continue;
         };
-        if !from.is_empty() && !out.iter().any(|o| o == from) {
+        if locals.contains(&from) && current != Some(from) && !out.iter().any(|o| o == from) {
             out.push(from.to_string());
             if out.len() == 10 {
                 break;
@@ -871,6 +887,13 @@ mod tests {
     fn recent_branches_from_the_reflog() {
         let mut t = TempRepo::new("reflog");
         let a = t.commit(Some("refs/heads/main"), "a", &[], &[("a", "a")]);
+        for b in ["feat", "fix/login"] {
+            t.repo
+                .reference(&format!("refs/heads/{b}"), a, true, "test")
+                .expect("branch");
+        }
+        // HEAD on main (an `init` may name its first branch otherwise).
+        t.repo.set_head("refs/heads/main").expect("head");
         let sig = git2::Signature::new("T", "t@example.com", &git2::Time::new(1, 0)).expect("sig");
         let mut log = t.repo.reflog("HEAD").expect("reflog");
         for m in [
@@ -884,9 +907,21 @@ mod tests {
         }
         log.write().expect("write");
         let data = load(&t.dir).expect("load");
-        // Newest first, once each (a detached HEAD is dropped later, as no
-        // local branch has its name).
-        assert_eq!(data.recent, ["fix/login", "main", "feat"]);
+        // Newest first, once each, without the current branch (main) nor a
+        // detached HEAD.
+        assert_eq!(data.recent, ["fix/login", "feat"]);
+    }
+
+    #[test]
+    fn recent_branches_count_only_the_kept_names() {
+        let sha = "0123456789abcdef0123456789abcdef01234567";
+        let mut log: Vec<String> = (0..12)
+            .map(|_| format!("checkout: moving from {sha} to {sha}"))
+            .collect();
+        log.push("checkout: moving from gone to main".to_string());
+        log.push("checkout: moving from feat to main".to_string());
+        let got = recent_branches(log.into_iter(), &["main", "feat"], Some("main"));
+        assert_eq!(got, ["feat"]);
     }
 
     #[test]

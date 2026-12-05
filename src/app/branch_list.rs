@@ -15,15 +15,15 @@ use crate::i18n;
 use crate::repo::{RefInfo, RefKind};
 
 /// The scrolled list of the selector.
-pub const LIST_ID: &str = "branch-popup-list";
+pub(crate) const LIST_ID: &str = "branch-popup-list";
 /// At most this many branch rows, then "… and n more".
 pub(crate) const MAX_ROWS: usize = 200;
 /// RECENT shows beyond this many local branches, with at most `RECENT_MAX`.
 const RECENT_BEYOND: usize = 5;
 const RECENT_MAX: usize = 3;
 /// Heights of a section header and of a row.
-pub const HEADER_H: f32 = 24.0;
-pub const ROW_H: f32 = 28.0;
+pub(crate) const HEADER_H: f32 = 24.0;
+pub(crate) const ROW_H: f32 = 28.0;
 /// Rows jumped by Page Up / Page Down.
 const PAGE: usize = 10;
 
@@ -58,6 +58,9 @@ pub struct BranchList {
     /// Rows left out beyond `MAX_ROWS`.
     pub more: usize,
     pub active: Active,
+    /// Name of each row's branch, to find the active one again after a
+    /// load (the ref indices change).
+    pub names: Vec<String>,
     /// Scroll offset and height of the list (from its viewport).
     pub scroll: (f32, f32),
 }
@@ -126,6 +129,27 @@ pub(crate) fn list_rows(
     let more = rows.len().saturating_sub(MAX_ROWS);
     rows.truncate(MAX_ROWS);
     (rows, more)
+}
+
+/// The row of the branch that was active (`before`: its section and name)
+/// in new rows: same section first (a LOCAL row does not jump to its
+/// RECENT twin), else the same name.
+pub(crate) fn kept_row(
+    before: Option<(Section, &str)>,
+    rows: &[ListRow],
+    refs: &[RefInfo],
+) -> Option<usize> {
+    let (section, name) = before?;
+    let named = |row: &ListRow| refs.get(row.ref_index).is_some_and(|r| r.name == name);
+    rows.iter()
+        .position(|row| row.section == section && named(row))
+        .or_else(|| rows.iter().position(named))
+}
+
+/// Enter confirms the question: never once it runs, never for a switch
+/// that loses commits (a click only).
+pub(crate) fn enter_confirms(c: &super::BranchConfirm) -> bool {
+    !c.running && c.lost == 0
 }
 
 /// The row active when the rows change. Empty filter: the first RECENT
@@ -205,7 +229,7 @@ pub(crate) fn row_top(rows: &[ListRow], i: usize) -> f32 {
 
 /// Why the create row cannot create now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Blocker {
+pub(crate) enum Blocker {
     NoCommit,
     Merge,
     Busy,
@@ -213,7 +237,7 @@ pub enum Blocker {
 
 /// The pinned create row, always from HEAD.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CreateRow {
+pub(crate) struct CreateRow {
     /// Empty filter: "New branch…", which opens the form.
     pub new: bool,
     pub enabled: bool,
@@ -223,6 +247,8 @@ pub struct CreateRow {
     pub note: Option<String>,
     /// A red mark before the note (a name git refuses).
     pub mark: bool,
+    /// A name typing on may fix ("feature/"): no note, a muted footer.
+    pub soft: bool,
     /// Why nothing happens (footer, tooltip).
     pub reason: Option<String>,
 }
@@ -256,6 +282,7 @@ pub(crate) fn create_row(
         options: false,
         note: None,
         mark: false,
+        soft: false,
         reason: None,
     };
     let full = || super::check_message(check, filter, refs, true).map(|(_, m)| m);
@@ -266,7 +293,8 @@ pub(crate) fn create_row(
         }
         NameCheck::Invalid(p) => {
             row.mark = !p.soft();
-            row.note = Some(match p {
+            row.soft = p.soft();
+            row.note = (!p.soft()).then(|| match p {
                 NameProblem::Forbidden(c) => {
                     if i18n::is_fr() {
                         format!("«\u{a0}{c}\u{a0}» interdit")
@@ -282,9 +310,19 @@ pub(crate) fn create_row(
             row.note = Some(i18n::tr("already exists", "existe déjà").to_string());
             row.reason = full();
         }
-        NameCheck::Folder { .. } | NameCheck::Case { .. } => {
+        NameCheck::Case { .. } => {
             row.mark = true;
-            row.note = Some(i18n::tr("not possible", "impossible").to_string());
+            row.note = Some(i18n::tr("already exists", "existe déjà").to_string());
+            row.reason = full();
+        }
+        NameCheck::Folder { other } => {
+            row.mark = true;
+            let y = format::ellipsize(other, 16);
+            row.note = Some(if i18n::is_fr() {
+                format!("conflit avec {y}")
+            } else {
+                format!("clashes with {y}")
+            });
             row.reason = full();
         }
         NameCheck::Valid { .. } => {
@@ -301,7 +339,7 @@ pub(crate) fn create_row(
 
 /// What Enter does on the active row (said by the footer).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum EnterAction {
+pub(crate) enum EnterAction {
     GoHead,
     Switch(String),
     /// Create the local branch tracking the remote one, and switch.
@@ -314,12 +352,23 @@ pub enum EnterAction {
     Question {
         lost: bool,
     },
-    /// Nothing: why (shown with ⚠).
-    Blocked(String),
+    /// Nothing: why, and how the footer marks it.
+    Blocked(String, FooterLevel),
 }
 
-/// The footer's text for `a`, and whether it is a warning (⚠).
-pub(crate) fn footer_text(a: &EnterAction) -> (String, bool) {
+/// How the footer marks a reason.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FooterLevel {
+    /// ⚠ (an operation or a merge in progress, no commit yet).
+    Warning,
+    /// The red mark of the create row (a name git refuses).
+    Error,
+    /// Muted, no mark (a name typing on may fix).
+    Soft,
+}
+
+/// The footer's text for `a`, and how it is marked (`None`: plain).
+pub(crate) fn footer_text(a: &EnterAction) -> (String, Option<FooterLevel>) {
     let fr = i18n::is_fr();
     let nb = '\u{a0}';
     let text = match a {
@@ -355,14 +404,14 @@ pub(crate) fn footer_text(a: &EnterAction) -> (String, bool) {
             "Entrée inactive\u{a0}: confirmez à la souris",
         )
         .to_string(),
-        EnterAction::Blocked(reason) => return (reason.clone(), true),
+        EnterAction::Blocked(reason, level) => return (reason.clone(), Some(*level)),
     };
-    (text, false)
+    (text, None)
 }
 
 impl App {
     /// The selector, when the popup shows it.
-    pub fn branch_list(&self) -> Option<&BranchList> {
+    pub(crate) fn branch_list(&self) -> Option<&BranchList> {
         match &self.branch_popup {
             Some(BranchPopup {
                 mode: PopupMode::List(l),
@@ -396,7 +445,7 @@ impl App {
     }
 
     /// The create row of the selector.
-    pub fn list_create(&self) -> Option<CreateRow> {
+    pub(crate) fn list_create(&self) -> Option<CreateRow> {
         let list = self.branch_list()?;
         let data = &self.loaded()?.data;
         let check = check_name(&list.filter, &data.refs, cfg!(windows));
@@ -404,7 +453,8 @@ impl App {
             Some(Blocker::NoCommit)
         } else if self.merge.is_some() {
             Some(Blocker::Merge)
-        } else if self.branch_busy || self.remote_busy.is_some() || self.wt_busy {
+        } else if self.branch_busy || self.remote_busy.is_some() || self.wt_busy || self.committing
+        {
             Some(Blocker::Busy)
         } else {
             None
@@ -413,7 +463,7 @@ impl App {
     }
 
     /// The other worktree where branch `name` is checked out.
-    pub fn worktree_of(&self, name: &str) -> Option<PathBuf> {
+    pub(crate) fn worktree_of(&self, name: &str) -> Option<PathBuf> {
         let list = self.worktrees.as_ref()?.as_ref().ok()?;
         list.iter()
             .find(|w| !w.current && w.head == name)
@@ -421,7 +471,7 @@ impl App {
     }
 
     /// What Enter does now in the selector (`None`: nothing to say).
-    pub fn list_enter(&self) -> Option<EnterAction> {
+    pub(crate) fn list_enter(&self) -> Option<EnterAction> {
         let list = self.branch_list()?;
         if let Some(c) = self.branch_confirm.as_ref().filter(|c| c.popup) {
             return Some(EnterAction::Question { lost: c.lost > 0 });
@@ -432,7 +482,16 @@ impl App {
                 Some(match (c.new, c.enabled) {
                     (true, true) => EnterAction::NameNew,
                     (false, true) => EnterAction::Create(list.filter.clone()),
-                    _ => EnterAction::Blocked(c.reason?),
+                    _ => {
+                        let level = if c.mark {
+                            FooterLevel::Error
+                        } else if c.soft {
+                            FooterLevel::Soft
+                        } else {
+                            FooterLevel::Warning
+                        };
+                        EnterAction::Blocked(c.reason?, level)
+                    }
                 })
             }
             Active::Row(i) => {
@@ -444,7 +503,7 @@ impl App {
                     return Some(EnterAction::Worktree(p.display().to_string()));
                 }
                 if let Some(reason) = self.switch_refused(&plan.target) {
-                    return Some(EnterAction::Blocked(reason));
+                    return Some(EnterAction::Blocked(reason, FooterLevel::Warning));
                 }
                 Some(match plan.target {
                     SwitchTarget::Track { local, .. } => EnterAction::Track(local),
@@ -469,10 +528,11 @@ impl App {
             Active::Row(i) => list
                 .rows
                 .get(i)
-                .and_then(|row| data.refs.get(row.ref_index))
-                .map(|r| r.name.clone()),
+                .map(|row| row.section)
+                .zip(list.names.get(i)),
             Active::Create => None,
-        };
+        }
+        .map(|(s, n)| (s, n.clone()));
         let (rows, more) = list_rows(&data.refs, &data.recent, &filter);
         let now = format::now_secs();
         let dates = rows
@@ -485,10 +545,20 @@ impl App {
                     .unwrap_or_default()
             })
             .collect();
-        let kept = before.and_then(|name| {
-            rows.iter()
-                .position(|row| data.refs.get(row.ref_index).is_some_and(|r| r.name == name))
-        });
+        let kept = kept_row(
+            before.as_ref().map(|(s, n)| (*s, n.as_str())),
+            &rows,
+            &data.refs,
+        );
+        let names = rows
+            .iter()
+            .map(|row| {
+                data.refs
+                    .get(row.ref_index)
+                    .map(|r| r.name.clone())
+                    .unwrap_or_default()
+            })
+            .collect();
         let create = self.list_create().is_some_and(|c| c.enabled);
         let active = kept.map_or_else(
             || first_active(&rows, &data.refs, &filter, create),
@@ -497,6 +567,7 @@ impl App {
         if let Some(list) = self.branch_list_mut() {
             list.rows = rows;
             list.dates = dates;
+            list.names = names;
             list.more = more;
             list.active = active;
         }
@@ -520,6 +591,7 @@ impl App {
                 dates: Vec::new(),
                 more: 0,
                 active: Active::Create,
+                names: Vec::new(),
                 scroll: (0.0, 0.0),
             }),
         });
@@ -691,10 +763,10 @@ impl App {
         };
         if let Some(c) = self.branch_confirm.as_ref().filter(|c| c.popup) {
             // Never Enter for a switch that loses commits.
-            return if c.running || c.lost > 0 {
-                Task::none()
-            } else {
+            return if enter_confirms(c) {
                 self.update(Message::ConfirmSwitch)
+            } else {
+                Task::none()
             };
         }
         let filter = list.filter.clone();
@@ -720,7 +792,7 @@ impl App {
                 let Some(index) = list.rows.get(i).map(|row| row.ref_index) else {
                     return Task::none();
                 };
-                if shift && !filter.is_empty() {
+                if shift {
                     // Shift+Enter means the create row's options only.
                     return Task::none();
                 }
@@ -753,8 +825,27 @@ impl App {
         if !self.branch_confirm.as_ref().is_some_and(|c| c.popup) {
             // Switched at once (a clean working tree).
             self.close_branch_popup();
+            return task;
         }
-        task
+        // The row at the top: the question under it in sight.
+        let y = match self.branch_list() {
+            Some(BranchList {
+                active: Active::Row(i),
+                rows,
+                ..
+            }) => row_top(rows, *i) - HEADER_H,
+            _ => return task,
+        };
+        Task::batch([
+            task,
+            operation::scroll_to(
+                Id::new(LIST_ID),
+                scrollable::AbsoluteOffset {
+                    x: None,
+                    y: Some(y.max(0.0)),
+                },
+            ),
+        ])
     }
 
     /// A new name + Enter: created from HEAD and switched to at once (HEAD
@@ -933,6 +1024,54 @@ mod tests {
     }
 
     #[test]
+    fn the_active_branch_is_found_again_by_name_after_a_load() {
+        let before = refs(&SIX);
+        let recent = ["main".to_string()];
+        let (rows, _) = list_rows(&before, &recent, "");
+        // "main" active in LOCAL (not its RECENT twin).
+        let i = rows
+            .iter()
+            .position(|r| r.section == Section::Local && before[r.ref_index].name == "main")
+            .unwrap_or(99);
+        let key = (rows[i].section, before[rows[i].ref_index].name.as_str());
+        // A new branch "a" shifts every ref index by one.
+        let mut names = vec!["a"];
+        names.extend(SIX);
+        let after = refs(&names);
+        let (new_rows, _) = list_rows(&after, &recent, "");
+        let k = kept_row(Some(key), &new_rows, &after).unwrap_or(99);
+        assert_eq!(new_rows[k].section, Section::Local);
+        assert_eq!(after[new_rows[k].ref_index].name, "main");
+        // Gone from RECENT: the same name elsewhere.
+        let k = kept_row(Some((Section::Recent, "main")), &new_rows[1..], &after);
+        assert!(k.is_some());
+        assert_eq!(
+            kept_row(Some((Section::Local, "gone")), &new_rows, &after),
+            None
+        );
+    }
+
+    #[test]
+    fn enter_never_confirms_a_switch_that_loses_commits() {
+        let mut c = crate::app::BranchConfirm {
+            ref_index: 0,
+            name: "main".to_string(),
+            oid: git2::Oid::ZERO_SHA1,
+            hash: String::new(),
+            lost: 0,
+            target: crate::app::BranchTarget::Local { upstream: None },
+            running: false,
+            popup: true,
+        };
+        assert!(enter_confirms(&c));
+        c.lost = 2;
+        assert!(!enter_confirms(&c));
+        c.lost = 0;
+        c.running = true;
+        assert!(!enter_confirms(&c));
+    }
+
+    #[test]
     fn create_row_states() {
         let refs = refs(&SIX);
         let row = |f: &str, b| create_row(f, &check_name(f, &refs, false), &refs, b);
@@ -946,7 +1085,9 @@ mod tests {
         let bad = row("fix-bug?", None);
         assert!(!bad.enabled && bad.mark && bad.reason.is_some());
         let soft = row("fix/", None);
-        assert!(!soft.enabled && !soft.mark);
+        assert!(!soft.enabled && !soft.mark && soft.soft && soft.note.is_none());
+        let folder = row("feature", None);
+        assert!(folder.mark && folder.note.is_some_and(|n| n.contains("feature/")));
         let merge = row("hot", Some(Blocker::Merge));
         assert!(!merge.enabled && merge.options && merge.note.is_some());
         assert!(row("", Some(Blocker::Merge)).enabled);
@@ -960,7 +1101,7 @@ mod tests {
         let text = |a: EnterAction| footer_text(&a);
         assert_eq!(
             text(EnterAction::Switch("main".into())),
-            ("Enter: switch to main".to_string(), false)
+            ("Enter: switch to main".to_string(), None)
         );
         assert_eq!(
             text(EnterAction::Track("release/1.4".into())).0,
@@ -975,8 +1116,8 @@ mod tests {
             "Enter disabled: confirm with the mouse"
         );
         assert_eq!(
-            text(EnterAction::Blocked("busy".into())),
-            ("busy".to_string(), true)
+            text(EnterAction::Blocked("busy".into(), FooterLevel::Warning)),
+            ("busy".to_string(), Some(FooterLevel::Warning))
         );
     }
 }

@@ -34,8 +34,8 @@ mod editor;
 mod merge_bar;
 mod switch;
 pub(crate) use branch_list::{
-    Active, BranchList, EnterAction, HEADER_H, LIST_ID as BRANCH_LIST_ID, ROW_H, Section,
-    footer_text, list_max_h,
+    Active, BranchList, EnterAction, FooterLevel, HEADER_H, LIST_ID as BRANCH_LIST_ID, ROW_H,
+    Section, footer_text, list_max_h,
 };
 pub(crate) use branch_popup::{
     Base, BranchPopup, MsgLevel, NAME_ID, NameCheck, NewBranch, NewFrom, POPUP_TOP, POPUP_W,
@@ -3899,6 +3899,7 @@ impl App {
             | Message::OpenSearch
             | Message::BranchPopup(PopupMsg::OpenNew(_))
             | Message::CloseRequested(_) => true,
+            Message::BranchPopup(PopupMsg::Toggle) => self.branch_popup.is_none(),
             Message::CloseSettings => self.rules_editor.as_ref().is_some_and(|r| r.from_settings),
             // To the graph, unless Settings is up (it keeps its screen).
             Message::ToggleSidebar => !self.settings_open,

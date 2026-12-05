@@ -9,8 +9,8 @@ use iced::widget::{
 use iced::{Alignment, Element, Fill, Padding};
 
 use crate::app::{
-    Active, App, Base, BranchList, EnterAction, HEADER_H, Loaded, MsgLevel, NameCheck, NewBranch,
-    PopupMode, PopupMsg, ROW_H, Section, check_message, footer_text,
+    Active, App, Base, BranchList, EnterAction, FooterLevel, HEADER_H, Loaded, MsgLevel, NameCheck,
+    NewBranch, PopupMode, PopupMsg, ROW_H, Section, check_message, footer_text,
 };
 use crate::format::{self, plural};
 use crate::i18n;
@@ -610,6 +610,8 @@ fn list<'a>(app: &'a App, l: &'a BranchList, width: f32) -> Element<'a, Message>
         col = col.push(rule()).push(
             container(
                 scrollable(sections(app, loaded, l, room))
+                    .direction(theme::vertical_scrollbar())
+                    .style(theme::scroll_style)
                     .id(Id::new(crate::app::BRANCH_LIST_ID))
                     .on_scroll(|v| {
                         msg(PopupMsg::Scrolled(v.absolute_offset().y, v.bounds().height))
@@ -701,7 +703,8 @@ fn create_line<'a>(
                 .wrapping(Wrapping::None),
         );
     }
-    let active = l.active == Active::Create && app.branch_confirm.is_none();
+    let asking = app.branch_confirm.as_ref().is_some_and(|c| c.popup);
+    let active = l.active == Active::Create && !asking;
     let main = button(line.height(Fill))
         .width(Fill)
         .height(ROW_H)
@@ -770,6 +773,7 @@ fn sections<'a>(
                         .wrapping(Wrapping::None),
                     text(count.to_string())
                         .size(11)
+                        .font(theme::SANS_SEMIBOLD)
                         .color(theme::p().text_muted),
                 ]
                 .height(HEADER_H)
@@ -781,7 +785,7 @@ fn sections<'a>(
         if let Some(c) = app
             .branch_confirm
             .as_ref()
-            .filter(|c| c.popup && c.ref_index == r.ref_index)
+            .filter(|c| c.popup && c.ref_index == r.ref_index && l.active == Active::Row(i))
         {
             // The sidebar's question, given the room it has in a sidebar
             // that wide (its paddings and scrollbar added back).
@@ -950,7 +954,8 @@ fn footer<'a>(app: &'a App, room: f32) -> Element<'a, Message> {
         return Space::new().height(ROW_H).into();
     };
     let question = matches!(enter, EnterAction::Question { .. });
-    let (full, warn) = footer_text(&enter);
+    let (full, level) = footer_text(&enter);
+    let warn = matches!(level, Some(FooterLevel::Warning | FooterLevel::Error));
     let hint = if question {
         i18n::tr("Esc cancel", "Échap annuler")
     } else {
@@ -978,10 +983,15 @@ fn footer<'a>(app: &'a App, room: f32) -> Element<'a, Message> {
     let cut = shown != full;
     let mut line = row![].spacing(6).align_y(Alignment::Center);
     if warn {
+        let error = level == Some(FooterLevel::Error);
         line = line.push(icon(
             Icon::Problem {
-                warning: true,
-                color: theme::p().tag,
+                warning: !error,
+                color: if error {
+                    theme::p().del
+                } else {
+                    theme::p().tag
+                },
             },
             12.0,
         ));

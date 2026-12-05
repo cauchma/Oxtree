@@ -296,7 +296,7 @@ impl App {
 
     /// `switch_blocked` except for an open question (the one confirmed).
     pub fn switch_refused(&self, target: &SwitchTarget) -> Option<String> {
-        if self.branch_busy || self.remote_busy.is_some() {
+        if self.branch_busy || self.remote_busy.is_some() || self.committing {
             return Some(
                 i18n::tr(
                     "An operation is already in progress…",
