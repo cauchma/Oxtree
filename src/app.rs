@@ -1043,7 +1043,7 @@ impl App {
         theme::set_theme(saved.theme);
         let implicit = path.is_none();
         let path = path.unwrap_or_else(|| PathBuf::from("."));
-        let app = App {
+        let mut app = App {
             path: path.clone(),
             implicit,
             projects: saved.projects,
@@ -1169,7 +1169,6 @@ impl App {
             conflicts_on_load: false,
             editor: EditorState::new(saved.editor, saved.editor_command.clone()),
         };
-        let mut app = app;
         // Status read with the history: the "Uncommitted changes" row comes
         // with the graph instead of pushing the list just after it.
         let task = Task::batch([load_task(path), app.refresh_changes()]);
@@ -1407,9 +1406,10 @@ impl App {
         // be the old one here.
         if had && !has && self.wip_selected && !self.wip_after_commit {
             self.wip_selected = false;
+            // Panel closed: it stays closed.
             match self.loaded().and_then(|l| l.data.head.target()) {
-                Some(head) => tasks.push(self.select(head, false)),
-                None => self.detail_open = false,
+                Some(head) if self.detail_open => tasks.push(self.select(head, false)),
+                _ => self.detail_open = false,
             }
         }
         Task::batch(tasks)
@@ -1770,7 +1770,11 @@ impl App {
                             .filter(|_| self.detail_open)
                             .and_then(|(i, l)| l.data.commits.get(i).map(|c| c.oid));
                         let keep_wip = self.wip_selected && self.detail_open;
-                        self.wip_after_commit = false;
+                        // A read during the commit (window focus) does not
+                        // settle it: the one after it does.
+                        if !self.committing {
+                            self.wip_after_commit = false;
+                        }
                         self.apply_merge(loaded.merge.take(), refresh);
                         if refresh {
                             self.reset_after_reload();
@@ -1783,10 +1787,16 @@ impl App {
                                 l.data
                                     .commits
                                     .iter()
-                                    .position(|c| c.short == m.theirs_short)
+                                    .position(|c| Some(c.oid) == m.theirs_oid)
                             })
                         });
-                        let count = self.refresh_changes();
+                        // The status read started with the history (open,
+                        // switch, F5) is still running: no second one.
+                        let count = if self.changes_read.is_running() {
+                            Task::none()
+                        } else {
+                            self.refresh_changes()
+                        };
                         if std::mem::take(&mut self.conflicts_on_load) && self.merge.is_some() {
                             self.conflicts_open = true;
                         }
@@ -1822,6 +1832,7 @@ impl App {
                     }
                     Ok(Err(err)) => {
                         self.select_head_on_load = false;
+                        self.wip_after_commit = false;
                         self.select_on_load = None;
                         self.conflicts_on_load = false;
                         self.merge_bar = None;
@@ -1833,7 +1844,7 @@ impl App {
                             .filter(|l| self.implicit && !format::same_path(l, &self.path))
                         {
                             self.path = last;
-                            return self.reload();
+                            return Task::batch([self.reload(), self.refresh_changes()]);
                         }
                         self.state = LoadState::Failed(err.to_string());
                         return Task::batch([
@@ -1842,6 +1853,7 @@ impl App {
                         ]);
                     }
                     Err(_) => {
+                        self.wip_after_commit = false;
                         self.state = LoadState::Failed(
                             i18n::tr("shared loading state", "état de chargement partagé").into(),
                         )
@@ -1911,7 +1923,7 @@ impl App {
                     Key::Named(Named::Enter) if self.selected.is_some() => {
                         self.update(Message::OpenDiffFull)
                     }
-                    Key::Named(Named::Enter) if self.wip_selected => {
+                    Key::Named(Named::Enter) if self.wip_selected && self.confirm.is_none() => {
                         self.update(Message::OpenChanges)
                     }
                     // Only opens the confirmation (sidebar shown).
@@ -1987,9 +1999,6 @@ impl App {
                     self.detail_open = false;
                 }
                 Task::none()
-            }
-            Message::Reload if self.changes_open => {
-                Task::batch([self.reload(), self.refresh_changes()])
             }
             Message::Reload => Task::batch([self.reload(), self.refresh_changes()]),
             // Whatever the screen: the badge of "Changes" follows edits made
@@ -2183,6 +2192,7 @@ impl App {
                         Task::batch([self.reload(), self.arm_notice()])
                     }
                     Err(e) => {
+                        self.wip_after_commit = false;
                         self.merge_error = Some(e.to_string());
                         Task::none()
                     }
@@ -3286,6 +3296,8 @@ impl App {
                 self.merge_error = None;
                 Task::none()
             }
+            // Late detail of a commit left for the "Uncommitted changes" row.
+            Message::DetailLoaded(_) if self.wip_selected => Task::none(),
             Message::DetailLoaded(result) => {
                 let result = Arc::unwrap_or_clone(result);
                 if let (Ok(d), Some(sel), Some(l)) = (&result, self.selected, self.loaded())
@@ -3566,7 +3578,8 @@ impl App {
                 self.search.busy = false;
                 self.search.results = Some(results.clone());
                 self.search.current = None;
-                if results.is_empty() {
+                // The "Uncommitted changes" row keeps its summary.
+                if results.is_empty() || self.wip_selected {
                     return Task::none();
                 }
                 // Start from the current selection when it matches, else the first result.

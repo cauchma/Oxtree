@@ -192,6 +192,8 @@ pub struct MergeState {
     pub theirs_name: String,
     pub ours_short: String,
     pub theirs_short: String,
+    /// MERGE_HEAD (`None` if unreadable): the second parent of the next commit.
+    pub theirs_oid: Option<Oid>,
     pub files: Vec<ConflictFile>,
     /// Files changed by the merge and staged without conflict.
     pub auto_merged: usize,
@@ -668,6 +670,7 @@ pub fn load(workdir: &Path) -> Result<Option<MergeState>, MergeError> {
         theirs_name,
         ours_short: short(head_commit.id()),
         theirs_short,
+        theirs_oid: heads.first().copied(),
         files,
         auto_merged,
         message,
