@@ -67,7 +67,7 @@ Prérequis : [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install 
 - **Conflits de fusion** : résolution par **blocs** ou en **trois colonnes**, avec vérification des marqueurs restants.
 - **Projets & worktrees (`Ctrl+O`)** : dépôts récents, liste/ouverture/création/suppression sécurisée des worktrees.
 - **Synchronisation** : Fetch (`--all --prune`), Pull (`--ff-only`), Push (publie aussi une branche sans upstream) et Pull Request (via le CLI `gh`), toujours sur clic uniquement.
-- **15 thèmes intégrés** : 4 familles (Classiques, Haut contraste, Doux, Originaux) avec aperçu dans le menu ; préférences, tailles de volets et géométrie de fenêtre conservées entre sessions (`%APPDATA%\Oxtree\settings.ini` / `~/.config/oxtree/settings.ini`).
+- **19 thèmes intégrés** : 4 familles (Classiques, Haut contraste, Doux, Originaux) avec aperçu dans le menu ; préférences, tailles de volets et géométrie de fenêtre conservées entre sessions (`%APPDATA%\Oxtree\settings.ini` / `~/.config/oxtree/settings.ini`).
 
 ## Développement
 

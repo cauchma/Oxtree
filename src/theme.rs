@@ -107,10 +107,14 @@ pub enum ThemeName {
     Gruvbox,
     Monokai,
     Creative,
+    France,
+    Belgium,
+    Matcha,
+    Sakura,
 }
 
 impl ThemeName {
-    pub const ALL: [ThemeName; 15] = [
+    pub const ALL: [ThemeName; 19] = [
         ThemeName::Classic,
         ThemeName::Light,
         ThemeName::Minimal,
@@ -126,6 +130,10 @@ impl ThemeName {
         ThemeName::Gruvbox,
         ThemeName::Monokai,
         ThemeName::Creative,
+        ThemeName::France,
+        ThemeName::Belgium,
+        ThemeName::Matcha,
+        ThemeName::Sakura,
     ];
 
     /// The menu: groups with (English, French) titles, a separator between groups.
@@ -163,6 +171,10 @@ impl ThemeName {
                 ThemeName::Gruvbox,
                 ThemeName::Monokai,
                 ThemeName::Creative,
+                ThemeName::France,
+                ThemeName::Belgium,
+                ThemeName::Matcha,
+                ThemeName::Sakura,
             ],
         ),
     ];
@@ -185,6 +197,10 @@ impl ThemeName {
             ThemeName::Gruvbox => "gruvbox",
             ThemeName::Monokai => "monokai",
             ThemeName::Creative => "creative",
+            ThemeName::France => "france",
+            ThemeName::Belgium => "belgium",
+            ThemeName::Matcha => "matcha",
+            ThemeName::Sakura => "sakura",
         }
     }
 
@@ -206,6 +222,10 @@ impl ThemeName {
             ThemeName::Gruvbox => 12,
             ThemeName::Monokai => 13,
             ThemeName::Creative => 14,
+            ThemeName::France => 15,
+            ThemeName::Belgium => 16,
+            ThemeName::Matcha => 17,
+            ThemeName::Sakura => 18,
         }
     }
 
@@ -231,6 +251,10 @@ impl ThemeName {
             ThemeName::Gruvbox => &GRUVBOX,
             ThemeName::Monokai => &MONOKAI,
             ThemeName::Creative => &CREATIVE,
+            ThemeName::France => &FRANCE,
+            ThemeName::Belgium => &BELGIUM,
+            ThemeName::Matcha => &MATCHA,
+            ThemeName::Sakura => &SAKURA,
         }
     }
 }
@@ -253,6 +277,10 @@ impl std::fmt::Display for ThemeName {
             ThemeName::Gruvbox => "Gruvbox",
             ThemeName::Monokai => "Monokai",
             ThemeName::Creative => i18n::tr("Creative", "Créatif"),
+            ThemeName::France => "France",
+            ThemeName::Belgium => i18n::tr("Belgium", "Belgique"),
+            ThemeName::Matcha => "Matcha",
+            ThemeName::Sakura => "Sakura",
         })
     }
 }
@@ -1059,6 +1087,214 @@ static CREATIVE: Palette = Palette {
     avatar_text: rgb(0xC9BBFF),
     shadow: Color {
         a: 0.5,
+        ..Color::BLACK
+    },
+};
+
+/// France: deep French navy canvas with tricolore blue, crisp white and red accents.
+static FRANCE: Palette = Palette {
+    app_bg: rgb(0x0D1629),
+    panel_bg: rgb(0x121E36),
+    block_header_bg: rgb(0x182745),
+    border: rgb(0x25375C),
+    control_border: rgb(0x324875),
+    control_border_hover: rgb(0x4B69A3),
+    button_bg: rgb(0x162440),
+    button_hover_bg: rgb(0x1F3154),
+    button_pressed_bg: rgb(0x263B64),
+    hover_bg: rgb(0x192948),
+    text: rgb(0xF5F8FF),
+    text_2: rgb(0xCDD8EC),
+    text_muted: rgb(0x9BAACA),
+    dim_text: rgb(0x7688AD),
+    selected_bg: rgb(0x182F5C),
+    selected_hover_bg: rgb(0x1F3A70),
+    selected_border: rgb(0x6BA6FF),
+    scroller: rgb(0x324875),
+    scroller_hover: rgb(0x4B69A3),
+    lanes: [
+        rgb(0x6BA6FF),
+        rgb(0xF2F6FC),
+        rgb(0xFF7580),
+        rgb(0xF0C85A),
+        rgb(0x4DD490),
+    ],
+    tag: rgb(0xF0C85A),
+    add: rgb(0x4DD490),
+    add_bg: rgb(0x0F2B26),
+    add_gutter: rgb(0x13362F),
+    del: rgb(0xFF7580),
+    del_bg: rgb(0x331726),
+    del_gutter: rgb(0x421C2F),
+    error_text: rgb(0xFFD0D5),
+    diff_blank_bg: rgb(0x09101E),
+    match_bg: rgb(0x594112),
+    match_text: rgb(0xFFF2CC),
+    primary: rgb(0x6BA6FF),
+    primary_text: rgb(0x091122),
+    link: rgb(0x7AB2FF),
+    link_hover: rgb(0x9EC8FF),
+    link_pressed: rgb(0xC2DDFF),
+    avatar_bg: rgb(0x1E3A6E),
+    avatar_text: rgb(0xA6CBFF),
+    shadow: Color {
+        a: 0.45,
+        ..Color::BLACK
+    },
+};
+
+/// Belgium: deep obsidian black canvas with Belgian gold and crimson accents.
+static BELGIUM: Palette = Palette {
+    app_bg: rgb(0x121110),
+    panel_bg: rgb(0x181715),
+    block_header_bg: rgb(0x211F1C),
+    border: rgb(0x332F2A),
+    control_border: rgb(0x423D36),
+    control_border_hover: rgb(0x5E564C),
+    button_bg: rgb(0x1E1C19),
+    button_hover_bg: rgb(0x282521),
+    button_pressed_bg: rgb(0x322E28),
+    hover_bg: rgb(0x23201C),
+    text: rgb(0xF5F2EB),
+    text_2: rgb(0xD4CEC2),
+    text_muted: rgb(0xA8A194),
+    dim_text: rgb(0x807A70),
+    selected_bg: rgb(0x2E2614),
+    selected_hover_bg: rgb(0x3A3019),
+    selected_border: rgb(0xF5D033),
+    scroller: rgb(0x423D36),
+    scroller_hover: rgb(0x5E564C),
+    lanes: [
+        rgb(0xF5D033),
+        rgb(0xF46B75),
+        rgb(0xC8C1B4),
+        rgb(0x7AB8F5),
+        rgb(0x5DD484),
+    ],
+    tag: rgb(0xF2C938),
+    add: rgb(0x5DD484),
+    add_bg: rgb(0x172B1C),
+    add_gutter: rgb(0x1D3623),
+    del: rgb(0xF46B75),
+    del_bg: rgb(0x36191D),
+    del_gutter: rgb(0x451F24),
+    error_text: rgb(0xFFCFD3),
+    diff_blank_bg: rgb(0x0B0A09),
+    match_bg: rgb(0x5C450E),
+    match_text: rgb(0xFFF3C4),
+    primary: rgb(0xF5D033),
+    primary_text: rgb(0x121110),
+    link: rgb(0xF7D84E),
+    link_hover: rgb(0xFCE47A),
+    link_pressed: rgb(0xFFF0A8),
+    avatar_bg: rgb(0x332914),
+    avatar_text: rgb(0xF7D84E),
+    shadow: Color {
+        a: 0.45,
+        ..Color::BLACK
+    },
+};
+
+/// Matcha: soft celadon-green light paper with deep botanical jade and warm terracotta accents.
+static MATCHA: Palette = Palette {
+    app_bg: rgb(0xF4F8F4),
+    panel_bg: rgb(0xEBF2EC),
+    block_header_bg: rgb(0xE1ECE3),
+    border: rgb(0xCCDCCF),
+    control_border: rgb(0xB4CAB8),
+    control_border_hover: rgb(0x8BA992),
+    button_bg: rgb(0xEEF5EF),
+    button_hover_bg: rgb(0xE3EDE5),
+    button_pressed_bg: rgb(0xD8E5DA),
+    hover_bg: rgb(0xE8F1E9),
+    text: rgb(0x1A2920),
+    text_2: rgb(0x33473A),
+    text_muted: rgb(0x4E6456),
+    dim_text: rgb(0x718578),
+    selected_bg: rgb(0xD7ECDC),
+    selected_hover_bg: rgb(0xC9E4D0),
+    selected_border: rgb(0x4B9669),
+    scroller: rgb(0xC4D6C8),
+    scroller_hover: rgb(0x9AB8A0),
+    lanes: [
+        rgb(0x1D6E45),
+        rgb(0xA64214),
+        rgb(0x13637A),
+        rgb(0x743F94),
+        rgb(0xAF2B46),
+    ],
+    tag: rgb(0x855B00),
+    add: rgb(0x1D6E45),
+    add_bg: rgb(0xDCF2E2),
+    add_gutter: rgb(0xC5E8CF),
+    del: rgb(0xB5283B),
+    del_bg: rgb(0xF9E0E3),
+    del_gutter: rgb(0xF2CAD0),
+    error_text: rgb(0x7D1122),
+    diff_blank_bg: rgb(0xE8F0E9),
+    match_bg: rgb(0xF5DD86),
+    match_text: rgb(0x382700),
+    primary: rgb(0x1D6E45),
+    primary_text: rgb(0xFFFFFF),
+    link: rgb(0x13637A),
+    link_hover: rgb(0x0D4E61),
+    link_pressed: rgb(0x083B4A),
+    avatar_bg: rgb(0xD5EBD9),
+    avatar_text: rgb(0x175937),
+    shadow: Color {
+        a: 0.1,
+        ..Color::BLACK
+    },
+};
+
+/// Sakura: warm cherry-blossom blush paper with deep plum ink and indigo accents.
+static SAKURA: Palette = Palette {
+    app_bg: rgb(0xFDF6F8),
+    panel_bg: rgb(0xF6ECF0),
+    block_header_bg: rgb(0xEFE2E7),
+    border: rgb(0xE3CFD7),
+    control_border: rgb(0xD1B6C1),
+    control_border_hover: rgb(0xB08D9C),
+    button_bg: rgb(0xF9F0F3),
+    button_hover_bg: rgb(0xF2E5EA),
+    button_pressed_bg: rgb(0xEAD9E0),
+    hover_bg: rgb(0xF4E8ED),
+    text: rgb(0x2B1A22),
+    text_2: rgb(0x47303B),
+    text_muted: rgb(0x674D59),
+    dim_text: rgb(0x8B727E),
+    selected_bg: rgb(0xF6DCE6),
+    selected_hover_bg: rgb(0xF0CEDC),
+    selected_border: rgb(0xC95D84),
+    scroller: rgb(0xDCC6CF),
+    scroller_hover: rgb(0xBC9AA8),
+    lanes: [
+        rgb(0xAD2454),
+        rgb(0x24559E),
+        rgb(0x1C6E49),
+        rgb(0x8C5000),
+        rgb(0x6A3FA0),
+    ],
+    tag: rgb(0x875400),
+    add: rgb(0x1C6E49),
+    add_bg: rgb(0xDFF3E8),
+    add_gutter: rgb(0xC9EBD8),
+    del: rgb(0xB8233C),
+    del_bg: rgb(0xFCE0E5),
+    del_gutter: rgb(0xF6C9D2),
+    error_text: rgb(0x800F24),
+    diff_blank_bg: rgb(0xF2E7EC),
+    match_bg: rgb(0xFAE08C),
+    match_text: rgb(0x3D2900),
+    primary: rgb(0xAD2454),
+    primary_text: rgb(0xFFFFFF),
+    link: rgb(0x24559E),
+    link_hover: rgb(0x1B4380),
+    link_pressed: rgb(0x133263),
+    avatar_bg: rgb(0xF5D9E4),
+    avatar_text: rgb(0x8F1C44),
+    shadow: Color {
+        a: 0.1,
         ..Color::BLACK
     },
 };

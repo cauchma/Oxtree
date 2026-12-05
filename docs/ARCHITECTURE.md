@@ -20,7 +20,7 @@ Au lancement, une tâche de fond ouvre le dépôt (`Repository::discover`), lit 
 | `src/remote.rs` | `fetch --all --prune`, `pull --ff-only`, `push`, pull requests via `git` et `gh` | Seul module utilisant le réseau |
 | `src/settings.rs` | Persistance des préférences utilisateur hors du dépôt (`settings.ini`) | Config utilisateur uniquement |
 | `src/picker.rs` | Sélecteur de dossier natif (COM `IFileOpenDialog` sous Windows, `zenity`/`kdialog` sous Linux) | Aucune |
-| `src/theme.rs` | 15 palettes de thèmes (4 familles), polices embarquées, échelle visuelle et styles iced | Aucune |
+| `src/theme.rs` | 19 palettes de thèmes (4 familles), polices embarquées, échelle visuelle et styles iced | Aucune |
 | `src/sizes.rs` | Bornes et redimensionnement à la souris des volets et colonnes | Aucune |
 | `src/format.rs` | Dates relatives, initiales, troncature de chemins et recherche insensible à la casse | Aucune |
 | `src/logo.rs` | Rendu procédural du logo Oxtree (icône de fenêtre, `.ico` Windows) | Aucune |
