@@ -32,6 +32,9 @@ pub struct SwitchAsk {
     pub homonym: Option<Option<String>>,
     /// Changed files that would come along (the "Changes" badge).
     pub carried: usize,
+    /// Changed files that differ on the target: git would refuse the
+    /// switch, the question says so ahead (no Switch button).
+    pub refused: Vec<String>,
 }
 
 /// A second click on the same ref row within `DOUBLE_CLICK`.
@@ -436,6 +439,13 @@ impl App {
         else {
             return Task::none();
         };
+        // Changes git would refuse to carry: said now, not after "Switch".
+        // A read error leaves it to git's own refusal.
+        let refused = if carried > 0 {
+            crate::repo::switch_blockers(&self.path, tip.oid).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         self.branch_confirm = Some(BranchConfirm {
             ref_index: index,
             name: plan.target.local().to_string(),
@@ -446,6 +456,7 @@ impl App {
                 target: plan.target,
                 homonym: plan.homonym,
                 carried,
+                refused,
             }),
             running: false,
             popup,
@@ -494,6 +505,9 @@ impl App {
         else {
             return Task::none();
         };
+        if !ask.refused.is_empty() {
+            return Task::none();
+        }
         let target = ask.target.clone();
         // A Pull started since would move the wrong branch.
         if self.switch_refused(&target).is_some() {

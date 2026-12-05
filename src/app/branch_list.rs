@@ -149,7 +149,8 @@ pub(crate) fn kept_row(
 /// Enter confirms the question: never once it runs, never for a switch
 /// that loses commits (a click only).
 pub(crate) fn enter_confirms(c: &super::BranchConfirm) -> bool {
-    !c.running && c.lost == 0
+    let refused = matches!(&c.target, super::BranchTarget::Switch(a) if !a.refused.is_empty());
+    !c.running && c.lost == 0 && !refused
 }
 
 /// The row active when the rows change. Empty filter: the first RECENT
@@ -474,6 +475,16 @@ impl App {
     pub(crate) fn list_enter(&self) -> Option<EnterAction> {
         let list = self.branch_list()?;
         if let Some(c) = self.branch_confirm.as_ref().filter(|c| c.popup) {
+            if matches!(&c.target, super::BranchTarget::Switch(a) if !a.refused.is_empty()) {
+                return Some(EnterAction::Blocked(
+                    i18n::tr(
+                        "Enter disabled: git would refuse the switch",
+                        "Entrée inactive\u{a0}: git refuserait le switch",
+                    )
+                    .to_string(),
+                    FooterLevel::Error,
+                ));
+            }
             return Some(EnterAction::Question { lost: c.lost > 0 });
         }
         match list.active {
@@ -1068,6 +1079,16 @@ mod tests {
         assert!(!enter_confirms(&c));
         c.lost = 0;
         c.running = true;
+        assert!(!enter_confirms(&c));
+        c.running = false;
+        c.target = crate::app::BranchTarget::Switch(crate::app::SwitchAsk {
+            target: crate::branch::SwitchTarget::Local {
+                name: "main".to_string(),
+            },
+            homonym: None,
+            carried: 1,
+            refused: vec!["config.txt".to_string()],
+        });
         assert!(!enter_confirms(&c));
     }
 

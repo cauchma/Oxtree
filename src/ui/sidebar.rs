@@ -551,7 +551,25 @@ fn switch_banner<'a>(
             format!("{n} ({h}) {are} on no branch: {they} will no longer show in the graph.")
         });
     }
-    if ask.carried > 0 {
+    let refused = &ask.refused;
+    if !refused.is_empty() {
+        let n = refused.len();
+        let files = crate::app::modified_files(n);
+        details.push(if fr {
+            let nt = if n > 1 { "nt" } else { "" };
+            format!(
+                "{files} ici diffère{nt} sur {x}{nb}: git refuserait le switch. Commitez ou \
+                 abandonnez ces modifications d'abord."
+            )
+        } else {
+            let files = plural(n, "file", "files", "", "");
+            let differ = if n == 1 { "differs" } else { "differ" };
+            format!(
+                "{files} changed here {differ} on {x}: git would refuse the switch. Commit or \
+                 discard these changes first."
+            )
+        });
+    } else if ask.carried > 0 {
         let files = crate::app::modified_files(ask.carried);
         details.push(if fr {
             let suit = if ask.carried > 1 {
@@ -573,6 +591,8 @@ fn switch_banner<'a>(
     }
     let action = if c.running {
         i18n::tr("Switching…", "Switch…").to_string()
+    } else if !refused.is_empty() {
+        String::new()
     } else if c.lost > 0 {
         i18n::tr("Switch anyway", "Switcher quand même").to_string()
     } else if ask.carried > 0 {
@@ -595,6 +615,26 @@ fn switch_banner<'a>(
     };
     // One per line: they fit a 180 px sidebar.
     let mut links = column![];
+    if !refused.is_empty() {
+        // The files in the way, a few of them.
+        let shown: Vec<&str> = refused.iter().take(4).map(String::as_str).collect();
+        let mut list = shown.join("\n");
+        if refused.len() > shown.len() {
+            let more = refused.len() - shown.len();
+            list.push_str(&if fr {
+                format!("\n… et {more} autres")
+            } else {
+                format!("\n… and {more} more")
+            });
+        }
+        links = links.push(
+            text(list)
+                .size(11)
+                .font(theme::MONO)
+                .color(theme::p().text_2)
+                .wrapping(Wrapping::WordOrGlyph),
+        );
+    }
     if c.lost > 0 && !c.running {
         // Keeps the commits: a branch at the detached HEAD first.
         links = links.push(small_link(
@@ -611,7 +651,8 @@ fn switch_banner<'a>(
             Message::OpenChanges,
         ));
     }
-    let link = (ask.carried > 0 || (c.lost > 0 && !c.running)).then(|| links.into());
+    let link = (ask.carried > 0 || !refused.is_empty() || (c.lost > 0 && !c.running))
+        .then(|| links.into());
     question_banner(
         Question {
             title,
@@ -621,7 +662,7 @@ fn switch_banner<'a>(
             confirm: (!c.running && app.switch_refused(&ask.target).is_none())
                 .then_some(Message::ConfirmSwitch),
             running: c.running,
-            danger: c.lost > 0,
+            danger: c.lost > 0 || !refused.is_empty(),
         },
         width,
     )
@@ -691,23 +732,30 @@ fn question_banner<'a>(q: Question<'a>, width: f32) -> Element<'a, Message> {
     } else {
         theme::button_primary
     };
-    let confirm = banner_button(action, confirm, style, room);
+    // No action (a switch git would refuse): Cancel only.
+    let confirm = (!action.is_empty()).then(|| banner_button(action, confirm, style, room));
     let tint = if danger {
         theme::p().del
     } else {
         theme::p().link
     };
     let buttons: Element<'a, Message> = if side_by_side {
-        row![Space::new().width(Fill), cancel, confirm]
+        let mut r = row![Space::new().width(Fill), cancel]
             .spacing(8)
-            .align_y(Alignment::Center)
-            .into()
+            .align_y(Alignment::Center);
+        if let Some(c) = confirm {
+            r = r.push(c);
+        }
+        r.into()
     } else {
-        column![cancel, confirm]
+        let mut c = column![cancel]
             .spacing(6)
             .width(Fill)
-            .align_x(iced::alignment::Horizontal::Right)
-            .into()
+            .align_x(iced::alignment::Horizontal::Right);
+        if let Some(b) = confirm {
+            c = c.push(b);
+        }
+        c.into()
     };
     container(column![question, buttons].spacing(6))
         .padding(Padding::from([6.0, 8.0]))

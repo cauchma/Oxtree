@@ -13,7 +13,9 @@ use crate::i18n;
 use git2::{BranchType, Delta, DiffFindOptions, DiffOptions, Oid, Repository, Sort};
 
 mod preview;
-pub use preview::{MergeKind, MergePreview, default_branch, merge_preview, tracked_changes_at};
+pub use preview::{
+    MergeKind, MergePreview, default_branch, merge_preview, switch_blockers, tracked_changes_at,
+};
 
 /// Errors surfaced to the user.
 #[derive(Debug, Clone)]

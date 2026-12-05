@@ -141,6 +141,42 @@ pub fn tracked_changes_at(workdir: &Path) -> Result<Vec<String>, RepoError> {
     tracked_changes(&discover(workdir)?)
 }
 
+/// Files changed here (tracked changes, staged or not, and untracked
+/// files) that differ between HEAD and `target`: git would refuse to switch
+/// to it rather than overwrite them. Read-only.
+pub fn switch_blockers(workdir: &Path, target: Oid) -> Result<Vec<String>, RepoError> {
+    let repo = discover(workdir)?;
+    let mut opts = StatusOptions::new();
+    opts.include_untracked(true)
+        .recurse_untracked_dirs(true)
+        .include_ignored(false);
+    let changed: Vec<String> = repo
+        .statuses(Some(&mut opts))?
+        .iter()
+        .map(|e| lossy(e.path_bytes()))
+        .collect();
+    if changed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let head = repo.head().ok().and_then(|h| h.peel_to_tree().ok());
+    let tree = repo.find_commit(target)?.tree()?;
+    let diff = repo.diff_tree_to_tree(head.as_ref(), Some(&tree), None)?;
+    let mut differ = BTreeSet::new();
+    for d in diff.deltas() {
+        for f in [d.old_file(), d.new_file()] {
+            if let Some(p) = f.path_bytes() {
+                differ.insert(lossy(p));
+            }
+        }
+    }
+    Ok(blocking(changed, &differ))
+}
+
+/// The changed files among those that differ on the target.
+pub(crate) fn blocking(changed: Vec<String>, differ: &BTreeSet<String>) -> Vec<String> {
+    changed.into_iter().filter(|p| differ.contains(p)).collect()
+}
+
 /// `merge.ff` set to false (git's boolean spellings).
 fn no_ff(repo: &Repository) -> bool {
     repo.config()
@@ -198,6 +234,30 @@ fn touched_files(
 mod tests {
     use super::*;
     use crate::repo::testutil::TempRepo;
+
+    #[test]
+    fn a_change_to_a_file_that_differs_on_the_target_blocks_the_switch() {
+        let mut t = TempRepo::new("blockers");
+        let a = t.commit(
+            Some("refs/heads/main"),
+            "a",
+            &[],
+            &[("config.txt", "1\n"), ("other.txt", "x\n")],
+        );
+        let b = t.commit(Some("refs/heads/feat"), "b", &[a], &[("config.txt", "2\n")]);
+        t.repo.set_head("refs/heads/main").expect("head");
+        t.repo
+            .checkout_head(Some(git2::build::CheckoutBuilder::new().force()))
+            .expect("checkout");
+        // Not changed here: nothing in the way.
+        assert!(switch_blockers(&t.dir, b).expect("read").is_empty());
+        // Changed here, the same on feat: it comes along.
+        std::fs::write(t.dir.join("other.txt"), "y\n").expect("write");
+        assert!(switch_blockers(&t.dir, b).expect("read").is_empty());
+        // Changed here and different on feat: git would refuse.
+        std::fs::write(t.dir.join("config.txt"), "3\n").expect("write");
+        assert_eq!(switch_blockers(&t.dir, b).expect("read"), ["config.txt"]);
+    }
 
     /// main: a <- b (HEAD, checked out on disk); feat: b <- c.
     fn setup(name: &str) -> (TempRepo, Oid, Oid, Oid) {
