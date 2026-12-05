@@ -336,6 +336,26 @@ pub fn panel<'a>(app: &'a App, loaded: &'a Loaded, width: f32) -> Element<'a, Me
             .into()
     };
 
+    // "Create branch here…": under the list, never cut.
+    let create = tip(
+        button(
+            text(i18n::tr("Create branch here…", "Créer une branche ici…"))
+                .size(12)
+                .wrapping(Wrapping::None),
+        )
+        .padding(Padding::from([4.0, 0.0]))
+        .style(theme::button_link)
+        .on_press(Message::BranchPopup(crate::app::PopupMsg::OpenNew(
+            crate::app::NewFrom::Selected,
+        ))),
+        if i18n::is_fr() {
+            format!("Créer une branche sur {} (Ctrl+Maj+N)", info.short)
+        } else {
+            format!("Create a branch at {} (Ctrl+Shift+N)", info.short)
+        },
+    );
+    let branches: Element<'a, Message> = column![branches, create].into();
+
     let meta = column![
         meta_row(i18n::tr("Author", "Auteur"), author.into(), 2.0),
         meta_row(

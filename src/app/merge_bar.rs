@@ -482,7 +482,7 @@ impl App {
 
     /// Closes the screens over the graph; the list, rebuilt, goes back where
     /// it was (as "Close settings" / "Close projects" do).
-    fn back_to_graph(&mut self) -> Task<Message> {
+    pub(super) fn back_to_graph(&mut self) -> Task<Message> {
         let rebuilt = self.settings_open || self.projects_open;
         self.changes_open = false;
         self.pr_open = false;

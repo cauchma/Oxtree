@@ -27,16 +27,21 @@ use crate::theme;
 use crate::ui;
 use crate::worktree::{self, WorktreeInfo};
 
+mod branch_popup;
 mod branches;
 mod editor;
 mod merge_bar;
 mod switch;
+pub(crate) use branch_popup::{
+    Base, BranchPopup, MsgLevel, NAME_ID, NameCheck, NewBranch, NewFrom, POPUP_TOP, POPUP_W,
+    PopupMode, PopupMsg, check_message,
+};
 pub use branches::{BranchConfirm, BranchTarget};
 pub use editor::{EditorMsg, EditorState};
 pub(crate) use merge_bar::{Badge, MergeBar, no_source, short_ref};
 pub use merge_bar::{MergeBarMsg, Outcome, RefChoice};
-pub(crate) use switch::modified_files;
 pub use switch::{SwitchAsk, SwitchPlan};
+pub(crate) use switch::{busy_reason, modified_files};
 
 pub const LIST_ID: &str = "commit-list";
 pub const SEARCH_ID: &str = "search-input";
@@ -438,6 +443,13 @@ pub struct App {
     pub theme_name: theme::ThemeName,
     /// The theme menu of the status bar is open.
     pub theme_menu: bool,
+    /// The branch popup (T-020, T-021), when open.
+    pub branch_popup: Option<BranchPopup>,
+    /// Width of the project button of the top bar, read from the layout:
+    /// the branch button, and the popup under it, start after it.
+    pub popup_anchor: f32,
+    /// Short hash of the base of the branch being created (its notice).
+    new_branch_at: Option<String>,
     /// Worktrees of the open repository (Projets screen), once read.
     pub worktrees: Option<Result<Vec<WorktreeInfo>, String>>,
     /// "Nouveau worktree" form: branch and folder.
@@ -544,6 +556,8 @@ pub enum NoticeAction {
     CopyOutput(String),
     /// After a switch: back to the branch checked out before.
     SwitchBack(String),
+    /// A branch created without switching: "Switch to it".
+    SwitchTo(String),
     /// A switch refused because of local changes: "Open Changes".
     OpenChanges,
     /// A switch refused because the branch is checked out there: open
@@ -793,6 +807,8 @@ pub enum Message {
     MergeBar(MergeBarMsg),
     /// "Merge…" of the top bar (Ctrl+Shift+M): opens or closes the bar.
     ToggleMergeBar,
+    /// The branch popup (T-020).
+    BranchPopup(PopupMsg),
 }
 
 impl std::fmt::Debug for Loaded {
@@ -1126,6 +1142,9 @@ impl App {
             lang: saved.lang,
             theme_name: saved.theme,
             theme_menu: false,
+            branch_popup: None,
+            popup_anchor: 0.0,
+            new_branch_at: None,
             worktrees: None,
             wt_branch: String::new(),
             wt_path: String::new(),
@@ -1235,6 +1254,10 @@ impl App {
                     }
                     Key::Character("g" | "G") if modifiers.command() && modifiers.shift() => {
                         Some(Message::ToggleChanges)
+                    }
+                    // "Create a branch here": the selected commit.
+                    Key::Character("n" | "N") if modifiers.command() && modifiers.shift() => {
+                        Some(Message::BranchPopup(PopupMsg::OpenNew(NewFrom::Selected)))
                     }
                     Key::Named(Named::F5) => Some(Message::Reload),
                     // Only when no text field took the key (no "," typed).
@@ -1709,6 +1732,16 @@ impl App {
         if self.theme_menu && shortcut {
             self.theme_menu = false;
         }
+        // The branch popup open: every key is its own (never the graph's),
+        // and a shortcut closes it, as it does the theme menu.
+        if self.branch_popup.is_some() {
+            if let Message::Key(key, _) = &message {
+                return self.branch_popup_key(key);
+            }
+            if shortcut {
+                self.branch_popup = None;
+            }
+        }
         // A divider that disappears under the cursor never gets its "exit".
         if matches!(
             message,
@@ -1942,6 +1975,8 @@ impl App {
             Message::Escape => {
                 if self.theme_menu {
                     self.theme_menu = false;
+                } else if self.branch_popup.is_some() {
+                    return self.branch_popup_escape();
                 } else if self.rules_editor.as_ref().is_some_and(|r| r.confirm_leave) {
                     // The question over the whole window goes first.
                     return self.update(Message::RulesLeave(false));
@@ -3460,6 +3495,7 @@ impl App {
             }
             Message::MergeBar(m) => self.merge_bar_update(m),
             Message::ToggleMergeBar => self.toggle_merge_bar(),
+            Message::BranchPopup(msg) => self.branch_popup_update(msg),
             Message::SwitchBack(name) => self.switch_back(&name),
             Message::RefRowHover(i, true) => {
                 self.ref_row_hover = Some(i);
@@ -3826,6 +3862,7 @@ impl App {
             | Message::OpenProjects
             | Message::OpenProject(_)
             | Message::OpenSearch
+            | Message::BranchPopup(PopupMsg::OpenNew(_))
             | Message::CloseRequested(_) => true,
             Message::CloseSettings => self.rules_editor.as_ref().is_some_and(|r| r.from_settings),
             // To the graph, unless Settings is up (it keeps its screen).
@@ -3918,7 +3955,12 @@ impl App {
         let id = self.notice_id;
         let keep = matches!(
             self.notice_action,
-            Some(NoticeAction::Url(_) | NoticeAction::Restore { .. } | NoticeAction::SwitchBack(_))
+            Some(
+                NoticeAction::Url(_)
+                    | NoticeAction::Restore { .. }
+                    | NoticeAction::SwitchBack(_)
+                    | NoticeAction::SwitchTo(_)
+            )
         );
         let ok = self.remote_notice.as_ref().is_some_and(|(ok, _)| *ok);
         if !ok || keep {
@@ -4199,6 +4241,8 @@ impl App {
         self.worktrees = None;
         self.wt_busy = false;
         self.branch_busy = false;
+        self.branch_popup = None;
+        self.new_branch_at = None;
         self.committing = false;
         self.switching = false;
         self.switch_name = None;

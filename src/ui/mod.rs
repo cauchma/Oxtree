@@ -1,5 +1,6 @@
 //! Views. One file per screen or panel; `view` assembles them.
 
+mod branch_popup;
 mod changes;
 mod commit_list;
 mod conflicts;
@@ -17,11 +18,12 @@ pub(crate) mod sidebar;
 
 use iced::widget::text::Wrapping;
 use iced::widget::{
-    Space, button, checkbox, column, container, mouse_area, opaque, row, stack, text, tooltip,
+    Space, button, checkbox, column, container, mouse_area, opaque, row, sensor, stack, text,
+    tooltip,
 };
 use iced::{Alignment, Element, Fill, Length, Padding, mouse};
 
-use crate::app::{App, LoadState, Loaded, Message, NoticeAction};
+use crate::app::{App, LoadState, Loaded, Message, NoticeAction, PopupMsg};
 use crate::branch::SwitchTarget;
 use crate::format;
 use crate::i18n;
@@ -306,6 +308,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
         && !app.rules_shown();
     let menu: Element<'_, Message> = if app.theme_menu && with_status {
         theme_menu(app)
+    } else if with_status {
+        // The branch popup: the same layer (one menu at a time).
+        branch_popup::layer(app).unwrap_or_else(|| Space::new().into())
     } else {
         Space::new().into()
     };
@@ -1069,14 +1074,19 @@ fn top_bar(app: &App) -> Element<'_, Message> {
         } else {
             Message::OpenProjects
         });
-        identity = identity.push(tip(
-            switcher,
-            format!(
-                "{} · {}",
-                l.data.display_path,
-                i18n::tr("Switch project (Ctrl+O)", "Changer de projet (Ctrl+O)")
-            ),
-        ));
+        // Its width, read from the layout, places the branch popup under
+        // the branch button that follows (no text width estimate).
+        identity = identity.push(
+            sensor(tip(
+                switcher,
+                format!(
+                    "{} · {}",
+                    l.data.display_path,
+                    i18n::tr("Switch project (Ctrl+O)", "Changer de projet (Ctrl+O)")
+                ),
+            ))
+            .on_resize(|s| Message::BranchPopup(PopupMsg::Anchor(s.width))),
+        );
         // Current branch: a flat button that selects the HEAD commit.
         let head = button(
             row![
@@ -1865,8 +1875,10 @@ fn remote_notice(app: &App) -> Option<Element<'_, Message>> {
                 Message::Editor(crate::app::EditorMsg::OpenSettings),
             ));
         }
-        Some(NoticeAction::SwitchBack(prev)) => {
-            let label = if i18n::is_fr() {
+        Some(NoticeAction::SwitchBack(prev) | NoticeAction::SwitchTo(prev)) => {
+            let label = if matches!(app.notice_action, Some(NoticeAction::SwitchTo(_))) {
+                i18n::tr("Switch to it", "Switcher dessus").to_string()
+            } else if i18n::is_fr() {
                 format!("Revenir sur {prev}")
             } else {
                 format!("Back to {prev}")

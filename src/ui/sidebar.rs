@@ -6,7 +6,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Element, Fill, Padding};
 
-use crate::app::{App, BranchConfirm, BranchTarget, Loaded, Message, SwitchAsk};
+use crate::app::{App, BranchConfirm, BranchTarget, Loaded, Message, NewFrom, PopupMsg, SwitchAsk};
 use crate::branch::SwitchTarget;
 use crate::format;
 use crate::format::plural;
@@ -24,8 +24,16 @@ fn marker_box<'a>(marker: impl Into<Element<'a, Message>>) -> Element<'a, Messag
         .into()
 }
 
-fn section_header<'a>(title: String, count: usize) -> Element<'a, Message> {
-    container(row![
+/// Height of a section header (its "+" is a 24 px target).
+pub(crate) const HEADER_H: f32 = 24.0;
+
+/// Title, count, and an action at the right end ("+" of LOCAL).
+fn section_header<'a>(
+    title: String,
+    count: usize,
+    action: Option<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    let mut line = row![
         text(title)
             .size(11)
             .font(theme::SANS_SEMIBOLD)
@@ -35,14 +43,64 @@ fn section_header<'a>(title: String, count: usize) -> Element<'a, Message> {
             .size(11)
             .font(theme::SANS_SEMIBOLD)
             .color(theme::p().text_muted),
-    ])
-    .padding(Padding {
-        top: 0.0,
-        right: 8.0,
-        bottom: 4.0,
-        left: 8.0,
-    })
-    .into()
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+    let right = if action.is_some() { 0.0 } else { 8.0 };
+    if let Some(a) = action {
+        line = line.push(a);
+    }
+    container(line)
+        .height(HEADER_H)
+        .center_y(HEADER_H)
+        .padding(Padding {
+            right,
+            left: 8.0,
+            ..Padding::ZERO
+        })
+        .into()
+}
+
+/// "+" of LOCAL: a new branch from HEAD (greyed in a repository with no
+/// commit yet).
+fn new_branch_button<'a>(loaded: &Loaded) -> Element<'a, Message> {
+    let data = &loaded.data;
+    let head = data.head.target().and_then(|t| data.commits.get(t));
+    let (glyph, hint, press) = match head {
+        Some(c) => {
+            let what = match &data.head {
+                crate::repo::HeadState::Branch { name, .. } => name.clone(),
+                _ => format!("{} {}", i18n::tr("detached", "détachée"), c.short),
+            };
+            (
+                Icon::Plus,
+                if i18n::is_fr() {
+                    format!("Nouvelle branche depuis HEAD ({what})…")
+                } else {
+                    format!("New branch from HEAD ({what})…")
+                },
+                Some(Message::BranchPopup(PopupMsg::OpenNew(NewFrom::Head))),
+            )
+        }
+        None => (
+            Icon::PlusOff,
+            i18n::tr(
+                "No commit yet: make a first commit",
+                "Pas encore de commit\u{a0}: faites d'abord un premier commit",
+            )
+            .to_string(),
+            None,
+        ),
+    };
+    tip(
+        button(container(icon(glyph, 12.0)).center(Fill))
+            .width(HEADER_H)
+            .height(HEADER_H)
+            .padding(0)
+            .style(theme::button_item(false))
+            .on_press_maybe(press),
+        hint,
+    )
 }
 
 fn ref_item<'a>(
@@ -524,17 +582,31 @@ fn switch_banner<'a>(
     } else {
         format!("Switch to {x}")
     };
-    let link = (ask.carried > 0).then(|| {
-        button(
-            text(i18n::tr("View changes", "Voir les modifications"))
-                .size(11)
-                .wrapping(Wrapping::None),
-        )
-        .padding(0)
-        .style(theme::button_link)
-        .on_press(Message::OpenChanges)
-        .into()
-    });
+    let small_link = |label: &str, m: Message| -> Element<'a, Message> {
+        button(text(label.to_string()).size(11).wrapping(Wrapping::None))
+            .padding(Padding::from([4.0, 0.0]))
+            .style(theme::button_link)
+            .on_press(m)
+            .into()
+    };
+    let mut links = row![].spacing(12);
+    if c.lost > 0 && !c.running {
+        // Keeps the commits: a branch at the detached HEAD first.
+        links = links.push(small_link(
+            i18n::tr(
+                "Create a branch here first",
+                "Créer une branche ici d'abord",
+            ),
+            Message::BranchPopup(PopupMsg::OpenNew(NewFrom::Head)),
+        ));
+    }
+    if ask.carried > 0 {
+        links = links.push(small_link(
+            i18n::tr("View changes", "Voir les modifications"),
+            Message::OpenChanges,
+        ));
+    }
+    let link = (ask.carried > 0 || (c.lost > 0 && !c.running)).then(|| links.into());
     question_banner(
         Question {
             title,
@@ -658,8 +730,7 @@ fn listed<'a>(app: &App, loaded: &'a Loaded, kind: RefKind) -> Vec<(usize, &'a R
 pub(crate) fn row_y(app: &App, loaded: &Loaded, index: usize) -> Option<f32> {
     // Padding, filter field, gap, "On origin only", gap.
     let mut y = 16.0 + 28.0 + 16.0 + theme::ITEM_H + 16.0;
-    // Section header: 11 px text and 4 px under it.
-    let header = 18.0;
+    let header = HEADER_H;
     for kind in [RefKind::Local, RefKind::Remote, RefKind::Tag] {
         let items = listed(app, loaded, kind);
         if let Some(pos) = items.iter().position(|(i, _)| *i == index) {
@@ -717,7 +788,8 @@ pub fn panel<'a>(app: &'a App, loaded: &'a Loaded, width: f32) -> Element<'a, Me
     ];
     for (title, kind) in groups {
         let items = listed(app, loaded, kind);
-        let mut col = column![section_header(title, items.len())];
+        let plus = (kind == RefKind::Local).then(|| new_branch_button(loaded));
+        let mut col = column![section_header(title, items.len(), plus)];
         for (i, r) in items {
             col = col.push(ref_item(app, loaded, i, r, width));
             if let Some(c) = app.branch_confirm.as_ref().filter(|c| c.ref_index == i) {
@@ -728,7 +800,7 @@ pub fn panel<'a>(app: &'a App, loaded: &'a Loaded, width: f32) -> Element<'a, Me
     }
 
     let stashes: Vec<_> = data.stashes.iter().filter(|s| keep(&s.message)).collect();
-    let mut col = column![section_header("STASHES".to_string(), stashes.len())];
+    let mut col = column![section_header("STASHES".to_string(), stashes.len(), None)];
     for s in stashes {
         let label = format!("stash@{{{}}} {}", s.index, s.message);
         let chars = ((width - 72.0) / theme::mono_width(1, 13.0))

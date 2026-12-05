@@ -15,7 +15,6 @@ use crate::worktree;
 
 mod name;
 
-#[allow(unused_imports)] // NameProblem: used by the popup, wired in the next commit
 pub(crate) use name::{NameProblem, name_problem};
 
 /// Upstream settings of a branch (`branch.<name>.remote` / `.merge`), kept

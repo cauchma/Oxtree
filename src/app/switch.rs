@@ -39,12 +39,12 @@ pub(crate) fn is_double_click(last: Option<(usize, Instant)>, row: usize, now: I
     last.is_some_and(|(r, t)| r == row && now.duration_since(t) < DOUBLE_CLICK)
 }
 
-fn interrupted() -> String {
+pub(super) fn interrupted() -> String {
     i18n::tr("operation interrupted", "opération interrompue").to_string()
 }
 
 /// Up to five paths, then "and n more".
-fn file_list(files: &[String]) -> String {
+pub(super) fn file_list(files: &[String]) -> String {
     let mut text = files
         .iter()
         .take(5)
@@ -74,7 +74,7 @@ pub(crate) fn modified_files(n: usize) -> String {
 }
 
 /// Notice text (headline, then detail lines) of a refused switch to `name`.
-fn refusal(name: &str, e: &SwitchError) -> String {
+pub(super) fn refusal(name: &str, e: &SwitchError) -> String {
     let fr = i18n::is_fr();
     let nb = '\u{a0}';
     match e {
@@ -148,7 +148,7 @@ pub(super) fn worktree_reason(name: &str, path: &Path) -> String {
     }
 }
 
-pub(super) fn busy_reason(op: &str) -> String {
+pub(crate) fn busy_reason(op: &str) -> String {
     if op == "merge" {
         i18n::tr(
             "A merge is in progress: finish or abort it first (Conflicts screen)",
@@ -162,15 +162,23 @@ pub(super) fn busy_reason(op: &str) -> String {
     }
 }
 
-/// Success notice: headline and the details that apply.
-fn success(name: &str, s: &Switched) -> String {
+/// Success notice: headline and the details that apply (`at`: short hash
+/// of the base of a branch created without upstream).
+fn success(name: &str, s: &Switched, at: Option<&str>) -> String {
     let fr = i18n::is_fr();
     let mut lines = vec![if fr {
         format!("Vous êtes maintenant sur {name}")
     } else {
         format!("Switched to {name}")
     }];
-    if s.created {
+    if s.created && s.upstream.is_none() {
+        let at = at.unwrap_or_default();
+        lines.push(if fr {
+            format!("Branche {name} créée sur {at}, sans upstream\u{a0}: Publish au premier push")
+        } else {
+            format!("Branch {name} created at {at}, no upstream: Publish on first push")
+        });
+    } else if s.created {
         let up = s.upstream.as_deref().unwrap_or_default();
         lines.push(if fr {
             format!("Branche {name} créée (upstream {up})")
@@ -539,11 +547,15 @@ impl App {
             _ => None,
         });
         let (orphans, hash) = self.detached_orphans();
-        self.switch_orphans = hash.filter(|_| orphans > 0);
+        // A branch created at a detached HEAD keeps its commits.
+        let keeps = matches!(target, SwitchTarget::New { start: None, .. });
+        self.switch_orphans = hash.filter(|_| orphans > 0 && !keeps);
         self.branch_busy = true;
         self.switching = true;
         self.switch_name = Some(target.local().to_string());
-        self.hold_notice(if i18n::is_fr() {
+        self.hold_notice(if matches!(target, SwitchTarget::New { .. }) {
+            super::branch_popup::creating(target.local())
+        } else if i18n::is_fr() {
             format!("Switch vers {}…", target.local())
         } else {
             format!("Switching to {}…", target.local())
@@ -590,12 +602,18 @@ impl App {
         self.switching = false;
         self.switch_name = None;
         self.branch_confirm = None;
+        // The base of a branch created (or not: dropped either way).
+        let at = self.new_branch_at.take();
         match result {
             Ok(s) => {
+                // The form that asked for it closes (it is done).
+                if self.form_running(name).is_some() {
+                    self.branch_popup = None;
+                }
                 self.highlight = None;
                 self.select_head_on_load = true;
                 self.leave_amend();
-                let mut text = success(name, &s);
+                let mut text = success(name, &s, at.as_deref());
                 if let Some(w) = &s.warning {
                     let (head, rest) = text.split_once('\n').unwrap_or((&text, ""));
                     let head = if i18n::is_fr() {
@@ -639,6 +657,9 @@ impl App {
                 };
                 Task::batch([self.reload(), expire])
             }
+            // A creation refused while its form is open: said there, the
+            // name kept.
+            Err(e) if self.creation_refused(name, &e) => Task::none(),
             Err(e) => {
                 self.remote_notice = Some((false, refusal(name, &e)));
                 self.notice_action = match &e {

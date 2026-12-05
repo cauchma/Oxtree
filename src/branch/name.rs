@@ -38,7 +38,6 @@ fn quoted(x: &str) -> String {
 
 impl NameProblem {
     /// Typing on may make the name valid: shown discreetly while typing.
-    #[allow(dead_code)] // wired in the next commit (creation form)
     pub(crate) fn soft(self) -> bool {
         matches!(self, NameProblem::End(_))
     }
