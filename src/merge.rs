@@ -21,6 +21,9 @@ pub enum MergeError {
     /// The file on disk is no longer the one Oxtree read or wrote (edited in
     /// an editor): nothing is written.
     Changed(String),
+    /// `git commit` refused to conclude the merge (a hook, signing…): its
+    /// output. The merge is still in progress.
+    Refused(String),
 }
 
 impl fmt::Display for MergeError {
@@ -28,7 +31,7 @@ impl fmt::Display for MergeError {
         match self {
             MergeError::Git(m) => write!(f, "{}: {m}", i18n::tr("Git error", "erreur git")),
             MergeError::Io(m) => write!(f, "{}: {m}", i18n::tr("write error", "erreur d'écriture")),
-            MergeError::Invalid(m) => f.write_str(m),
+            MergeError::Invalid(m) | MergeError::Refused(m) => f.write_str(m),
             MergeError::Changed(path) if i18n::is_fr() => {
                 write!(f, "«\u{a0}{path}\u{a0}» a été modifié dans l'éditeur.")
             }
@@ -671,20 +674,17 @@ pub fn load(workdir: &Path) -> Result<Option<MergeState>, MergeError> {
     }))
 }
 
-/// Creates the merge commit (HEAD and MERGE_HEAD as parents) and ends the merge.
+/// Creates the merge commit (HEAD and MERGE_HEAD as parents) and ends the
+/// merge with `git commit --no-edit`, as in a terminal: hooks and
+/// `commit.gpgsign` apply, the message is MERGE_MSG as git prepared it.
 pub fn commit(workdir: &Path) -> Result<Oid, MergeError> {
-    let mut repo = repo::discover(workdir)?;
+    let repo = repo::discover(workdir)?;
     if repo.state() != RepositoryState::Merge {
         return Err(MergeError::Invalid(
             i18n::tr("no merge in progress", "aucun merge en cours").into(),
         ));
     }
-    let mut heads = Vec::new();
-    repo.mergehead_foreach(|oid| {
-        heads.push(*oid);
-        true
-    })?;
-    let mut index = repo.index()?;
+    let index = repo.index()?;
     if index.has_conflicts() {
         return Err(MergeError::Invalid(
             i18n::tr(
@@ -694,17 +694,22 @@ pub fn commit(workdir: &Path) -> Result<Oid, MergeError> {
             .into(),
         ));
     }
-    let tree = repo.find_tree(index.write_tree()?)?;
-    let sig = repo.signature()?;
-    let mut parents = vec![repo.head()?.peel_to_commit()?];
-    for oid in heads {
-        parents.push(repo.find_commit(oid)?);
+    let before = repo.head()?.peel_to_commit()?.id();
+    crate::changes::git_cmd::run(workdir, &["commit", "--no-edit"], None).map_err(|e| match e {
+        crate::changes::git_cmd::Failure::Refused(text) => MergeError::Refused(text),
+        launch @ crate::changes::git_cmd::Failure::Launch(_) => {
+            MergeError::Invalid(launch.to_string())
+        }
+    })?;
+    // Read again: git moved HEAD and ended the merge.
+    let repo = repo::discover(workdir)?;
+    let now = repo.head()?.peel_to_commit()?.id();
+    if now == before || repo.state() == RepositoryState::Merge {
+        return Err(MergeError::Refused(
+            i18n::tr("git created no commit", "git n'a créé aucun commit").into(),
+        ));
     }
-    let message = repo.message()?;
-    let refs: Vec<&git2::Commit<'_>> = parents.iter().collect();
-    let oid = repo.commit(Some("HEAD"), &sig, &sig, &message, &tree, &refs)?;
-    repo.cleanup_state()?;
-    Ok(oid)
+    Ok(now)
 }
 
 /// Abandons the merge: hard reset on HEAD (working tree changes are lost).
@@ -779,6 +784,7 @@ mod tests {
     fn conflicted() -> (TempDir, git2::Repository) {
         let dir = TempDir::new();
         let repo = git2::Repository::init(&dir.0).unwrap();
+        crate::changes::git_cmd::isolate(&repo);
         let mut cfg = repo.config().unwrap();
         cfg.set_str("user.name", "Test").unwrap();
         cfg.set_str("user.email", "test@example.com").unwrap();
@@ -903,6 +909,30 @@ mod tests {
         // Auto-merged file is part of the commit.
         let blob = merged.tree().unwrap().get_name("clean.txt").unwrap().id();
         assert_eq!(repo.find_blob(blob).unwrap().content(), b"one\ntwo\n");
+    }
+
+    /// The merge is concluded by `git commit`: a refusing hook leaves it in
+    /// progress, HEAD unchanged; once the hook agrees, it runs and commits.
+    #[cfg(unix)]
+    #[test]
+    fn concluding_runs_the_hooks() {
+        use crate::changes::git_cmd::hook;
+        let (dir, repo) = conflicted();
+        let mut state = load(&dir.0).unwrap().unwrap();
+        state.set_choice(0, 0, vec![Side::Ours]);
+        state.set_choice(0, 1, vec![Side::Theirs]);
+        state.write_file(&dir.0, 0).unwrap();
+        let before = repo.head().unwrap().target();
+        hook(&repo, "commit-msg", "echo 'no merges here' >&2; exit 1");
+        let err = commit(&dir.0).unwrap_err();
+        assert!(matches!(&err, MergeError::Refused(t) if t == "no merges here"));
+        assert_eq!(repo.head().unwrap().target(), before);
+        assert_eq!(repo.state(), RepositoryState::Merge);
+        hook(&repo, "commit-msg", "touch marker");
+        let oid = commit(&dir.0).unwrap();
+        assert!(dir.0.join("marker").exists(), "commit-msg ran");
+        assert_eq!(repo.find_commit(oid).unwrap().parent_count(), 2);
+        assert_eq!(repo.state(), RepositoryState::Clean);
     }
 
     #[test]

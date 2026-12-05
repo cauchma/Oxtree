@@ -695,11 +695,16 @@ fn bottom_bar<'a>(app: &'a App, m: &'a MergeState) -> Element<'a, Message> {
             can_mark.then_some(Message::ConflictWrite(app.conflict_file)),
         ));
     }
+    // `git commit` runs (hooks may take seconds): said on the button.
     bar = bar.push(action_button(
-        i18n::tr("Commit merge", "Terminer le merge"),
+        if app.committing {
+            i18n::tr("Committing…", "Commit en cours…")
+        } else {
+            i18n::tr("Commit merge", "Terminer le merge")
+        },
         colors::green(),
         colors::green_text(),
-        m.ready().then_some(Message::AskCommit),
+        (m.ready() && !app.branch_busy).then_some(Message::AskCommit),
     ));
     container(bar)
         .padding(Padding::from([12.0, theme::PAD_X]))

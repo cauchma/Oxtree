@@ -16,7 +16,7 @@ use crate::commit_rules::{self, Level, RuleError, Violation};
 use crate::format;
 use crate::graph::{self, Graph};
 use crate::i18n::{self, Lang};
-use crate::merge::{self, MergeState, Side};
+use crate::merge::{self, MergeError, MergeState, Side};
 use crate::picker;
 use crate::remote::{self, RemoteOp};
 use crate::repo::{self, CommitDetail, FileDiff, HeadState, RefKind, RepoData, RepoError};
@@ -482,10 +482,14 @@ pub struct App {
     pub ref_row_hover: Option<usize>,
     /// Branch whose deletion awaits a confirmation (inline, under its row).
     pub branch_confirm: Option<BranchConfirm>,
-    /// A local branch is being deleted, restored or switched to.
+    /// A local branch is being deleted, restored or switched to, or a
+    /// commit runs (`committing`).
     pub branch_busy: bool,
     /// That operation is a switch (its button reads "Switching…").
     pub switching: bool,
+    /// That operation is `git commit` (commit form or merge conclusion;
+    /// hooks may take seconds): its button reads "Committing…".
+    pub committing: bool,
     /// Local branch that switch lands on.
     pub switch_name: Option<String>,
     /// Short hash of the detached HEAD a switch leaves with commits on no
@@ -592,7 +596,7 @@ pub enum Message {
     AskAbort,
     CancelConfirm,
     ConfirmYes,
-    MergeDone(Result<(), String>),
+    MergeDone(Result<(), MergeError>),
     DismissError,
     RemoteRun(RemoteOp),
     RemoteDone(RemoteOp, Result<String, String>),
@@ -737,8 +741,10 @@ pub enum Message {
     /// A mouse button went down somewhere (the subject may lose the focus).
     MousePressed,
     SubjectFocus(bool),
-    /// Result of a stage / unstage (`false`) or of a commit (`true`).
-    ChangesOpDone(bool, Result<(), String>),
+    /// Result of a stage / unstage / discard.
+    ChangesOpDone(Result<(), String>),
+    /// Result of `git commit` from the commit form.
+    CommitDone(Result<(), changes::CommitError>),
     /// The cursor enters (`true`) / leaves a ref row of the sidebar.
     RefRowHover(usize, bool),
     /// ✕ of a branch row (or Del on the highlighted one): asks to confirm.
@@ -1092,6 +1098,7 @@ impl App {
             ref_row_hover: None,
             branch_confirm: None,
             branch_busy: false,
+            committing: false,
             switching: false,
             switch_name: None,
             switch_orphans: None,
@@ -1921,6 +1928,8 @@ impl App {
                     scrollable::AbsoluteOffset { x: 0.0, y },
                 )
             }
+            // Not while a commit (or another write) runs.
+            Message::AskCommit | Message::AskAbort if self.branch_busy => Task::none(),
             Message::AskCommit => {
                 if self.merge.as_ref().is_some_and(MergeState::ready) {
                     self.confirm = Some(Confirm::Commit);
@@ -1936,10 +1945,19 @@ impl App {
                 Task::none()
             }
             Message::ConfirmYes => {
+                if self.branch_busy || self.remote_busy.is_some() {
+                    return Task::none();
+                }
                 let Some(action) = self.confirm.take() else {
                     return Task::none();
                 };
                 self.merge_ending_commit = matches!(action, Confirm::Commit);
+                if self.merge_ending_commit {
+                    // `git commit`: hooks may take seconds.
+                    self.committing = true;
+                    self.branch_busy = true;
+                    self.merge_error = None;
+                }
                 let path = self.path.clone();
                 Task::perform(
                     background(move || match action {
@@ -1947,27 +1965,38 @@ impl App {
                         Confirm::Abort => merge::abort(&path),
                     }),
                     |r| {
-                        Message::MergeDone(match r {
-                            Some(r) => r.map_err(|e| e.to_string()),
-                            None => Err(i18n::tr("operation interrupted", "opération interrompue")
-                                .to_string()),
-                        })
+                        Message::MergeDone(r.unwrap_or_else(|| {
+                            Err(MergeError::Invalid(
+                                i18n::tr("operation interrupted", "opération interrompue").into(),
+                            ))
+                        }))
                     },
                 )
             }
-            Message::MergeDone(result) => match result {
-                Ok(()) => {
-                    self.merge = None;
-                    self.conflicts_open = false;
-                    self.conflicts_from_changes = false;
-                    let notice = self.merge_ended();
-                    Task::batch([self.reload(), notice])
+            Message::MergeDone(result) => {
+                if self.committing {
+                    self.committing = false;
+                    self.branch_busy = false;
                 }
-                Err(e) => {
-                    self.merge_error = Some(e);
-                    Task::none()
+                match result {
+                    Ok(()) => {
+                        self.merge = None;
+                        self.conflicts_open = false;
+                        self.conflicts_from_changes = false;
+                        let notice = self.merge_ended();
+                        Task::batch([self.reload(), notice])
+                    }
+                    // The merge stays in progress; git's output kept, copyable.
+                    Err(MergeError::Refused(text)) => {
+                        self.commit_refused(&text);
+                        Task::batch([self.reload(), self.arm_notice()])
+                    }
+                    Err(e) => {
+                        self.merge_error = Some(e.to_string());
+                        Task::none()
+                    }
                 }
-            },
+            }
             Message::RemoteRun(op) => {
                 if self.remote_busy.is_some() || self.branch_busy || self.loaded().is_none() {
                     return Task::none();
@@ -2179,7 +2208,7 @@ impl App {
                 Task::none()
             }
             Message::Stage(paths) | Message::Unstage(paths) if paths.is_empty() => Task::none(),
-            Message::Stage(paths) => self.change_op(false, move |w| changes::stage(w, &paths)),
+            Message::Stage(paths) => self.change_op(move |w| changes::stage(w, &paths)),
             Message::WorktreesLoaded(asked, _) if asked != self.path => Task::none(),
             Message::WorktreesLoaded(_, result) => {
                 self.worktrees = Some(result);
@@ -2450,7 +2479,7 @@ impl App {
             }
             Message::MarkChecked(path, Ok(false)) | Message::MarkResolvedAnyway(path) => {
                 self.mark_confirm = None;
-                self.change_op(false, move |w| changes::stage(w, &[path]))
+                self.change_op(move |w| changes::stage(w, &[path]))
             }
             Message::MarkChecked(_, Err(e)) => {
                 self.changes_error = Some(e);
@@ -2501,7 +2530,7 @@ impl App {
                 Task::none()
             }
             Message::ConfirmDiscard => match self.discard_confirm.take() {
-                Some((_, paths)) => self.change_op(false, move |w| changes::discard(w, &paths)),
+                Some((_, paths)) => self.change_op(move |w| changes::discard(w, &paths)),
                 None => Task::none(),
             },
             Message::DiffScrolled(pane, view) => {
@@ -2518,7 +2547,7 @@ impl App {
                     y: Some(y),
                 },
             ),
-            Message::Unstage(paths) => self.change_op(false, move |w| changes::unstage(w, &paths)),
+            Message::Unstage(paths) => self.change_op(move |w| changes::unstage(w, &paths)),
             Message::SubjectChanged(s) => {
                 self.commit_subject = s;
                 self.subject_focused = true;
@@ -2759,6 +2788,8 @@ impl App {
                 self.subject_focused = focused;
                 Task::none()
             }
+            // The running commit's notice tells whether it amended.
+            Message::ToggleAmend if self.committing => Task::none(),
             Message::ToggleAmend => {
                 self.amend = !self.amend;
                 if self.amend {
@@ -2794,28 +2825,55 @@ impl App {
                 };
                 let amend = self.amend;
                 self.changes_error = None;
-                self.change_op(true, move |w| {
-                    changes::commit(w, &message, amend).map(|_| ())
-                })
+                // `git commit` (hooks, signing) may take seconds: the button
+                // reads "Committing…", the other writes wait (`branch_busy`).
+                self.committing = true;
+                self.branch_busy = true;
+                let path = self.path.clone();
+                Task::perform(
+                    background(move || changes::commit(&path, &message, amend).map(|_| ())),
+                    |r| {
+                        Message::CommitDone(r.unwrap_or_else(|| {
+                            Err(changes::CommitError::Invalid(
+                                i18n::tr("operation interrupted", "opération interrompue").into(),
+                            ))
+                        }))
+                    },
+                )
             }
-            Message::ChangesOpDone(is_commit, result) => match result {
-                Ok(()) if is_commit => {
-                    let what = if self.amend {
-                        i18n::tr("Commit amended", "Commit amendé")
-                    } else {
-                        i18n::tr("Commit created", "Commit créé")
-                    };
-                    self.remote_notice =
-                        Some((true, format!("{what}\n{}", self.commit_subject.trim())));
-                    self.notice_action = None;
-                    self.commit_subject.clear();
-                    self.commit_body = text_editor::Content::new();
-                    self.draft_before_amend = None;
-                    self.amend = false;
-                    self.prefilled_for = None;
-                    self.violations.clear();
-                    Task::batch([self.refresh_changes(), self.reload(), self.arm_notice()])
+            Message::CommitDone(result) => {
+                self.committing = false;
+                self.branch_busy = false;
+                match result {
+                    Ok(()) => {
+                        let what = if self.amend {
+                            i18n::tr("Commit amended", "Commit amendé")
+                        } else {
+                            i18n::tr("Commit created", "Commit créé")
+                        };
+                        self.remote_notice =
+                            Some((true, format!("{what}\n{}", self.commit_subject.trim())));
+                        self.notice_action = None;
+                        self.commit_subject.clear();
+                        self.commit_body = text_editor::Content::new();
+                        self.draft_before_amend = None;
+                        self.amend = false;
+                        self.prefilled_for = None;
+                        self.violations.clear();
+                        Task::batch([self.refresh_changes(), self.reload(), self.arm_notice()])
+                    }
+                    // Nothing committed: message and staging stay as they were.
+                    Err(changes::CommitError::Refused(text)) => {
+                        self.commit_refused(&text);
+                        Task::batch([self.refresh_changes(), self.arm_notice()])
+                    }
+                    Err(changes::CommitError::Invalid(e)) => {
+                        self.changes_error = Some(e);
+                        self.refresh_changes()
+                    }
                 }
+            }
+            Message::ChangesOpDone(result) => match result {
                 // During a merge, staging may resolve a conflict: the merge
                 // state (banner, conflict screen) is read again too.
                 Ok(()) if self.merge.is_some() => {
@@ -3483,13 +3541,15 @@ impl App {
     }
 
     /// Commit form is complete: message, something staged (or amending), and
-    /// no merge in progress.
+    /// no merge in progress, no other write running (commit, switch, pull).
     pub fn can_commit(&self) -> bool {
         let Some(ch) = self.changes.as_ref() else {
             return false;
         };
         !ch.busy_state
             && !self.switching
+            && !self.branch_busy
+            && self.remote_busy != Some(RemoteOp::Pull)
             && !self.commit_subject.trim().is_empty()
             && (!ch.staged.is_empty() || self.amend)
             && !(self.commit_level() == Level::Error && !self.violations.is_empty())
@@ -3818,33 +3878,47 @@ impl App {
         // screen meanwhile, so that the page does not flash and keeps its
         // scroll position.
         self.diff_stale = true;
-        self.change_op(false, move |w| {
-            changes::apply_lines(w, &path, staged, &refs)
-        })
+        self.change_op(move |w| changes::apply_lines(w, &path, staged, &refs))
     }
 
     /// Runs a write operation on a background thread.
     fn change_op(
         &self,
-        is_commit: bool,
         op: impl FnOnce(&std::path::Path) -> Result<(), RepoError> + Send + 'static,
     ) -> Task<Message> {
-        // The working tree is changing under a switch.
-        if self.switching {
+        // The working tree is changing under a switch; the index is being
+        // committed.
+        if self.switching || self.committing {
             return Task::none();
         }
         let path = self.path.clone();
         Task::perform(background(move || op(&path)), move |r| {
-            Message::ChangesOpDone(
-                is_commit,
-                match r {
-                    Some(r) => r.map_err(|e| e.to_string()),
-                    None => {
-                        Err(i18n::tr("operation interrupted", "opération interrompue").to_string())
-                    }
-                },
-            )
+            Message::ChangesOpDone(match r {
+                Some(r) => r.map_err(|e| e.to_string()),
+                None => Err(i18n::tr("operation interrupted", "opération interrompue").to_string()),
+            })
         })
+    }
+
+    /// `git commit` refused (a hook, signing…): a kept notice with git's
+    /// output, to copy. "fatal:" is git's own refusal; otherwise a hook
+    /// said no (its output, if any).
+    fn commit_refused(&mut self, output: &str) {
+        let headline = if output.contains("fatal:") {
+            i18n::tr("Commit refused by git", "Commit refusé par git")
+        } else if output.is_empty() {
+            i18n::tr(
+                "Commit refused by a hook (no output)",
+                "Commit refusé par un hook (sans message)",
+            )
+        } else {
+            i18n::tr(
+                "Commit refused by a hook:",
+                "Commit refusé par un hook\u{a0}:",
+            )
+        };
+        self.remote_notice = Some((false, format!("{headline}\n{output}").trim().to_string()));
+        self.notice_action = Some(NoticeAction::CopyMessage);
     }
 
     /// Reloads history and merge state from disk.
@@ -3880,6 +3954,7 @@ impl App {
         self.worktrees = None;
         self.wt_busy = false;
         self.branch_busy = false;
+        self.committing = false;
         self.switching = false;
         self.switch_name = None;
         self.select_head_on_load = false;

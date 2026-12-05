@@ -1,9 +1,9 @@
 //! Starting a merge (T-014): `git merge` into the checked-out branch, on
 //! the user's click, after checking nothing moved since the preview.
 
+use crate::changes::git_cmd;
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::process::Command;
 
 use git2::{Oid, RepositoryState};
 
@@ -106,30 +106,22 @@ pub fn start(
     if moved || !head_is_target {
         return Err(StartError::Changed);
     }
-    let mut cmd = Command::new("git");
-    cmd.arg("-C")
-        .arg(workdir)
-        .args(["-c", "core.quotePath=false", "merge", "--no-edit"])
+    let out = git_cmd::command(workdir)
+        .args(["merge", "--no-edit"])
         .args(match mode {
             MergeMode::FastForwardOnly => &["--ff-only"][..],
             MergeMode::Default => &[][..],
             MergeMode::MergeCommit => &["--no-ff"][..],
         })
         .args(["--", &spelled(&repo, source_ref, source)])
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("LC_ALL", "C");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // CREATE_NO_WINDOW: no console flashing up.
-        cmd.creation_flags(0x0800_0000);
-    }
-    let out = cmd.output().map_err(|e| {
-        StartError::Refused(format!(
-            "{} git: {e}",
-            i18n::tr("could not launch", "impossible de lancer")
-        ))
-    })?;
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| {
+            StartError::Refused(format!(
+                "{} git: {e}",
+                i18n::tr("could not launch", "impossible de lancer")
+            ))
+        })?;
     // Read again: git changed the repository.
     let repo = repo::discover(workdir).map_err(refused)?;
     let text = format!(

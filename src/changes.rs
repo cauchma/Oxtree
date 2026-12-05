@@ -13,6 +13,8 @@ use crate::commit_rules;
 use crate::i18n;
 use crate::repo::{self, FileDiff, RepoError, diff_lines, lossy};
 
+pub(crate) mod git_cmd;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChangeKind {
     Added,
@@ -583,17 +585,61 @@ fn rebuild(
     Ok(out)
 }
 
-/// Commits the index (or amends HEAD). Returns the new commit.
-pub fn commit(workdir: &Path, message: &str, amend: bool) -> Result<Oid, RepoError> {
+/// Why nothing was committed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommitError {
+    /// Checked before running git (empty message, nothing staged…).
+    Invalid(String),
+    /// `git commit` refused (a hook, signing…): its output. Nothing was
+    /// committed; the index is as it was.
+    Refused(String),
+}
+
+impl std::fmt::Display for CommitError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CommitError::Invalid(m) | CommitError::Refused(m) => f.write_str(m),
+        }
+    }
+}
+
+impl From<RepoError> for CommitError {
+    fn from(e: RepoError) -> Self {
+        CommitError::Invalid(e.to_string())
+    }
+}
+
+impl From<git2::Error> for CommitError {
+    fn from(e: git2::Error) -> Self {
+        CommitError::Invalid(e.message().to_string())
+    }
+}
+
+impl From<git_cmd::Failure> for CommitError {
+    fn from(e: git_cmd::Failure) -> Self {
+        match e {
+            git_cmd::Failure::Launch(_) => CommitError::Invalid(e.to_string()),
+            git_cmd::Failure::Refused(text) => CommitError::Refused(text),
+        }
+    }
+}
+
+/// Commits the index (or amends HEAD) with `git commit`, as in a terminal:
+/// hooks (`pre-commit`, `commit-msg`…) and `commit.gpgsign` apply. The
+/// index, partial staging included, is committed as it is on disk. The
+/// message is kept exactly as typed (`--cleanup=verbatim`): the rules
+/// checked it, and `commit.cleanup=strip` would drop a "#12" line. Returns
+/// the new commit.
+pub fn commit(workdir: &Path, message: &str, amend: bool) -> Result<Oid, CommitError> {
     let message = message.trim();
     if message.is_empty() {
-        return Err(RepoError::Git(
+        return Err(CommitError::Invalid(
             i18n::tr("commit message is empty", "le message de commit est vide").into(),
         ));
     }
     let repo = open(workdir)?;
     if repo.state() != RepositoryState::Clean {
-        return Err(RepoError::Git(
+        return Err(CommitError::Invalid(
             i18n::tr(
                 "a merge or rebase is in progress: finish it first",
                 "un merge ou un rebase est en cours\u{a0}: terminez-le d'abord",
@@ -608,19 +654,16 @@ pub fn commit(workdir: &Path, message: &str, amend: bool) -> Result<Oid, RepoErr
         Err(e) if e.code() == ErrorCode::UnbornBranch => None,
         Err(e) => return Err(e.into()),
     };
-    let message = format!("{message}\n");
-    if amend {
-        let Some(head) = parent else {
-            return Err(RepoError::Git(
-                i18n::tr("no commit to amend", "aucun commit à amender").into(),
-            ));
-        };
-        return Ok(head.amend(Some("HEAD"), None, None, None, Some(&message), Some(&tree))?);
+    if amend && parent.is_none() {
+        return Err(CommitError::Invalid(
+            i18n::tr("no commit to amend", "aucun commit à amender").into(),
+        ));
     }
-    if parent.as_ref().is_some_and(|p| p.tree_id() == tree.id())
-        || (parent.is_none() && tree.is_empty())
+    if !amend
+        && (parent.as_ref().is_some_and(|p| p.tree_id() == tree.id())
+            || (parent.is_none() && tree.is_empty()))
     {
-        return Err(RepoError::Git(
+        return Err(CommitError::Invalid(
             i18n::tr(
                 "nothing is staged: stage files first",
                 "rien n'est stagé\u{a0}: stagez des fichiers",
@@ -628,17 +671,31 @@ pub fn commit(workdir: &Path, message: &str, amend: bool) -> Result<Oid, RepoErr
             .into(),
         ));
     }
-    let sig = repo.signature().map_err(|_| {
-        RepoError::Git(
+    let mut args = vec!["commit", "--cleanup=verbatim", "-F", "-"];
+    if amend {
+        args.push("--amend");
+    }
+    let before = parent.map(|p| p.id());
+    let result = git_cmd::run(workdir, &args, Some(&format!("{message}\n")));
+    // Git's own wording is kept for anything else (hooks, signing).
+    if matches!(result, Err(git_cmd::Failure::Refused(_))) && repo.signature().is_err() {
+        return Err(CommitError::Invalid(
             i18n::tr(
                 "unknown identity: set user.name and user.email in Git",
-                "identité inconnue : définissez user.name et user.email dans git",
+                "identité inconnue\u{a0}: définissez user.name et user.email dans git",
             )
             .into(),
-        )
-    })?;
-    let parents: Vec<&git2::Commit<'_>> = parent.iter().collect();
-    Ok(repo.commit(Some("HEAD"), &sig, &sig, &message, &tree, &parents)?)
+        ));
+    }
+    result?;
+    // Read again: git moved HEAD.
+    let now = open(workdir)?.head()?.peel_to_commit()?.id();
+    if Some(now) == before {
+        return Err(CommitError::Refused(
+            i18n::tr("git created no commit", "git n'a créé aucun commit").into(),
+        ));
+    }
+    Ok(now)
 }
 
 #[cfg(test)]
@@ -738,6 +795,7 @@ mod tests {
     fn unstage_takes_paths_literally() {
         let dir = tmp("literal");
         let repo = Repository::init(&dir).expect("init");
+        git_cmd::isolate(&repo);
         let mut cfg = repo.config().expect("config");
         cfg.set_str("user.name", "T").expect("name");
         cfg.set_str("user.email", "t@t").expect("email");
@@ -815,6 +873,7 @@ mod tests {
     fn init(name: &str) -> std::path::PathBuf {
         let dir = tmp(name);
         let repo = Repository::init(&dir).expect("init");
+        git_cmd::isolate(&repo);
         let mut cfg = repo.config().expect("config");
         cfg.set_str("user.name", "T").expect("name");
         cfg.set_str("user.email", "t@t").expect("email");
@@ -868,6 +927,7 @@ mod tests {
     fn stage_and_unstage_some_lines() {
         let dir = tmp("lines");
         let repo = Repository::init(&dir).expect("init");
+        git_cmd::isolate(&repo);
         let mut cfg = repo.config().expect("config");
         cfg.set_str("user.name", "T").expect("name");
         cfg.set_str("user.email", "t@t").expect("email");
@@ -943,6 +1003,7 @@ mod tests {
     fn stage_commit_amend_cycle() {
         let dir = tmp("cycle");
         let repo = Repository::init(&dir).expect("init");
+        git_cmd::isolate(&repo);
         let mut cfg = repo.config().expect("config");
         cfg.set_str("user.name", "T").expect("name");
         cfg.set_str("user.email", "t@t").expect("email");
@@ -977,6 +1038,64 @@ mod tests {
         stage(&dir, &["a.txt".into()]).expect("stage deletion");
         let c = status(&dir).expect("status");
         assert_eq!(c.staged[0].kind, ChangeKind::Deleted);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn head(dir: &Path) -> Option<Oid> {
+        let repo = Repository::open(dir).expect("open");
+        repo.head().ok().and_then(|h| h.target())
+    }
+
+    #[test]
+    fn message_is_kept_verbatim() {
+        let dir = init("verbatim");
+        fs::write(dir.join("a.txt"), "1\n").expect("write");
+        stage(&dir, &["a.txt".into()]).expect("stage");
+        let repo = Repository::open(&dir).expect("open");
+        repo.config()
+            .expect("config")
+            .set_str("commit.cleanup", "strip")
+            .expect("cleanup");
+        commit(&dir, "feat: x\n\n#12 closes it", false).expect("commit");
+        let c = repo.head().expect("head").peel_to_commit().expect("commit");
+        assert_eq!(c.message().ok(), Some("feat: x\n\n#12 closes it\n"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn commit_runs_the_pre_commit_hook() {
+        let dir = init("hook-pre");
+        let repo = Repository::open(&dir).expect("open");
+        git_cmd::hook(&repo, "pre-commit", "touch marker");
+        fs::write(dir.join("a.txt"), "1\n").expect("write");
+        stage(&dir, &["a.txt".into()]).expect("stage");
+        commit(&dir, "first", false).expect("commit");
+        assert!(dir.join("marker").exists(), "pre-commit ran");
+        assert!(head(&dir).is_some());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failing_commit_msg_hook_refuses() {
+        let dir = init("hook-msg");
+        fs::write(dir.join("a.txt"), "1\n").expect("write");
+        stage(&dir, &["a.txt".into()]).expect("stage");
+        commit(&dir, "first", false).expect("commit");
+        let before = head(&dir);
+        let repo = Repository::open(&dir).expect("open");
+        git_cmd::hook(&repo, "commit-msg", "echo 'bad message' >&2; exit 1");
+        fs::write(dir.join("a.txt"), "2\n").expect("write");
+        stage(&dir, &["a.txt".into()]).expect("stage");
+        let err = commit(&dir, "second", false).expect_err("refused");
+        assert_eq!(err, CommitError::Refused("bad message".into()));
+        assert_eq!(head(&dir), before, "nothing committed");
+        let c = status(&dir).expect("status");
+        assert_eq!(c.staged.len(), 1, "staging kept");
+        let err = commit(&dir, "reworded", true).expect_err("amend refused too");
+        assert!(matches!(err, CommitError::Refused(_)));
+        assert_eq!(head(&dir), before);
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -16,6 +16,7 @@ use crate::changes::{Change, ChangeKind};
 use crate::commit_rules::{Level, Loaded, Violation};
 use crate::format;
 use crate::i18n;
+use crate::remote::RemoteOp;
 use crate::repo::RefKind;
 use crate::theme;
 use crate::ui::conflicts;
@@ -851,6 +852,16 @@ fn commit_form(app: &App) -> Element<'_, Message> {
             "Switching branches: wait for it to finish.",
             "Switch de branche en cours\u{a0}: attendez la fin.",
         )
+    } else if app.committing {
+        i18n::tr(
+            "git commit is running (hooks, signing)…",
+            "git commit en cours (hooks, signature)…",
+        )
+    } else if app.branch_busy || app.remote_busy == Some(RemoteOp::Pull) {
+        i18n::tr(
+            "An operation is already in progress…",
+            "Une opération est déjà en cours…",
+        )
     } else if app.commit_subject.trim().is_empty() {
         i18n::tr(
             "Enter a commit message to continue.",
@@ -982,7 +993,7 @@ fn commit_form(app: &App) -> Element<'_, Message> {
     col = col.push(
         checkbox(app.amend)
             .label(i18n::tr("Amend last commit", "Amender le dernier commit"))
-            .on_toggle(|_| Message::ToggleAmend)
+            .on_toggle_maybe((!app.committing).then_some(|_| Message::ToggleAmend))
             .size(14)
             .spacing(8)
             .text_size(12)
@@ -1006,7 +1017,9 @@ fn commit_form(app: &App) -> Element<'_, Message> {
             .color(theme::p().tag),
         );
     }
-    let label = if app.amend {
+    let label = if app.committing {
+        i18n::tr("Committing…", "Commit en cours…").to_string()
+    } else if app.amend {
         i18n::tr("Amend commit", "Amender le commit").to_string()
     } else {
         format!("Commit ({staged})")
