@@ -173,13 +173,13 @@ fn ref_item<'a>(
             app.switch_plan(index)
                 .filter(|p| !p.current)
                 .map(|p| match (p.target, i18n::is_fr()) {
-                    (SwitchTarget::Track { local, .. }, true) => {
+                    (SwitchTarget::Track { local, .. } | SwitchTarget::New { local, .. }, true) => {
                         format!(
                             "Clic\u{a0}: mettre en avant (Switch, Merge…) · \
                              double-clic\u{a0}: créer {local} et switcher dessus"
                         )
                     }
-                    (SwitchTarget::Track { local, .. }, false) => {
+                    (SwitchTarget::Track { local, .. } | SwitchTarget::New { local, .. }, false) => {
                         format!(
                             "Click: highlight (Switch, Merge…) · \
                              double-click: create {local} and switch to it"

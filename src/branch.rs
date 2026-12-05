@@ -1,4 +1,5 @@
-//! Local branches: delete one, restore it, switch to one. All write to the
+//! Local branches: create one, delete one, restore it, switch to one. All
+//! write to the
 //! repository, on explicit user action only; deleting asks for a
 //! confirmation first (see the UI). Deleting a branch on a remote goes
 //! through `remote.rs`.
@@ -11,6 +12,11 @@ use git2::{BranchType, ErrorCode, Oid, Repository, RepositoryState, StatusOption
 use crate::i18n;
 use crate::repo::{self, RepoError};
 use crate::worktree;
+
+mod name;
+
+#[allow(unused_imports)] // NameProblem: used by the popup, wired in the next commit
+pub(crate) use name::{NameProblem, name_problem};
 
 /// Upstream settings of a branch (`branch.<name>.remote` / `.merge`), kept
 /// as they were so that a restore puts them back exactly.
@@ -203,6 +209,22 @@ pub fn fast_forward(
     Ok(repo.graph_ahead_behind(new, old)?.0)
 }
 
+/// Creates the local branch `name` at `start` (the commit the user saw),
+/// without switching and without upstream. Refused, writing nothing, when
+/// the name is invalid or taken.
+pub fn create(workdir: &Path, name: &str, start: Oid) -> Result<(), RepoError> {
+    if name.is_empty() {
+        return Err(err(i18n::tr("empty branch name", "nom de branche vide")));
+    }
+    if let Some(p) = name_problem(name) {
+        return Err(err(p.message(name)));
+    }
+    let repo = repo::discover(workdir)?;
+    let commit = repo.find_commit(start)?;
+    repo.branch(name, &commit, false)?;
+    Ok(())
+}
+
 /// Branch to switch to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SwitchTarget {
@@ -211,6 +233,9 @@ pub enum SwitchTarget {
     /// A new local branch `local` created from (and tracking) the
     /// remote-tracking branch `remote_ref` ("origin/x").
     Track { local: String, remote_ref: String },
+    /// A new local branch `local`, with no upstream, created at `start`
+    /// (`None`: at HEAD, git given no start point).
+    New { local: String, start: Option<Oid> },
 }
 
 impl SwitchTarget {
@@ -218,7 +243,7 @@ impl SwitchTarget {
     pub fn local(&self) -> &str {
         match self {
             SwitchTarget::Local { name } => name,
-            SwitchTarget::Track { local, .. } => local,
+            SwitchTarget::Track { local, .. } | SwitchTarget::New { local, .. } => local,
         }
     }
 }
@@ -226,7 +251,7 @@ impl SwitchTarget {
 /// Outcome of a successful switch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Switched {
-    /// The local branch was created (`SwitchTarget::Track`).
+    /// The local branch was created (`SwitchTarget::Track` or `New`).
     pub created: bool,
     /// Changed or untracked files that came along.
     pub carried: usize,
@@ -264,6 +289,7 @@ pub fn switch(workdir: &Path, target: &SwitchTarget) -> Result<Switched, SwitchE
     let names_ok = match target {
         SwitchTarget::Local { name } => valid(name),
         SwitchTarget::Track { local, remote_ref } => valid(local) && valid(remote_ref),
+        SwitchTarget::New { local, .. } => valid(local) && name_problem(local).is_none(),
     };
     if !names_ok {
         return Err(SwitchError::Other(
@@ -297,6 +323,15 @@ pub fn switch(workdir: &Path, target: &SwitchTarget) -> Result<Switched, SwitchE
         }
         SwitchTarget::Track { local, remote_ref } => {
             cmd.args(["-c", local, "--track", remote_ref]);
+        }
+        // Never an upstream, whatever `branch.autoSetupMerge` says: Push
+        // would target the base's branch otherwise. Git creates the branch
+        // only once the checkout succeeds: a refusal writes nothing.
+        SwitchTarget::New { local, start } => {
+            cmd.args(["--no-track", "-c", local]);
+            if let Some(oid) = start {
+                cmd.arg(oid.to_string());
+            }
         }
     }
     cmd.env("GIT_TERMINAL_PROMPT", "0").env("LC_ALL", "C");
@@ -334,7 +369,10 @@ pub fn switch(workdir: &Path, target: &SwitchTarget) -> Result<Switched, SwitchE
     }
     let (behind, upstream) = behind_upstream(&repo, name);
     Ok(Switched {
-        created: matches!(target, SwitchTarget::Track { .. }),
+        created: matches!(
+            target,
+            SwitchTarget::Track { .. } | SwitchTarget::New { .. }
+        ),
         carried,
         behind,
         upstream,
@@ -617,6 +655,9 @@ mod tests {
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(&dir).expect("mkdir");
             ok(&dir, &["init", "-q", "-b", "main"]);
+            // The user's global hooks and signing stay out.
+            ok(&dir, &["config", "commit.gpgsign", "false"]);
+            ok(&dir, &["config", "core.hooksPath", ".git/hooks"]);
             fs::write(dir.join("f"), "1").expect("write");
             fs::write(dir.join("same.txt"), "s").expect("write");
             fs::write(dir.join(".gitignore"), "*.log\n").expect("write");
@@ -754,6 +795,99 @@ mod tests {
                 switch(&dir, &local("-f")),
                 Err(SwitchError::Other(_))
             ));
+            let _ = fs::remove_dir_all(&dir);
+        }
+
+        fn oid(dir: &Path, rev: &str) -> Oid {
+            let out = git(dir, &["rev-parse", rev]);
+            Oid::from_str(String::from_utf8_lossy(&out.stdout).trim()).expect("oid")
+        }
+
+        fn new(local: &str, start: Option<Oid>) -> SwitchTarget {
+            SwitchTarget::New {
+                local: local.to_string(),
+                start,
+            }
+        }
+
+        fn upstream(dir: &Path, name: &str) -> Option<String> {
+            let out = git(dir, &["config", &format!("branch.{name}.merge")]);
+            out.status
+                .success()
+                .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        }
+
+        #[test]
+        fn create_without_switching() {
+            let dir = setup("create");
+            let feat = oid(&dir, "feat");
+            create(&dir, "topic", feat).expect("create");
+            assert_eq!(oid(&dir, "topic"), feat);
+            assert_eq!(head(&dir), "main");
+            assert_eq!(upstream(&dir, "topic"), None);
+            // Taken or invalid: refused, nothing moves.
+            let main = oid(&dir, "main");
+            assert!(create(&dir, "feat", main).is_err());
+            assert_eq!(oid(&dir, "feat"), feat);
+            assert!(create(&dir, "fix?", main).is_err());
+            assert!(create(&dir, "", main).is_err());
+            let _ = fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn create_and_switch_from_head_carries_changes() {
+            let dir = setup("new-head");
+            fs::write(dir.join("f"), "mine").expect("write");
+            let s = switch(&dir, &new("dark-mode", None)).expect("switch");
+            assert!(s.created);
+            assert_eq!(s.carried, 1);
+            assert_eq!(head(&dir), "dark-mode");
+            assert_eq!(oid(&dir, "dark-mode"), oid(&dir, "main"));
+            assert_eq!(read(&dir, "f"), "mine");
+            let _ = fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn existing_name_is_refused() {
+            let dir = setup("new-exists");
+            let feat = oid(&dir, "feat");
+            let e = switch(&dir, &new("feat", None)).expect_err("taken");
+            assert!(matches!(e, SwitchError::Other(_)), "{e:?}");
+            assert_eq!(head(&dir), "main");
+            assert_eq!(oid(&dir, "feat"), feat);
+            let _ = fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn refused_switch_creates_nothing() {
+            let dir = setup("new-refused");
+            fs::write(dir.join("f"), "mine").expect("write");
+            let start = Some(oid(&dir, "feat"));
+            let e = switch(&dir, &new("n", start)).expect_err("refused");
+            assert_eq!(e, SwitchError::WouldOverwrite(vec!["f".to_string()]));
+            assert_eq!(head(&dir), "main");
+            assert!(
+                !git(&dir, &["rev-parse", "--verify", "-q", "n"])
+                    .status
+                    .success()
+            );
+            assert_eq!(read(&dir, "f"), "mine");
+            let _ = fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn no_upstream_from_a_remote_branch() {
+            let dir = setup("new-notrack");
+            ok(&dir, &["config", "branch.autoSetupMerge", "always"]);
+            ok(&dir, &["remote", "add", "origin", "/nowhere/origin.git"]);
+            ok(&dir, &["update-ref", "refs/remotes/origin/x", "feat"]);
+            let start = oid(&dir, "origin/x");
+            let s = switch(&dir, &new("y", Some(start))).expect("switch");
+            assert!(s.created);
+            assert_eq!(s.upstream, None);
+            assert_eq!(head(&dir), "y");
+            assert_eq!(oid(&dir, "y"), start);
+            assert_eq!(upstream(&dir, "y"), None);
             let _ = fs::remove_dir_all(&dir);
         }
 

@@ -1152,10 +1152,10 @@ fn branch_actions<'a>(
             }
         }
         // From a remote branch: the local branch it lands on.
-        (SwitchTarget::Local { name }, true) => {
+        (SwitchTarget::Local { name } | SwitchTarget::New { local: name, .. }, true) => {
             format!("Switch vers «\u{a0}{name}\u{a0}» (double-clic sur la branche)")
         }
-        (SwitchTarget::Local { name }, false) => {
+        (SwitchTarget::Local { name } | SwitchTarget::New { local: name, .. }, false) => {
             format!("Switch to \u{201c}{name}\u{201d} (double-click the branch)")
         }
     });
