@@ -176,8 +176,9 @@ impl<Message> canvas::Program<Message> for Icon {
                 frame.stroke(&head, stroke(c, 2.0));
             }
             Icon::Search(c) => {
-                frame.stroke(&Path::circle(p(10.5, 10.5), 6.5 * s), stroke(c, 2.0));
-                frame.stroke(&Path::line(p(15.5, 15.5), p(20.0, 20.0)), stroke(c, 2.0));
+                // Handle from the circle edge (11 + 6.5 / √2) to the corner.
+                frame.stroke(&Path::circle(p(11.0, 11.0), 6.5 * s), stroke(c, 2.0));
+                frame.stroke(&Path::line(p(15.6, 15.6), p(20.5, 20.5)), stroke(c, 2.0));
             }
             Icon::Chevron => {
                 let v = Path::new(|b| {

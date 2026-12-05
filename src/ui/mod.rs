@@ -784,38 +784,35 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
             merge_hint,
         ));
 
-        // A toggle: shown pressed while the search bar is open; icon only
-        // in tier S, like the gear, so that « Merge… » keeps its label.
+        // A toggle: shown pressed while the search bar is open; label only
+        // in tier L, icon only below (like the gear), so that « Merge… »
+        // keeps its label and the identity its minimum at 1180 px.
         let open = app.search.open && !other_screen;
         let search_word = i18n::tr("Search", "Rechercher");
-        let search_button = if tier == Tier::S {
+        let search_button = if tier == Tier::L {
+            width += 14.0 + 8.0 + button_w(search_word) + 8.0 + label_w("Ctrl+F", 11.0);
+            button(
+                row![
+                    icon(Icon::Search(theme::p().text_2), 14.0),
+                    text(search_word).wrapping(Wrapping::None),
+                    text("Ctrl+F")
+                        .size(11)
+                        .font(theme::MONO)
+                        .color(theme::p().text_muted)
+                        .wrapping(Wrapping::None)
+                ]
+                .spacing(8)
+                .height(Fill)
+                .align_y(Alignment::Center),
+            )
+            .height(theme::CONTROL_M)
+            .padding(Padding::from([0.0, 12.0]))
+        } else {
             width += theme::CONTROL_M;
             button(container(icon(Icon::Search(theme::p().text_2), 16.0)).center(Fill))
                 .width(theme::CONTROL_M)
                 .height(theme::CONTROL_M)
                 .padding(0)
-        } else {
-            let mut search = row![
-                icon(Icon::Search(theme::p().text_2), 14.0),
-                text(search_word).wrapping(Wrapping::None)
-            ]
-            .spacing(8)
-            .height(Fill)
-            .align_y(Alignment::Center);
-            width += 14.0 + 8.0 + button_w(search_word);
-            if tier == Tier::L {
-                search = search.push(
-                    text("Ctrl+F")
-                        .size(11)
-                        .font(theme::MONO)
-                        .color(theme::p().text_muted)
-                        .wrapping(Wrapping::None),
-                );
-                width += 8.0 + label_w("Ctrl+F", 11.0);
-            }
-            button(search)
-                .height(theme::CONTROL_M)
-                .padding(Padding::from([0.0, 12.0]))
         };
         count += 1;
         actions = actions.push(tip(
@@ -1950,10 +1947,22 @@ pub(crate) fn back_bar_to<'a>(title: &'a str, back: Element<'a, Message>) -> Ele
 mod tests {
     use super::*;
 
-    /// Top bar actions at the narrowest window (French, tier S, repository
-    /// open), as `top_actions` counts them, gear included.
-    fn narrow_room() -> f32 {
+    /// Room left for the identity at `window` px (French, repository open,
+    /// Push reading « Publish », widest badge), as `top_actions` counts the
+    /// actions (9 items, gear included, 8 gaps).
+    fn room_at(window: f32) -> f32 {
+        let tier = Tier::of(window);
         let button_w = |l: &str| label_w(l, 13.0) + 24.0;
+        let search = if tier == Tier::L {
+            14.0 + 8.0 + button_w("Rechercher") + 8.0 + label_w("Ctrl+F", 11.0)
+        } else {
+            theme::CONTROL_M
+        };
+        let pr = if tier == Tier::S {
+            "PR"
+        } else {
+            "Pull request"
+        };
         let actions = 14.0
             + 8.0
             + button_w("Modifications")
@@ -1963,25 +1972,40 @@ mod tests {
             + 14.0
             + 8.0
             + button_w("Merge…")
-            + theme::CONTROL_M
+            + search
             + BAR_SEPARATOR_W
             + button_w("Fetch…")
             + button_w("Pull…")
             + button_w("Publish")
             + 1.0
-            + button_w("PR")
+            + button_w(pr)
             + theme::CONTROL_M
-            + 8.0 * 7.0;
-        1060.0 - 2.0 * theme::PAD_X - theme::CONTROL_M - 18.0 - 3.0 * 12.0 - actions
+            + 8.0 * 8.0;
+        window - 2.0 * theme::PAD_X - theme::CONTROL_M - 18.0 - 3.0 * 12.0 - actions
+    }
+
+    /// Long names keep at least 8 characters each at `window` px.
+    fn assert_identity_fits(window: f32) {
+        let room = room_at(window);
+        let (b, n) = identity_caps(Tier::of(window).caps(), (40, 40), room);
+        assert!(b >= 8 && n >= 8, "{window} px: {b}/{n} chars");
+        let used = theme::mono_width(b, 13.0) + theme::mono_width(n, 14.0) + IDENTITY_FIXED_W;
+        assert!(used <= room, "{window} px: {used} > {room}");
     }
 
     #[test]
     fn identity_fits_at_narrowest_window() {
-        let room = narrow_room();
-        let (b, n) = identity_caps(Tier::S.caps(), (40, 40), room);
-        assert!(b >= 8 && n >= 8);
-        let used = theme::mono_width(b, 13.0) + theme::mono_width(n, 14.0) + IDENTITY_FIXED_W;
-        assert!(used <= room, "{used} > {room}");
+        assert_identity_fits(1060.0);
+    }
+
+    #[test]
+    fn identity_fits_at_tier_m() {
+        assert_identity_fits(1180.0);
+    }
+
+    #[test]
+    fn identity_fits_at_tier_l() {
+        assert_identity_fits(1360.0);
     }
 
     #[test]
