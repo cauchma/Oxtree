@@ -27,11 +27,17 @@ use crate::theme;
 use crate::ui;
 use crate::worktree::{self, WorktreeInfo};
 
+mod branch_list;
 mod branch_popup;
 mod branches;
 mod editor;
 mod merge_bar;
 mod switch;
+#[allow(unused_imports)] // Wired in the next commit (the list view).
+pub(crate) use branch_list::{
+    Active, BranchList, EnterAction, HEADER_H, LIST_ID as BRANCH_LIST_ID, ROW_H, Section,
+    footer_text,
+};
 pub(crate) use branch_popup::{
     Base, BranchPopup, MsgLevel, NAME_ID, NameCheck, NewBranch, NewFrom, POPUP_TOP, POPUP_W,
     PopupMode, PopupMsg, check_message,
@@ -1251,7 +1257,13 @@ impl App {
                     Key::Named(Named::Escape) => Some(Message::Escape),
                     Key::Character("f") if modifiers.command() => Some(Message::OpenSearch),
                     Key::Character("o") if modifiers.command() => Some(Message::OpenProjects),
-                    Key::Character("b") if modifiers.command() => Some(Message::ToggleSidebar),
+                    // Before Ctrl+B; with Shift, the key may come as "B".
+                    Key::Character("b" | "B") if modifiers.command() && modifiers.shift() => {
+                        Some(Message::BranchPopup(PopupMsg::Toggle))
+                    }
+                    Key::Character("b") if modifiers.command() && !modifiers.shift() => {
+                        Some(Message::ToggleSidebar)
+                    }
                     Key::Character("h") if modifiers.command() => Some(Message::ToggleOnlyCurrent),
                     Key::Character("r") if modifiers.command() => Some(Message::Reload),
                     // With Shift, the key may come as "G" (VS Code's shortcut).
@@ -1749,7 +1761,7 @@ impl App {
                 return Task::none();
             }
             if shortcut {
-                self.branch_popup = None;
+                self.close_branch_popup();
             }
         }
         // A divider that disappears under the cursor never gets its "exit".
@@ -1834,6 +1846,7 @@ impl App {
                             })
                         });
                         self.refresh_new_branch_lost();
+                        self.refresh_list();
                         // The status read started with the history (open,
                         // switch, F5) is still running: no second one.
                         let count = if self.changes_read.is_running() {
@@ -3490,7 +3503,15 @@ impl App {
                 }
             }
             Message::SwitchBranch(i) => Task::batch([self.ask_switch(i), self.reveal_question()]),
-            Message::ConfirmSwitch => self.confirm_switch(),
+            Message::ConfirmSwitch => {
+                let popup = self.popup_question();
+                let task = self.confirm_switch();
+                // Confirmed in the selector: it closes, the notice follows.
+                if popup && self.branch_confirm.as_ref().is_some_and(|c| c.running) {
+                    self.branch_popup = None;
+                }
+                task
+            }
             Message::BranchSwitched(asked, name, prev, result) => {
                 if self
                     .merge_bar
@@ -3525,6 +3546,10 @@ impl App {
             }
             Message::CancelDeleteBranch => {
                 self.cancel_delete_branch();
+                // Cancelled in the selector: back to its field.
+                if self.branch_popup.is_some() {
+                    return iced::widget::operation::focus(iced::widget::Id::new(NAME_ID));
+                }
                 Task::none()
             }
             Message::ConfirmDeleteBranch => self.confirm_delete_branch(),

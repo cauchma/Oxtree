@@ -1,6 +1,6 @@
-//! The branch popup, under the branch button of the top bar: a form that
-//! creates a branch (T-020). T-021 adds a list mode (the selector) to it.
-//! One name check, `check_name`, serves both.
+//! The branch popup, under the branch button of the top bar: the selector
+//! (list mode, T-021, see `branch_list`) and the form that creates a branch
+//! (T-020). One name check, `check_name`, serves both.
 
 use std::path::PathBuf;
 
@@ -14,7 +14,7 @@ use crate::graph;
 use crate::i18n;
 use crate::repo::{HeadState, RefInfo, RefKind};
 
-/// The name field of the popup (focused when it opens).
+/// The field of the popup, the name or the filter (focused when it opens).
 pub const NAME_ID: &str = "branch-popup-name";
 
 /// Popup width, and its top: under the 48 px top bar, 4 px lower.
@@ -26,9 +26,10 @@ pub struct BranchPopup {
     pub mode: PopupMode,
 }
 
-/// What the popup shows (T-021 adds the list).
+/// What the popup shows.
 #[derive(Debug, Clone)]
 pub enum PopupMode {
+    List(super::branch_list::BranchList),
     Form(NewBranch),
 }
 
@@ -79,8 +80,9 @@ pub struct NewBranch {
     pub submitted: bool,
     /// Git refused: the message, and whether "View changes" helps.
     pub error: Option<(String, bool)>,
-    /// Opened from the list (T-021): ‹ and Esc go back to it.
-    pub from_list: bool,
+    /// Opened from the list (T-021): ‹ and Esc go back to it, with this
+    /// filter.
+    pub from_list: Option<String>,
     /// Commits of a detached HEAD a create-and-switch would leave on no
     /// branch (kept up to date outside `view`).
     pub lost: usize,
@@ -104,7 +106,20 @@ pub enum PopupMsg {
     /// that branch from a detached HEAD.
     OpenNewThen(String),
     Close,
+    /// Ctrl+Shift+B and the branch button: the selector opens or closes.
+    Toggle,
+    /// The field: the name (form) or the filter (list).
     Name(String),
+    /// Click on a branch row of the list.
+    Pick(usize),
+    /// Click on the create row of the list.
+    PickCreate,
+    /// "Options…" of the create row (Shift+Enter): the form, prefilled.
+    Options,
+    /// ‹ of the form: back to the list.
+    Back,
+    /// The list scrolled: its offset and height.
+    Scrolled(f32, f32),
     Switch(bool),
     /// Enter in the field.
     Submit,
@@ -408,16 +423,16 @@ impl App {
             Some(BranchPopup {
                 mode: PopupMode::Form(f),
             }) => Some(f),
-            None => None,
+            _ => None,
         }
     }
 
-    fn new_branch_mut(&mut self) -> Option<&mut NewBranch> {
+    pub(super) fn new_branch_mut(&mut self) -> Option<&mut NewBranch> {
         match &mut self.branch_popup {
             Some(BranchPopup {
                 mode: PopupMode::Form(f),
             }) => Some(f),
-            None => None,
+            _ => None,
         }
     }
 
@@ -475,7 +490,7 @@ impl App {
     }
 
     /// Opens the form, the base read now.
-    fn open_new_branch(&mut self, from: NewFrom) -> Task<Message> {
+    pub(super) fn open_new_branch(&mut self, from: NewFrom) -> Task<Message> {
         // The Conflicts screen has no branch button to anchor to.
         if (self.conflicts_open && self.merge.is_some())
             || (self.pr_open && self.remote_busy.is_some())
@@ -548,7 +563,7 @@ impl App {
                 running: false,
                 submitted: false,
                 error: None,
-                from_list: false,
+                from_list: None,
             }),
         });
         // From a screen over the graph: back to it (Changes stays: the
@@ -571,6 +586,10 @@ impl App {
                 task
             }
             PopupMsg::OpenNewThen(then) => {
+                // Asked from the selector: the form replaces the question.
+                if self.popup_question() {
+                    self.branch_confirm = None;
+                }
                 let task = self.open_new_branch(NewFrom::Head);
                 if let Some(f) = self.new_branch_mut() {
                     f.then_switch = Some(then);
@@ -578,7 +597,17 @@ impl App {
                 task
             }
             PopupMsg::Close => {
-                self.branch_popup = None;
+                self.close_branch_popup();
+                Task::none()
+            }
+            PopupMsg::Toggle => self.toggle_branch_list(),
+            PopupMsg::Name(text) if self.branch_list().is_some() => self.list_filter(&text),
+            PopupMsg::Pick(i) => self.list_pick(i),
+            PopupMsg::PickCreate => self.list_pick_create(),
+            PopupMsg::Options => self.list_options(),
+            PopupMsg::Back => self.branch_popup_escape(),
+            PopupMsg::Scrolled(offset, height) => {
+                self.list_scrolled(offset, height);
                 Task::none()
             }
             PopupMsg::Name(text) => {
@@ -598,13 +627,14 @@ impl App {
                 self.refresh_new_branch_lost();
                 operation::focus(Id::new(NAME_ID))
             }
+            PopupMsg::Submit if self.branch_list().is_some() => self.list_submit(self.shift),
             PopupMsg::Submit => self.submit_new_branch(true),
             PopupMsg::Confirm => self.submit_new_branch(false),
             PopupMsg::Created(asked, name, oid, result) => {
                 self.branch_created(&asked, &name, oid, result)
             }
             PopupMsg::SwitchTo(index) => {
-                self.branch_popup = None;
+                self.close_branch_popup();
                 Task::batch([self.ask_switch(index), self.reveal_question()])
             }
             PopupMsg::ViewChanges => {
@@ -622,15 +652,30 @@ impl App {
     /// never reaches the graph.
     pub(super) fn branch_popup_key(&mut self, key: &iced::keyboard::Key) -> Task<Message> {
         use iced::keyboard::{Key, key::Named};
+        if self.branch_list().is_some() {
+            return self.list_key(key);
+        }
         match key {
             Key::Named(Named::Enter) => self.submit_new_branch(true),
             _ => Task::none(),
         }
     }
 
-    /// Esc with the popup open: back to the list (T-021) or closed.
+    /// Esc with the popup open: the question of the list is cancelled, the
+    /// form opened from the list goes back to it (its filter kept), else
+    /// the popup closes. The field is focused again when the popup stays.
     pub(super) fn branch_popup_escape(&mut self) -> Task<Message> {
-        self.branch_popup = None;
+        if let Some(task) = self.list_escape() {
+            return task;
+        }
+        if let Some(filter) = self
+            .new_branch()
+            .filter(|f| !f.running)
+            .and_then(|f| f.from_list.clone())
+        {
+            return self.open_branch_list(filter);
+        }
+        self.close_branch_popup();
         Task::none()
     }
 

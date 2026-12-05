@@ -39,6 +39,7 @@ pub(super) fn layer(app: &App) -> Option<Element<'_, Message>> {
     let width = crate::app::POPUP_W.min(app.window.width - 40.0).max(200.0);
     let content = match &app.branch_popup.as_ref()?.mode {
         PopupMode::Form(f) => form(app, f),
+        PopupMode::List(_) => return None,
     };
     let frame = container(content)
         .width(width)

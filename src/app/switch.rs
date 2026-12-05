@@ -360,6 +360,12 @@ impl App {
     /// Switch to the branch of the ref at `index`: at once on a clean
     /// working tree, after a question otherwise.
     pub(super) fn ask_switch(&mut self, index: usize) -> Task<Message> {
+        self.ask_switch_in(index, false)
+    }
+
+    /// `ask_switch`; `popup`: asked from the branch selector, the question
+    /// shows under its row there (the sidebar is left as it is).
+    pub(super) fn ask_switch_in(&mut self, index: usize, popup: bool) -> Task<Message> {
         let Some(plan) = self.switch_plan(index) else {
             return Task::none();
         };
@@ -442,7 +448,11 @@ impl App {
                 carried,
             }),
             running: false,
+            popup,
         });
+        if popup {
+            return Task::none();
+        }
         // Never a question out of sight ("Back to" with the sidebar hidden
         // or the row filtered out): its row is shown.
         // One step at a time, the least intrusive first: "On origin only"

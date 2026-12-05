@@ -193,7 +193,7 @@ fn ref_item<'a>(
     let asked = app
         .branch_confirm
         .as_ref()
-        .is_some_and(|c| c.ref_index == index);
+        .is_some_and(|c| c.ref_index == index && !c.popup);
     let show_delete =
         r.kind != RefKind::Tag && (app.ref_row_hover == Some(index) || selected || asked);
     // Its room: the icon and the row gap, minus the 4 px of right padding
@@ -364,7 +364,7 @@ fn banner_button<'a>(
 /// Question shown under the row of a branch about to be deleted: what goes,
 /// what stays, then Cancel and the (danger) action on a line of their own
 /// (stacked when the sidebar is too narrow for both). `width`: the sidebar's.
-fn confirm_banner<'a>(app: &App, c: &BranchConfirm, width: f32) -> Element<'a, Message> {
+pub(crate) fn confirm_banner<'a>(app: &App, c: &BranchConfirm, width: f32) -> Element<'a, Message> {
     let fr = i18n::is_fr();
     let nb = '\u{a0}';
     let (title, details, action) = match &c.target {
@@ -797,7 +797,11 @@ pub fn panel<'a>(app: &'a App, loaded: &'a Loaded, width: f32) -> Element<'a, Me
         let mut col = column![section_header(title, items.len(), plus)];
         for (i, r) in items {
             col = col.push(ref_item(app, loaded, i, r, width));
-            if let Some(c) = app.branch_confirm.as_ref().filter(|c| c.ref_index == i) {
+            if let Some(c) = app
+                .branch_confirm
+                .as_ref()
+                .filter(|c| c.ref_index == i && !c.popup)
+            {
                 col = col.push(confirm_banner(app, c, width));
             }
         }
@@ -858,7 +862,7 @@ pub fn panel<'a>(app: &'a App, loaded: &'a Loaded, width: f32) -> Element<'a, Me
 }
 
 /// "ORIGIN" when every remote branch comes from origin, else "REMOTES".
-fn remote_title(loaded: &Loaded) -> String {
+pub(crate) fn remote_title(loaded: &Loaded) -> String {
     let mut remotes = loaded
         .data
         .refs

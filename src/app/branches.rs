@@ -32,6 +32,8 @@ pub struct BranchConfirm {
     pub target: BranchTarget,
     /// Confirmed: the deletion runs (the question stays until its result).
     pub running: bool,
+    /// Asked from the branch selector: shown in the popup, not the sidebar.
+    pub popup: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -190,6 +192,7 @@ impl App {
             lost,
             target,
             running: false,
+            popup: false,
         });
     }
 

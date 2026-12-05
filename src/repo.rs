@@ -135,6 +135,9 @@ pub struct RepoData {
     pub head: HeadState,
     /// Commit index -> indices into `refs`.
     pub refs_by_commit: HashMap<usize, Vec<usize>>,
+    /// Branches checked out before, latest first (HEAD's reflog), for the
+    /// branch selector's RECENT section.
+    pub recent: Vec<String>,
 }
 
 /// Lossy conversion for paths and names that may not be UTF-8.
@@ -376,6 +379,17 @@ pub fn load(path: &Path) -> Result<RepoData, RepoError> {
         refs_by_commit.entry(r.target).or_default().push(i);
     }
 
+    // A missing reflog (new repository, `core.logAllRefUpdates` off): none.
+    let recent = repo
+        .reflog("HEAD")
+        .map(|log| {
+            recent_branches(
+                log.iter()
+                    .filter_map(|e| e.message().ok().flatten().map(str::to_string)),
+            )
+        })
+        .unwrap_or_default();
+
     Ok(RepoData {
         workdir,
         display_path,
@@ -384,7 +398,29 @@ pub fn load(path: &Path) -> Result<RepoData, RepoError> {
         stashes,
         head,
         refs_by_commit,
+        recent,
     })
+}
+
+/// Branches left by the checkouts of a reflog (newest entry first:
+/// "checkout: moving from A to B" gives A), without repeats, at most 10.
+pub(crate) fn recent_branches(messages: impl Iterator<Item = String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for m in messages {
+        let Some(rest) = m.strip_prefix("checkout: moving from ") else {
+            continue;
+        };
+        let Some((from, _)) = rest.rsplit_once(" to ") else {
+            continue;
+        };
+        if !from.is_empty() && !out.iter().any(|o| o == from) {
+            out.push(from.to_string());
+            if out.len() == 10 {
+                break;
+            }
+        }
+    }
+    out
 }
 
 fn unborn_branch_name(repo: &Repository) -> String {
@@ -829,6 +865,28 @@ mod tests {
         let touching = commits_touching(&t.dir, &[a, b, c], "dir/").expect("touching");
         assert_eq!(touching.len(), 1);
         assert!(touching.contains(&b));
+    }
+
+    #[test]
+    fn recent_branches_from_the_reflog() {
+        let mut t = TempRepo::new("reflog");
+        let a = t.commit(Some("refs/heads/main"), "a", &[], &[("a", "a")]);
+        let sig = git2::Signature::new("T", "t@example.com", &git2::Time::new(1, 0)).expect("sig");
+        let mut log = t.repo.reflog("HEAD").expect("reflog");
+        for m in [
+            "checkout: moving from main to feat",
+            "commit: x",
+            "checkout: moving from feat to main",
+            "checkout: moving from main to fix/login",
+            "checkout: moving from fix/login to 0123456789abcdef0123456789abcdef01234567",
+        ] {
+            log.append(a, &sig, Some(m)).expect("append");
+        }
+        log.write().expect("write");
+        let data = load(&t.dir).expect("load");
+        // Newest first, once each (a detached HEAD is dropped later, as no
+        // local branch has its name).
+        assert_eq!(data.recent, ["fix/login", "main", "feat"]);
     }
 
     #[test]
