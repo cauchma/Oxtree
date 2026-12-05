@@ -310,6 +310,12 @@ pub fn switch(workdir: &Path, target: &SwitchTarget) -> Result<Switched, SwitchE
         }
     }
     let carried = changed_files(&repo).map_err(other)?;
+    let head_name = |repo: &Repository| {
+        repo.head()
+            .ok()
+            .and_then(|h| h.shorthand().ok().map(str::to_string))
+    };
+    let before = head_name(&repo);
     let mut cmd = Command::new("git");
     cmd.arg("-C")
         .arg(workdir)
@@ -356,11 +362,9 @@ pub fn switch(workdir: &Path, target: &SwitchTarget) -> Result<Switched, SwitchE
         let error = parse_switch_error(text.trim());
         // Failed after HEAD moved (a post-checkout hook, say): switched,
         // with git's message.
-        let moved = repo
-            .head()
-            .ok()
-            .and_then(|h| h.shorthand().ok().map(str::to_string))
-            .is_some_and(|h| h == name);
+        // Not when it was already there (creating the current branch's
+        // name fails without moving anything).
+        let moved = head_name(&repo).as_deref() == Some(name) && before.as_deref() != Some(name);
         match error {
             SwitchError::Other(text) if moved => warning = Some(text),
             e => return Err(e),
@@ -886,6 +890,21 @@ mod tests {
             assert_eq!(s.upstream, None);
             assert_eq!(head(&dir), "y");
             assert_eq!(oid(&dir, "y"), start);
+            assert_eq!(upstream(&dir, "y"), None);
+            let _ = fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn no_upstream_from_head_despite_inherit() {
+            let dir = setup("new-inherit");
+            ok(&dir, &["remote", "add", "origin", "/nowhere/origin.git"]);
+            ok(&dir, &["update-ref", "refs/remotes/origin/main", "main"]);
+            ok(&dir, &["config", "branch.main.remote", "origin"]);
+            ok(&dir, &["config", "branch.main.merge", "refs/heads/main"]);
+            ok(&dir, &["config", "branch.autoSetupMerge", "inherit"]);
+            let s = switch(&dir, &new("y", None)).expect("switch");
+            assert_eq!(head(&dir), "y");
+            assert_eq!(s.upstream, None);
             assert_eq!(upstream(&dir, "y"), None);
             let _ = fs::remove_dir_all(&dir);
         }
