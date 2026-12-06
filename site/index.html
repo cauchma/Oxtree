@@ -5,18 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="dark">
   <title>Oxtree — Native Rust Git Client with History Graph</title>
-  <meta name="description" content="Native Linux &amp; Windows Git desktop client built in Rust with iced and git2. Loads 50k commits in ~0.7s, zero Electron, read-only by default, hunk/line staging, and 19 built-in themes.">
+  <meta name="description" content="Native Linux &amp; Windows Git desktop client built in Rust with iced and git2. Loads 50k commits in ~0.7s, zero Electron, read-only by default, full branch &amp; merge workflow, partial staging, commit rules, and 19 built-in themes.">
 
   <!-- Open Graph / Twitter Card -->
   <link rel="canonical" href="https://oxtree.org/">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Oxtree — Native Rust Git Client with History Graph">
-  <meta property="og:description" content="Native Rust Git client for Linux and Windows. ~0.7s for 50k commits, zero Electron, read-only by default, partial staging, and 19 built-in themes.">
+  <meta property="og:description" content="Native Rust Git client for Linux and Windows. ~0.7s for 50k commits, zero Electron, read-only by default, branch &amp; merge preview, partial staging, commit rules, and 19 built-in themes.">
   <meta property="og:image" content="https://oxtree.org/assets/screenshots/graph-main.png">
   <meta property="og:url" content="https://oxtree.org/">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Oxtree — Native Rust Git Client">
-  <meta name="twitter:description" content="Native Rust Git client with history graph, partial staging, worktrees, and 19 built-in themes.">
+  <meta name="twitter:description" content="Native Rust Git client with history graph, branch &amp; merge preview, partial staging, commit rules, worktrees, and 19 built-in themes.">
   <meta name="twitter:image" content="https://oxtree.org/assets/screenshots/graph-main.png">
 
   <link rel="icon" type="image/svg+xml" href="assets/logo.svg">
@@ -102,11 +102,11 @@
         <div class="hero-copy">
           <p class="hero-eyebrow">
             <span class="hero-eyebrow-dot" aria-hidden="true"></span>
-            <span data-i18n="hero.eyebrow">Free &amp; Open Source (GPLv3) · Native Rust · Zero Electron</span>
+            <span data-i18n="hero.eyebrow">v0.2.0 · Free &amp; Open Source (GPLv3) · Native Rust · Zero Electron</span>
           </p>
           <h1 class="hero-title" data-i18n="hero.title">Your Git history, at native speed.</h1>
           <p class="hero-subtitle" data-i18n="hero.subtitle">
-            Oxtree is a lightweight desktop Git client built in Rust with iced and git2. Opens 50,000 commits in ~0.7s, stays read-only until you click, and gives you surgical staging and clear diffs.
+            Oxtree is a lightweight desktop Git client built in Rust with iced and git2. Opens 50,000 commits in ~0.7s, stays read-only until you click, and gives you branch &amp; merge previews, surgical staging, and clear diffs.
           </p>
 
           <div class="hero-actions">
@@ -203,43 +203,79 @@
             </div>
             <h3 data-i18n="features.safe.title">Safe &amp; read-only by default</h3>
             <p data-i18n="features.safe.desc">
-              Reading history never touches your working tree or network. Fetch, pull (--ff-only), push, commit, and pull requests run strictly on explicit click using your existing Git credentials and SSH keys.
+              Reading history never touches your working tree or network. Fetch, pull (--ff-only), push, commit (with native Git hooks &amp; GPG signing), and pull requests run strictly on explicit click.
             </p>
           </article>
 
           <article class="feature-card">
             <div class="feature-icon feature-icon--blue" aria-hidden="true">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
+                <circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M6 8.5v7M18 8.5c0 4.5-6 4-12 6.5"/>
               </svg>
             </div>
-            <h3 data-i18n="features.staging.title">Surgical partial staging</h3>
-            <p data-i18n="features.staging.desc">
-              Browse changed files as a flat list or folder tree. Stage or unstage whole files, folders, individual hunks, or cherry-picked lines without ever modifying files on disk. Amend included.
+            <h3 data-i18n="features.branches.title">Branches &amp; read-only merge preview</h3>
+            <p data-i18n="features.branches.desc">
+              Switch, create, or delete local and remote branches (with confirmation and local restore). Jump fast with the keyboard branch selector (Ctrl+Shift+B) and preview merges in memory before writing (Ctrl+Shift+M).
             </p>
           </article>
 
           <article class="feature-card">
             <div class="feature-icon feature-icon--purple" aria-hidden="true">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16M7 9h2M7 13h2M15 9h2M15 13h2"/>
+                <path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
               </svg>
             </div>
-            <h3 data-i18n="features.diffs.title">Unified, side-by-side &amp; 3-way conflicts</h3>
-            <p data-i18n="features.diffs.desc">
-              Switch instantly between unified and side-by-side diffs with a live minimap. Resolve merge conflicts in focused blocks or a dedicated three-column view with leftover-marker checks.
+            <h3 data-i18n="features.staging.title">Surgical staging &amp; WIP row</h3>
+            <p data-i18n="features.staging.desc">
+              Inspect uncommitted changes directly at the top of the graph with inline file diffs. Stage whole files, folders, hunks, or cherry-picked lines without touching disk — commit form above files, amend included.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon feature-icon--gold" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M9 15l2 2 4-4"/>
+              </svg>
+            </div>
+            <h3 data-i18n="features.rules.title">Team commit message rules</h3>
+            <p data-i18n="features.rules.desc">
+              Standardize messages with a versioned .oxtree/commit-rules file: Conventional Commits, Tab type completion, ticket refs pre-filled from branch names, and a built-in rules editor that preserves comments.
             </p>
           </article>
 
           <article class="feature-card">
             <div class="feature-icon feature-icon--pink" aria-hidden="true">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M6 8.5v7M18 8.5c0 4.5-6 4-12 6.5"/>
+                <rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16M7 9h2M7 13h2M15 9h2M15 13h2"/>
               </svg>
             </div>
-            <h3 data-i18n="features.worktrees.title">Worktrees &amp; multi-project switcher</h3>
+            <h3 data-i18n="features.diffs.title">Diffs, 3-way conflicts &amp; editor</h3>
+            <p data-i18n="features.diffs.desc">
+              Switch instantly between unified and side-by-side diffs with a live minimap. Resolve merge conflicts by blocks or in three columns, and open any file in your code editor directly at the target line or conflict marker.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon feature-icon--blue" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/><path d="M12 11v6M9 14h6"/>
+              </svg>
+            </div>
+            <h3 data-i18n="features.worktrees.title">Worktrees, projects &amp; git init</h3>
             <p data-i18n="features.worktrees.desc">
-              Switch between recent repositories with Ctrl+O. List, open, create, and safely delete linked Git worktrees (with automatic dirty-tree protection) right from the Projects screen.
+              Switch between recent repositories with Ctrl+O, list, create, and safely delete linked Git worktrees (with automatic dirty-tree protection), or initialize a non-Git folder with one-click git init.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon feature-icon--green" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/>
+              </svg>
+            </div>
+            <h3 data-i18n="features.keyboard.title">Keyboard-first ergonomics</h3>
+            <p data-i18n="features.keyboard.desc">
+              ↑ / ↓ arrows follow whichever list you clicked — commits, branches, changed files, or themes — while dedicated shortcuts keep search, branch switching, merging, staging, and settings at your fingertips.
             </p>
           </article>
 
@@ -249,9 +285,9 @@
                 <circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18 2.5 2.5 0 0 0 2.5-2.5c0-.6-.2-1.1-.6-1.5-.4-.4-.6-.9-.6-1.5A2.5 2.5 0 0 1 15.8 13H18a3 3 0 0 0 3-3 7 7 0 0 0-9-7Z"/>
               </svg>
             </div>
-            <h3 data-i18n="features.themes.title">19 built-in themes</h3>
+            <h3 data-i18n="features.themes.title">19 built-in themes &amp; Settings</h3>
             <p data-i18n="features.themes.desc">
-              Four curated groups — Classics, High contrast, Soft, and Originals — with live menu previews. Window geometry, panel widths, and view preferences persist automatically across sessions.
+              Four families — Classics, High contrast, Soft, and Originals — with a compact live-preview menu in the status bar (↑ / ↓, Enter, Esc) and a dedicated Settings screen (Ctrl+,) that persists your layout.
             </p>
           </article>
         </div>
@@ -293,7 +329,7 @@
                 </div>
                 <div class="showcase-caption-bar">
                   <figcaption class="showcase-caption" data-i18n="views.caption.graph">
-                    Clear multi-lane DAG graph with cubic bezier routing, current branch badge, ahead/behind status, tags, and instant virtualized scrolling.
+                    Multi-lane DAG graph with cubic bezier routing, an Uncommitted changes row at the top with live diff preview, branch selector, Merge… button, Changes count badge, and instant virtualized scrolling.
                   </figcaption>
                   <button type="button" class="btn btn-secondary btn-compact" data-lightbox-key="graph" data-i18n="views.enlarge">Enlarge view</button>
                 </div>
@@ -314,7 +350,7 @@
                 </div>
                 <div class="showcase-caption-bar">
                   <figcaption class="showcase-caption" data-i18n="views.caption.detail">
-                    Select any commit to inspect metadata, clickable parents, changed files, one-click hash copy, and an inline diff preview resizable by dragging.
+                    Select any commit to inspect metadata, clickable parents, create a branch right from that commit, copy the hash, open files in your editor, and browse a resizable inline diff preview.
                   </figcaption>
                   <button type="button" class="btn btn-secondary btn-compact" data-lightbox-key="detail" data-i18n="views.enlarge">Enlarge view</button>
                 </div>
@@ -335,7 +371,7 @@
                 </div>
                 <div class="showcase-caption-bar">
                   <figcaption class="showcase-caption" data-i18n="views.caption.branches">
-                    Toggle the Branches &amp; Tags sidebar (Ctrl+B) to filter refs, inspect upstream ahead/behind counts, browse stashes, and highlight any branch lane.
+                    Toggle the Branches &amp; Tags sidebar (Ctrl+B) to filter refs, create, switch, merge, or delete local and remote branches with safety confirmation, inspect ahead/behind counts, and highlight any lane.
                   </figcaption>
                   <button type="button" class="btn btn-secondary btn-compact" data-lightbox-key="branches" data-i18n="views.enlarge">Enlarge view</button>
                 </div>
@@ -356,7 +392,7 @@
                 </div>
                 <div class="showcase-caption-bar">
                   <figcaption class="showcase-caption" data-i18n="views.caption.changes">
-                    Stage by file, folder, hunk, or individual checked lines in the Modifications screen — plus commit message editor and amend support.
+                    Commit form right at the top with repository commit-rules checks and Tab completion, flat list or folder tree, and surgical staging by file, folder, hunk, or individual checked lines.
                   </figcaption>
                   <button type="button" class="btn btn-secondary btn-compact" data-lightbox-key="changes" data-i18n="views.enlarge">Enlarge view</button>
                 </div>
@@ -377,7 +413,7 @@
                 </div>
                 <div class="showcase-caption-bar">
                   <figcaption class="showcase-caption" data-i18n="views.caption.search">
-                    Search instantly across commit messages, authors, and hashes (Ctrl+F), combine path and period filters, or hide non-matching commits.
+                    Search instantly across commit messages, authors, and hashes (Ctrl+F), combine author, path, and period filters, or hide non-matching commits and jump with F3 / Shift+F3.
                   </figcaption>
                   <button type="button" class="btn btn-secondary btn-compact" data-lightbox-key="search" data-i18n="views.enlarge">Enlarge view</button>
                 </div>
@@ -427,10 +463,11 @@
                 <div class="ox-topbar-left">
                   <img src="assets/logo.svg" alt="" width="20" height="20">
                   <span class="ox-repo-name">northstar</span>
-                  <span class="ox-branch-pill">main</span>
+                  <span class="ox-branch-pill">main <span aria-hidden="true">▾</span></span>
                 </div>
                 <div class="ox-topbar-right">
-                  <span class="ox-btn" data-i18n="themes.mock.changes">Changes (3)</span>
+                  <span class="ox-btn"><span data-i18n="themes.mock.changes">Changes</span><span class="ox-count-badge">3</span></span>
+                  <span class="ox-btn" data-i18n="themes.mock.merge">Merge…</span>
                   <span class="ox-btn" data-i18n="themes.mock.search">Search</span>
                   <span class="ox-btn">Fetch</span>
                   <span class="ox-btn">Pull</span>
@@ -565,7 +602,7 @@
                 <div class="install-card">
                   <h3 data-i18n="install.win.installer_title">Windows x64 Installer (Inno Setup 6)</h3>
                   <p data-i18n="install.win.installer_desc">
-                    Download the latest oxtree-x.y.z-x64-setup.exe from GitHub Releases (a portable .zip archive is also available). Installs per-user by default without administrator privileges (system-wide install is also offered).
+                    Download the latest oxtree-x64-setup.exe (v0.2.0) from GitHub Releases (a portable .zip archive is also available). Installs per-user by default without administrator privileges (system-wide install is also offered).
                   </p>
                   <ul class="install-list">
                     <li data-i18n="install.win.feature_1">Start Menu entry and clean uninstaller</li>
@@ -597,7 +634,9 @@
                     </a>
                   </div>
                   <p class="checksum-note">
-                    <a href="https://github.com/cauchma/Oxtree/releases/latest/download/SHA256SUMS.txt" target="_blank" rel="noopener noreferrer" data-i18n="install.checksums_link">Verify downloads with SHA256SUMS.txt on GitHub Releases</a>
+                    <a href="https://github.com/cauchma/Oxtree/releases/latest/download/SHA256SUMS.txt" target="_blank" rel="noopener noreferrer" data-i18n="install.checksums_link">Verify downloads with SHA256SUMS.txt</a>
+                    <span aria-hidden="true"> · </span>
+                    <a href="https://github.com/cauchma/Oxtree/releases/tag/v0.2.0" target="_blank" rel="noopener noreferrer" data-i18n="install.release_notes">Release notes (v0.2.0)</a>
                   </p>
                   <div class="callout">
                     <svg class="callout-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -684,7 +723,9 @@ cargo build --release
                     </a>
                   </div>
                   <p class="checksum-note">
-                    <a href="https://github.com/cauchma/Oxtree/releases/latest/download/SHA256SUMS.txt" target="_blank" rel="noopener noreferrer" data-i18n="install.checksums_link">Verify downloads with SHA256SUMS.txt on GitHub Releases</a>
+                    <a href="https://github.com/cauchma/Oxtree/releases/latest/download/SHA256SUMS.txt" target="_blank" rel="noopener noreferrer" data-i18n="install.checksums_link">Verify downloads with SHA256SUMS.txt</a>
+                    <span aria-hidden="true"> · </span>
+                    <a href="https://github.com/cauchma/Oxtree/releases/tag/v0.2.0" target="_blank" rel="noopener noreferrer" data-i18n="install.release_notes">Release notes (v0.2.0)</a>
                   </p>
 
                   <div class="code-block">
@@ -830,6 +871,26 @@ cargo build --release
                 <td><span class="ctx-badge" data-i18n="shortcuts.ctx.global">Global</span></td>
               </tr>
               <tr>
+                <td><span class="key-combo"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd></span></td>
+                <td data-i18n="shortcuts.row.branch_popup">Open keyboard branch selector (filter, switch, create)</td>
+                <td><span class="ctx-badge" data-i18n="shortcuts.ctx.global">Global</span></td>
+              </tr>
+              <tr>
+                <td><span class="key-combo"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd></span></td>
+                <td data-i18n="shortcuts.row.branch_new">Create a branch from the selected commit</td>
+                <td><span class="ctx-badge" data-i18n="shortcuts.ctx.graph">Graph</span></td>
+              </tr>
+              <tr>
+                <td><span class="key-combo"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd></span></td>
+                <td data-i18n="shortcuts.row.merge">Open or close the Merge bar with live preview</td>
+                <td><span class="ctx-badge" data-i18n="shortcuts.ctx.global">Global</span></td>
+              </tr>
+              <tr>
+                <td><span class="key-combo"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd></span></td>
+                <td data-i18n="shortcuts.row.changes">Open or close the Changes &amp; Staging screen</td>
+                <td><span class="ctx-badge" data-i18n="shortcuts.ctx.global">Global</span></td>
+              </tr>
+              <tr>
                 <td><span class="key-combo"><kbd>Ctrl</kbd>+<kbd>F</kbd></span></td>
                 <td data-i18n="shortcuts.row.search">Open or close Search &amp; Filters bar</td>
                 <td><span class="ctx-badge" data-i18n="shortcuts.ctx.global">Global</span></td>
@@ -840,19 +901,24 @@ cargo build --release
                 <td><span class="ctx-badge" data-i18n="shortcuts.ctx.graph">Graph</span></td>
               </tr>
               <tr>
+                <td><span class="key-combo"><kbd>Ctrl</kbd>+<kbd>,</kbd></span></td>
+                <td data-i18n="shortcuts.row.settings">Open or close Settings</td>
+                <td><span class="ctx-badge" data-i18n="shortcuts.ctx.global">Global</span></td>
+              </tr>
+              <tr>
                 <td><span class="key-combo"><kbd>Ctrl</kbd>+<kbd>R</kbd> / <kbd>F5</kbd></span></td>
                 <td data-i18n="shortcuts.row.reload">Reload repository and working tree</td>
                 <td><span class="ctx-badge" data-i18n="shortcuts.ctx.global">Global</span></td>
               </tr>
               <tr>
                 <td><span class="key-combo"><kbd>Enter</kbd></span></td>
-                <td data-i18n="shortcuts.row.open_diff">Open full-screen diff for selected commit</td>
+                <td data-i18n="shortcuts.row.open_diff">Open full-screen diff (or Changes from Uncommitted row)</td>
                 <td><span class="ctx-badge" data-i18n="shortcuts.ctx.graph">Graph</span></td>
               </tr>
               <tr>
                 <td><span class="key-combo"><kbd>↑</kbd> / <kbd>↓</kbd></span></td>
-                <td data-i18n="shortcuts.row.nav">Move commit selection or switch files in diff</td>
-                <td><span class="ctx-badge" data-i18n="shortcuts.ctx.diff">Full-screen diff</span></td>
+                <td data-i18n="shortcuts.row.nav">Move through the last clicked list (commits, branches, files, themes)</td>
+                <td><span class="ctx-badge" data-i18n="shortcuts.ctx.global">Global</span></td>
               </tr>
               <tr>
                 <td><span class="key-combo"><kbd>PgUp</kbd> / <kbd>PgDn</kbd> · <kbd>Home</kbd> / <kbd>End</kbd></span></td>
@@ -860,9 +926,19 @@ cargo build --release
                 <td><span class="ctx-badge" data-i18n="shortcuts.ctx.graph">Graph</span></td>
               </tr>
               <tr>
+                <td><span class="key-combo"><kbd>Del</kbd></span></td>
+                <td data-i18n="shortcuts.row.delete_branch">Delete selected branch (with confirmation)</td>
+                <td><span class="ctx-badge" data-i18n="shortcuts.ctx.branches">Branches</span></td>
+              </tr>
+              <tr>
                 <td><span class="key-combo"><kbd>F3</kbd> / <kbd>Shift</kbd>+<kbd>F3</kbd></span></td>
                 <td data-i18n="shortcuts.row.next_match">Jump to next / previous search match</td>
                 <td><span class="ctx-badge" data-i18n="shortcuts.ctx.search">Search</span></td>
+              </tr>
+              <tr>
+                <td><span class="key-combo"><kbd>Tab</kbd></span></td>
+                <td data-i18n="shortcuts.row.tab_complete">Auto-complete Conventional Commit type</td>
+                <td><span class="ctx-badge" data-i18n="shortcuts.ctx.changes">Changes</span></td>
               </tr>
               <tr>
                 <td><span class="key-combo"><kbd>Ctrl</kbd>+<kbd>Enter</kbd></span></td>
@@ -871,7 +947,7 @@ cargo build --release
               </tr>
               <tr>
                 <td><span class="key-combo"><kbd>Esc</kbd></span></td>
-                <td data-i18n="shortcuts.row.escape">Clear search, close panel, or return to graph</td>
+                <td data-i18n="shortcuts.row.escape">Clear search, revert theme preview, close panel, or return to graph</td>
                 <td><span class="ctx-badge" data-i18n="shortcuts.ctx.global">Global</span></td>
               </tr>
             </tbody>

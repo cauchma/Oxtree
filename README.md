@@ -13,8 +13,8 @@ Interface : [iced](https://iced.rs) 0.14 · Lecture Git : [git2](https://crates.
 ## Téléchargement
 
 Les binaires précompilés sont disponibles sur [GitHub Releases](https://github.com/cauchma/Oxtree/releases/latest) :
-- **Windows** : installeur `oxtree-<version>-x64-setup.exe` (sans droits administrateur par défaut) ou archive portable `.zip`.
-- **Linux** : paquet Debian / Ubuntu `oxtree_<version>_amd64.deb`, `Oxtree-<version>-x86_64.AppImage` (avec support `.zsync`) ou archive `.tar.gz`.
+- **Windows** : installeur `oxtree-x64-setup.exe` (sans droits administrateur par défaut) ou archive portable `oxtree-x64-windows.zip`.
+- **Linux** : paquet Debian / Ubuntu `oxtree-amd64.deb`, `Oxtree-x86_64.AppImage` (avec support `.zsync`) ou archive `oxtree-x86_64-linux.tar.gz`.
 
 > L'installeur Windows n'est pas signé : au premier lancement, Windows SmartScreen affiche « éditeur inconnu » (*« Informations complémentaires » → « Exécuter quand même »*).
 

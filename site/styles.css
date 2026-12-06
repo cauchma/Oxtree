@@ -1088,6 +1088,22 @@ dialog.lightbox::backdrop {
   font-weight: 600;
 }
 
+.ox-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 3px;
+  background-color: var(--pv-tag);
+  color: var(--pv-primary-text);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+}
+
 .ox-col-header {
   display: grid;
   grid-template-columns: 74px minmax(0, 1fr) 108px 70px;
@@ -1623,6 +1639,10 @@ kbd {
 @media (max-width: 980px) {
   .bento-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .feature-card:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
   }
 
   .themes-layout {

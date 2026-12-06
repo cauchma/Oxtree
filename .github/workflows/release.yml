@@ -179,8 +179,9 @@ jobs:
           Recommends: mesa-vulkan-drivers
           Description: Native Rust Git client with history graph
            Fast, read-only-by-default desktop Git client built with iced and git2.
-           Features a multi-lane commit graph, hunk/line staging, side-by-side diffs,
-           three-column conflict resolution, worktree management, and 15 built-in themes.
+           Features a multi-lane commit graph, branch & merge preview, hunk/line staging,
+           commit message rules, side-by-side diffs, three-column conflict resolution,
+           worktree management, and 19 built-in themes.
           EOF
           dpkg-deb --root-owner-group --build "$DEB_STAGE" "dist/oxtree-amd64.deb"
 
