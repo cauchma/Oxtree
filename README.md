@@ -1,6 +1,6 @@
 # Oxtree
 
-Application desktop **Linux et Windows** en Rust qui affiche l'historique d'un dépôt Git sous forme de graphe, avec **commit, staging partiel, résolution de conflits, worktrees, fetch, pull, push et pull request** — sans aucune écriture ni requête réseau en arrière-plan (tout s'exécute uniquement sur clic).
+Application desktop **Linux et Windows** en Rust qui affiche l'historique d'un dépôt Git sous forme de graphe, avec **commit, staging partiel, branches (switch, création, suppression, merge), résolution de conflits, worktrees, fetch, pull, push et pull request** — sans aucune écriture ni requête réseau en arrière-plan (tout s'exécute uniquement sur clic).
 
 Interface : [iced](https://iced.rs) 0.14 · Lecture Git : [git2](https://crates.io/crates/git2) 0.21 · Licence : **GNU GPLv3** ([LICENSE](LICENSE)) · Site : [oxtree.org](https://oxtree.org)
 
@@ -58,16 +58,17 @@ Prérequis : [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install 
 
 ## Fonctionnalités & raccourcis
 
-- **Graphe & détail** : clic sur un commit pour ouvrir le panneau de détail (fichiers modifiés, parents cliquables, copie du hash, aperçu du diff). **Double-clic** ou **Entrée** : diff plein écran (**unifié** ou **côte à côte**, avec minimap). **↑ / ↓**, Page préc./suiv., Début/Fin pour naviguer ; **Échap** pour revenir.
-- **Branches & tags (`Ctrl+B`)** : barre latérale filtrable, avance/retard sur l'upstream, stashes, case « Sur origin seulement », mise en avant d'une lane au clic.
+- **Graphe & détail** : clic sur un commit pour ouvrir le panneau de détail (fichiers modifiés, parents cliquables, copie du hash, aperçu du diff). **Double-clic** ou **Entrée** : diff plein écran (**unifié** ou **côte à côte**, avec minimap). **↑ / ↓**, Page préc./suiv., Début/Fin pour naviguer ; **Échap** pour revenir. La ligne « Modifications non commitées » en tête du graphe montre les fichiers en cours : un clic sur l'un affiche son diff, un double-clic ou **Entrée** l'ouvre dans Modifications.
+- **↑ / ↓ dans la liste cliquée** : après un clic sur une branche, un fichier d'un commit, un fichier de Modifications ou un thème de Réglages, les flèches parcourent cette liste (un clic sur un commit les rend au graphe).
+- **Branches & tags (`Ctrl+B`)** : barre latérale filtrable, avance/retard sur l'upstream, stashes, case « Sur origin seulement », mise en avant d'une lane au clic. **Switch** par double-clic, **sélecteur de branche** au clavier (`Ctrl+Maj+B` : filtrer, switcher, créer), **création** depuis HEAD, une branche ou un commit (`Ctrl+Maj+N`), **suppression** locale ou distante avec restauration, **merge** avec aperçu du résultat avant de lancer.
 - **Recherche & filtres (`Ctrl+F`)** : message, hash, auteur, filtres chemin et période, case « Masquer les non-correspondants », **F3 / Maj+F3** pour parcourir les résultats.
 - **Branche courante seule (`Ctrl+H`)** : isole l'historique de la branche courante et de son upstream dans un sous-graphe dédié.
 - **Modifications & staging partiel (`Ctrl+Maj+G`)** : pastille du nombre de fichiers modifiés sur le bouton (rouge en cas de conflit), liste ou arbre de dossiers, indexation par fichier, dossier, bloc (`Indexer la section`) ou lignes cochées sans jamais toucher au fichier sur disque, commit (`Ctrl+Entrée`) et amend.
-- **Règles de message de commit** : un fichier `.oxtree/commit-rules` versionné dans le dépôt normalise les messages de l'équipe (Conventional Commits, longueurs, ligne de ticket `Refs T-042` pré-remplie depuis la branche, motifs). Les problèmes s'affichent sous le sujet, **Tab** complète le type ; selon le réglage, ils bloquent le commit ou avertissent. Le lien « Règles du dépôt › » ouvre l'éditeur des règles (aussi dans Réglages › Projet) : désactivation sur son ordinateur, modification du fichier en gardant ses commentaires. Exemple : [`.oxtree/commit-rules`](.oxtree/commit-rules).
+- **Règles de message de commit** : un fichier `.oxtree/commit-rules` versionné dans le dépôt normalise les messages de l'équipe (Conventional Commits, longueurs, ligne de ticket `Refs PROJ-42` pré-remplie depuis la branche, motifs). Les problèmes s'affichent sous le sujet, **Tab** complète le type ; selon le réglage, ils bloquent le commit ou avertissent. Le lien « Règles du dépôt › » ouvre l'éditeur des règles (aussi dans Réglages › Projet) : désactivation sur son ordinateur, modification du fichier en gardant ses commentaires. Exemple : [`.oxtree/commit-rules`](.oxtree/commit-rules).
 - **Conflits de fusion** : résolution par **blocs** ou en **trois colonnes**, avec vérification des marqueurs restants.
-- **Projets & worktrees (`Ctrl+O`)** : dépôts récents, liste/ouverture/création/suppression sécurisée des worktrees.
+- **Projets & worktrees (`Ctrl+O`)** : dépôts récents, liste/ouverture/création/suppression sécurisée des worktrees. Un dossier qui n'est pas un dépôt peut être initialisé (`git init`) d'un clic depuis le message d'erreur.
 - **Synchronisation** : Fetch (`--all --prune`), Pull (`--ff-only`), Push (publie aussi une branche sans upstream) et Pull Request (via le CLI `gh`), toujours sur clic uniquement.
-- **19 thèmes intégrés** : 4 familles (Classiques, Haut contraste, Doux, Originaux) avec aperçu dans le menu ; préférences, tailles de volets et géométrie de fenêtre conservées entre sessions (`%APPDATA%\Oxtree\settings.ini` / `~/.config/oxtree/settings.ini`).
+- **19 thèmes intégrés** : 4 familles (Classiques, Haut contraste, Doux, Originaux), choisis dans Réglages ou dans le menu de la barre d'état (↑ / ↓ pour les essayer en direct, Entrée pour garder, Échap pour annuler) ; préférences, tailles de volets et géométrie de fenêtre conservées entre sessions (`%APPDATA%\Oxtree\settings.ini` / `~/.config/oxtree/settings.ini`).
 
 ## Développement
 

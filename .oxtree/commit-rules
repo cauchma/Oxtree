@@ -1,6 +1,6 @@
 # Commit message rules of Oxtree, read by Oxtree's Modifications screen.
 # Format: key = value, one per line; "#" starts a comment line.
-# Conventions: .claude/rules/git.md.
+# Conventions: Conventional Commits, one ticket line per commit.
 
 # error (blocks the commit) | warning (shows, allows) | off
 enforcement = error

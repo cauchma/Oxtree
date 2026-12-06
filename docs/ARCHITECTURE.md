@@ -12,11 +12,17 @@ Au lancement, une tâche de fond ouvre le dépôt (`Repository::discover`), lit 
 
 | Module | Rôle | Écritures / Réseau |
 |---|---|---|
-| `src/repo.rs` | Lecture pure via `git2` (commits, refs, stashes, diffs) | Aucune (lecture seule) |
+| `src/repo.rs` | Lecture pure via `git2` (commits, refs, stashes, diffs, branches récentes) ; `repo/preview.rs` : aperçus sans rien écrire (merge en mémoire, switch refusé d'avance) | Aucune (lecture seule) |
 | `src/graph.rs` | Attribution des lanes et routage des courbes (indépendant de git, testé isolément) | Aucune |
-| `src/changes.rs` | Statut de l'arbre de travail, indexation (fichiers, dossiers, blocs, lignes), commit et amend | Écriture sur action explicite |
+| `src/changes.rs` | Statut de l'arbre de travail, indexation (fichiers, dossiers, blocs, lignes), commit et amend (via `git commit` : hooks et signature GPG) | Écriture sur action explicite |
 | `src/merge.rs` | Détection et résolution des conflits de fusion (blocs ou trois colonnes), commit / annulation | Écriture sur action explicite |
+| `src/branch.rs` | Switch, création (`--no-track`), suppression et restauration de branches ; `branch/name.rs` valide les noms (règles de `git check-ref-format`) | Écriture sur action explicite |
+| `src/init.rs` | Création d'un dépôt (`git init`) dans un dossier sans git | Écriture (un dossier `.git`) sur action explicite |
 | `src/worktree.rs` | Liste, création et suppression sécurisée des worktrees Git | Écriture sur action explicite |
+| `src/commit_rules.rs` | Règles de message de commit du dépôt (`.oxtree/commit-rules`) : lecture, vérification, complétion | Aucune |
+| `src/rules_draft.rs` | Éditeur des règles : enregistre `.oxtree/commit-rules` en gardant ses commentaires | Écriture sur action explicite |
+| `src/editor.rs` | Détection des éditeurs de code et ouverture d'un fichier | Lance un processus sur action explicite |
+| `src/i18n.rs` | Langue de l'interface (anglais par défaut, français en direct) | Aucune |
 | `src/remote.rs` | `fetch --all --prune`, `pull --ff-only`, `push`, pull requests via `git` et `gh` | Seul module utilisant le réseau |
 | `src/settings.rs` | Persistance des préférences utilisateur hors du dépôt (`settings.ini`) | Config utilisateur uniquement |
 | `src/picker.rs` | Sélecteur de dossier natif (COM `IFileOpenDialog` sous Windows, `zenity`/`kdialog` sous Linux) | Aucune |
@@ -25,7 +31,7 @@ Au lancement, une tâche de fond ouvre le dépôt (`Repository::discover`), lit 
 | `src/format.rs` | Dates relatives, initiales, troncature de chemins et recherche insensible à la casse | Aucune |
 | `src/logo.rs` | Rendu procédural du logo Oxtree (icône de fenêtre, `.ico` Windows) | Aucune |
 | `src/app.rs` | État iced, messages, `update`, raccourcis clavier et orchestration des tâches de fond | Orchestration |
-| `src/ui/*` | Vues pures par écran/panneau (`commit_list`, `detail`, `sidebar`, `search`, `changes`, `conflicts`, `projects`, `pr`, `minimap`, `graph_canvas`, `icons`) | Aucune |
+| `src/ui/*` | Vues pures par écran/panneau (`commit_list`, `detail`, `sidebar`, `search`, `changes`, `conflicts`, `projects`, `pr`, `settings`, `rules`, `merge_bar`, `branch_popup`, `minimap`, `graph_canvas`, `icons`) | Aucune |
 
 ## Décisions d'architecture (ADR)
 
