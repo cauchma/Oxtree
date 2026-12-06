@@ -777,6 +777,15 @@ fn listed<'a>(app: &App, loaded: &'a Loaded, kind: RefKind) -> Vec<(usize, &'a R
         .collect()
 }
 
+/// Indices of the refs listed in the sidebar, top to bottom (what ↑/↓
+/// move through).
+pub(crate) fn shown_refs(app: &App, loaded: &Loaded) -> Vec<usize> {
+    [RefKind::Local, RefKind::Remote, RefKind::Tag]
+        .into_iter()
+        .flat_map(|kind| listed(app, loaded, kind).into_iter().map(|(i, _)| i))
+        .collect()
+}
+
 /// Top of the row of ref `index` in the sidebar's scrolled content (no
 /// question open above it), or `None` when the row is not listed. Mirrors
 /// the layout of `panel`.
@@ -899,6 +908,13 @@ pub fn panel<'a>(app: &'a App, loaded: &'a Loaded, width: f32) -> Element<'a, Me
     container(
         scrollable(container(sections).padding(Padding::from([16.0, 12.0])))
             .id(iced::widget::Id::new(crate::app::SIDEBAR_ID))
+            .on_scroll(|v| {
+                Message::ListScrolled(
+                    crate::app::ScrollList::Sidebar,
+                    v.absolute_offset().y,
+                    v.bounds().height,
+                )
+            })
             .direction(theme::vertical_scrollbar())
             .style(theme::scroll_style)
             .height(Fill),

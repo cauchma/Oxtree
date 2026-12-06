@@ -562,6 +562,52 @@ fn tree_entries<'a>(
     }
 }
 
+/// Files of the lists as shown, top to bottom (staged, then unstaged; in
+/// the tree view, folder by folder, without those of closed folders), each
+/// with the top of its row in the scrolled lists: what ↑/↓ move through.
+/// Mirrors the layout of `file_lists`.
+pub(crate) fn shown_files(app: &App) -> Vec<((String, bool), f32)> {
+    let Some(ch) = app.changes.as_ref() else {
+        return Vec::new();
+    };
+    let gap = if app.changes_tree { 0.0 } else { 2.0 };
+    let mut y = LIST_PAD;
+    let mut out = Vec::new();
+    for (list, staged) in [(&ch.staged, true), (&ch.unstaged, false)] {
+        // Section header.
+        y += theme::ITEM_H + gap;
+        if staged && list.is_empty() {
+            // "Nothing staged": 12 px text, 4 px padding.
+            y += 24.0 + gap;
+        }
+        if app.changes_tree {
+            let mut entries = Vec::new();
+            tree_entries(
+                app,
+                &Folder::of(list),
+                "",
+                &mut Vec::new(),
+                staged,
+                &mut entries,
+            );
+            for (e, _) in entries {
+                if let Entry::File(c) = e {
+                    out.push(((c.path.clone(), staged), y));
+                }
+                y += theme::ITEM_H + gap;
+            }
+        } else {
+            for c in list {
+                out.push(((c.path.clone(), staged), y));
+                y += theme::ITEM_H + gap;
+            }
+        }
+        // The 12 px space between the lists.
+        y += 12.0 + gap;
+    }
+    out
+}
+
 /// A folder: click to fold / unfold; under the cursor, the actions on all
 /// its files (discard and stage, or unstage), as in VS Code.
 fn folder_row<'a>(
@@ -866,6 +912,14 @@ fn file_lists(app: &App) -> Element<'_, Message> {
     // The cursor over the lists shows every guide line of the tree (#12).
     mouse_area(
         scrollable(col)
+            .id(iced::widget::Id::new(crate::app::CHANGES_LIST_ID))
+            .on_scroll(|v| {
+                Message::ListScrolled(
+                    crate::app::ScrollList::Changes,
+                    v.absolute_offset().y,
+                    v.bounds().height,
+                )
+            })
             .direction(theme::vertical_scrollbar())
             .style(theme::scroll_style)
             .height(Fill),

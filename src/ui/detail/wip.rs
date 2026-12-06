@@ -4,18 +4,19 @@
 
 use iced::widget::text::{LineHeight, Wrapping};
 use iced::widget::{Space, button, column, container, row, scrollable, text};
-use iced::{Alignment, Element, Fill, Padding};
+use iced::{Alignment, Element, Fill, Length, Padding};
 
-use crate::app::{App, Loaded, Message};
+use crate::app::{App, CHANGE_DIFF_ID, Loaded, Message};
 use crate::changes::Change;
 use crate::format;
 use crate::i18n;
 use crate::repo::HeadState;
+use crate::sizes::Divider;
 use crate::theme;
 use crate::ui::changes::kind_color;
-use crate::ui::{flat_icon_button, primary_button, tip};
+use crate::ui::{current_size, flat_icon_button, panel_divider, primary_button, text_button, tip};
 
-use super::{MAX_FILES, meta_row};
+use super::{MAX_FILES, diff_state, file_diff_body, meta_row};
 
 /// What the summary explains, from the state of the working tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,27 +74,28 @@ pub fn wip_panel<'a>(app: &'a App, loaded: &'a Loaded, width: f32) -> Element<'a
     let count = app.change_count.unwrap_or_default();
     let data = &loaded.data;
 
-    let close = tip(
-        flat_icon_button("✕", theme::CONTROL_M, Some(Message::CloseDetail)),
-        i18n::tr("Close (Esc)", "Fermer (Échap)"),
-    );
-    let title = row![
-        text(i18n::tr(
-            "Uncommitted changes",
-            "Modifications non commitées"
-        ))
-        .size(18)
-        .font(theme::SANS_SEMIBOLD)
-        .color(pal.text)
-        .width(Fill),
-        close,
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center);
+    let title = || {
+        row![
+            text(i18n::tr(
+                "Uncommitted changes",
+                "Modifications non commitées"
+            ))
+            .size(18)
+            .font(theme::SANS_SEMIBOLD)
+            .color(pal.text)
+            .width(Fill),
+            tip(
+                flat_icon_button("✕", theme::CONTROL_M, Some(Message::CloseDetail)),
+                i18n::tr("Close (Esc)", "Fermer (Échap)"),
+            ),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+    };
     let busy = app.changes.as_ref().is_some_and(|c| c.busy_state);
     let what = situation(app.merge.is_some(), count.conflicts > 0, busy);
     let mut head_block = column![
-        title,
+        title(),
         text(explanation(what))
             .line_height(LineHeight::Relative(1.55))
             .color(pal.text_2),
@@ -189,27 +191,192 @@ pub fn wip_panel<'a>(app: &'a App, loaded: &'a Loaded, width: f32) -> Element<'a
     .spacing(12)
     .align_y(Alignment::Center);
 
-    let content = column![
-        head_block,
-        meta,
-        action,
-        files_box(app, count.files, width - 48.0)
-    ]
-    .spacing(16);
-    container(
-        scrollable(container(content).padding(Padding::from([20.0, 24.0])))
+    // A file clicked in the panel: the list on top (with the title only, so
+    // that the list is what the room goes to), its diff below, as for a
+    // commit. Otherwise the summary.
+    let selected = preview_file(app);
+    let body: Element<'a, Message> = match selected {
+        Some((path, staged)) => {
+            let top =
+                column![title(), files_box(app, count.files, width - 48.0)].spacing(WIP_TOP_GAP);
+            let list = scrollable(container(top).padding(Padding::from([WIP_TOP_PAD, 24.0])))
+                .id(iced::widget::Id::new(crate::app::WIP_LIST_ID))
+                .on_scroll(|v| {
+                    Message::ListScrolled(
+                        crate::app::ScrollList::Wip,
+                        v.absolute_offset().y,
+                        v.bounds().height,
+                    )
+                })
+                .direction(theme::vertical_scrollbar())
+                .style(theme::scroll_style)
+                .height(Length::Shrink);
+            column![
+                container(list).max_height(current_size(app, Divider::DetailSplit)),
+                panel_divider(app, Divider::DetailSplit),
+                preview(app, path, staged, width),
+            ]
+            .into()
+        }
+        None => {
+            let content = column![
+                head_block,
+                meta,
+                action,
+                files_box(app, count.files, width - 48.0)
+            ]
+            .spacing(16);
+            scrollable(container(content).padding(Padding::from([20.0, 24.0])))
+                .direction(theme::vertical_scrollbar())
+                .style(theme::scroll_style)
+                .height(Fill)
+                .into()
+        }
+    };
+    container(body)
+        .width(width)
+        .height(Fill)
+        .style(theme::detail_panel)
+        .into()
+}
+
+/// Padding above the title and the gap under it when the list is on top (px).
+const WIP_TOP_PAD: f32 = 16.0;
+const WIP_TOP_GAP: f32 = 12.0;
+/// Height of the title (18 px text) and of the box header above the rows.
+const WIP_TITLE_H: f32 = 24.0;
+/// A section label (10 px above, 4 below an 11 px text).
+const WIP_LABEL_H: f32 = 28.0;
+
+/// The file whose diff shows under the list: the one clicked in the panel
+/// (the arrows then move in it); `None` until a click here, whatever the
+/// Modifications screen has selected.
+pub(crate) fn preview_file(app: &App) -> Option<(&str, bool)> {
+    if app.list_focus != crate::app::ListFocus::WipFiles {
+        return None;
+    }
+    let (path, staged) = app.change_sel.as_ref()?;
+    wip_files(app)
+        .iter()
+        .any(|(p, s)| p == path && s == staged)
+        .then_some((path.as_str(), *staged))
+}
+
+/// Top of the row of `(path, staged)` in the list shown with the preview
+/// (the title, the box header, a label per non-empty section).
+pub(crate) fn wip_row_y(app: &App, path: &str, staged: bool) -> Option<f32> {
+    let c = app.changes.as_ref()?;
+    let mut y = WIP_TOP_PAD + WIP_TITLE_H + WIP_TOP_GAP + theme::ITEM_H + 4.0;
+    for (list, is_staged) in [(&c.staged, true), (&c.unstaged, false)] {
+        if list.is_empty() {
+            continue;
+        }
+        y += WIP_LABEL_H;
+        if let Some(pos) = list.iter().position(|x| x.path == path)
+            && is_staged == staged
+        {
+            return Some(y + pos as f32 * theme::ITEM_H);
+        }
+        y += list.len() as f32 * theme::ITEM_H;
+    }
+    None
+}
+
+/// Files of the panel's list, in its order (staged, then unstaged, the
+/// first `MAX_FILES`): what ↑/↓ move through.
+pub(crate) fn wip_files(app: &App) -> Vec<(String, bool)> {
+    let Some(c) = app.changes.as_ref() else {
+        return Vec::new();
+    };
+    c.staged
+        .iter()
+        .map(|x| (x.path.clone(), true))
+        .chain(c.unstaged.iter().map(|x| (x.path.clone(), false)))
+        .take(MAX_FILES)
+        .collect()
+}
+
+/// Read-only diff of the selected file under the list: its path, where it
+/// is (staged or not), a button to work on it in Modifications.
+fn preview<'a>(app: &'a App, path: &'a str, staged: bool, width: f32) -> Element<'a, Message> {
+    let pal = theme::p();
+    // Room for the path: padding, the STAGED tag, the button, gaps.
+    let chars = ((width - 2.0 * 16.0 - 72.0 - 190.0) / theme::mono_width(1, 12.0))
+        .floor()
+        .max(4.0) as usize;
+    let shown = format::ellipsize_start(path, chars);
+    let (dir, name) = match shown.rsplit_once('/') {
+        Some((d, n)) => (format!("{d}/"), n.to_string()),
+        None => (String::new(), shown.to_string()),
+    };
+    let header = container(
+        row![
+            container(tip(
+                row![
+                    text(dir)
+                        .size(12)
+                        .font(theme::MONO)
+                        .color(pal.text_muted)
+                        .wrapping(Wrapping::None),
+                    text(name)
+                        .size(12)
+                        .font(theme::MONO)
+                        .color(pal.text)
+                        .wrapping(Wrapping::None),
+                ],
+                path,
+            ))
+            .width(Fill)
+            .clip(true),
+            text(if staged { "STAGED" } else { "UNSTAGED" })
+                .size(11)
+                .font(theme::SANS_SEMIBOLD)
+                .color(pal.text_muted)
+                .wrapping(Wrapping::None),
+            tip(
+                text_button(
+                    i18n::tr("Open in Changes", "Ouvrir dans Modifications"),
+                    theme::CONTROL_M,
+                    Some(Message::OpenChangesAt(path.to_string(), staged)),
+                ),
+                i18n::tr(
+                    "Stage, discard, commit (double-click, Enter)",
+                    "Stager, annuler, commiter (double-clic, Entrée)",
+                ),
+            ),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    )
+    .padding(Padding::from([0.0, 16.0]))
+    .height(theme::BAR_H)
+    .center_y(theme::BAR_H)
+    .width(Fill);
+    let body = match diff_state(app.change_diff.as_ref()) {
+        Ok(fd) => file_diff_body(fd, false, None),
+        Err(message) => message,
+    };
+    column![
+        header,
+        container(Space::new())
+            .width(Fill)
+            .height(1)
+            .style(theme::divider),
+        scrollable(body)
+            .id(iced::widget::Id::new(CHANGE_DIFF_ID))
             .direction(theme::vertical_scrollbar())
             .style(theme::scroll_style)
+            .width(Fill)
             .height(Fill),
-    )
-    .width(width)
+    ]
+    .width(Fill)
     .height(Fill)
-    .style(theme::detail_panel)
     .into()
 }
 
 /// "N modified files", then the STAGED and UNSTAGED lists of the status
-/// (empty ones left out); a click opens the Modifications screen on a file.
+/// (empty ones left out); a click shows a file's diff under the list, a
+/// double click opens the Modifications screen on it.
 fn files_box<'a>(app: &'a App, files: usize, box_w: f32) -> Element<'a, Message> {
     let pal = theme::p();
     let title = if i18n::is_fr() {
@@ -227,8 +394,8 @@ fn files_box<'a>(app: &'a App, files: usize, box_w: f32) -> Element<'a, Message>
                 .width(Fill)
                 .wrapping(Wrapping::None),
             text(i18n::tr(
-                "Click: open in Changes",
-                "Clic\u{a0}: ouvrir dans Modifications"
+                "Double-click: open in Changes",
+                "Double-clic\u{a0}: ouvrir dans Modifications"
             ))
             .size(12)
             .color(pal.text_muted)
@@ -271,6 +438,8 @@ fn files_box<'a>(app: &'a App, files: usize, box_w: f32) -> Element<'a, Message>
             }),
         );
         for ch in items.iter().take(MAX_FILES - shown) {
+            // Highlighted only once clicked here: that is when the arrows follow.
+            let selected = preview_file(app).is_some_and(|(p, s)| p == ch.path && s == is_staged);
             let item = row![
                 text(ch.kind.letter())
                     .size(12)
@@ -294,8 +463,8 @@ fn files_box<'a>(app: &'a App, files: usize, box_w: f32) -> Element<'a, Message>
                     .height(theme::ITEM_H)
                     .padding(Padding::from([0.0, 12.0]))
                     .width(Fill)
-                    .style(theme::button_item(false))
-                    .on_press(Message::OpenChangesAt(ch.path.clone(), is_staged)),
+                    .style(theme::button_item(selected))
+                    .on_press(Message::WipFileClicked(ch.path.clone(), is_staged)),
             );
             shown += 1;
         }

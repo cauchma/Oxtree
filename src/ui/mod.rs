@@ -1,10 +1,11 @@
 //! Views. One file per screen or panel; `view` assembles them.
 
 mod branch_popup;
-mod changes;
+pub(crate) mod changes;
 mod commit_list;
 mod conflicts;
-mod detail;
+pub(crate) mod detail;
+pub(crate) use detail::wip_files;
 mod graph_canvas;
 mod icons;
 mod merge_bar;
@@ -1638,28 +1639,108 @@ fn theme_picker(app: &App) -> Element<'_, Message> {
     .into()
 }
 
-/// Width of a column of the theme menu (px).
-const THEME_MENU_COL_W: f32 = 222.0;
+/// Width of the theme menu (px).
+const THEME_MENU_W: f32 = 196.0;
+/// Height of a theme of the menu (px).
+pub(crate) const THEME_MENU_ROW_H: f32 = 24.0;
+/// Height of the line between two families of the menu (px): 4 + 1 + 4,
+/// as `BAR_SEPARATOR_W`.
+const THEME_MENU_SEP_H: f32 = 9.0;
+/// Padding inside the menu box (px).
+const THEME_MENU_PAD: f32 = 4.0;
 
-/// The themes by group, in two columns (Classiques and Haut contraste, Doux
-/// and Originaux) so that the menu fits in a small window, just above the
-/// theme button. It covers the window: a click outside the menu closes it
-/// and reaches nothing below.
-fn theme_menu(app: &App) -> Element<'_, Message> {
+/// Top of theme `t` in the menu's scrolled content (↑/↓ keep it in sight).
+pub(crate) fn theme_menu_y(t: theme::ThemeName) -> f32 {
+    let mut y = 0.0;
+    for (i, (_, _, themes)) in theme::ThemeName::GROUPS.iter().enumerate() {
+        if i > 0 {
+            y += THEME_MENU_SEP_H;
+        }
+        if let Some(pos) = themes.iter().position(|x| *x == t) {
+            return y + pos as f32 * THEME_MENU_ROW_H;
+        }
+        y += themes.len() as f32 * THEME_MENU_ROW_H;
+    }
+    0.0
+}
+
+/// Height of the help line under the menu: two lines of 11 px text at
+/// most (it wraps in French), 4 px padding.
+const THEME_MENU_HINT_H: f32 = 2.0 * 15.0 + 8.0;
+
+/// Height of the menu's list in a window `window_h` high: all its themes,
+/// or what is left above the status bar under the top bar (then it
+/// scrolls), the help line and its rule kept.
+pub(crate) fn theme_menu_list_h(window_h: f32) -> f32 {
     let groups = &theme::ThemeName::GROUPS;
-    let (left, right) = groups.split_at(groups.len().div_ceil(2));
-    let menu = container(
-        row![
-            theme_groups(app, left),
-            container(Space::new())
-                .width(1)
-                .height(Fill)
-                .style(theme::divider),
-            theme_groups(app, right),
-        ]
-        .spacing(4),
+    let content_h = groups
+        .iter()
+        .map(|(_, _, t)| t.len() as f32 * THEME_MENU_ROW_H)
+        .sum::<f32>()
+        + groups.len().saturating_sub(1) as f32 * THEME_MENU_SEP_H;
+    let room = window_h
+        - theme::STATUS_H
+        - 4.0
+        - theme::TOP_BAR_H
+        - 8.0
+        - 2.0 * THEME_MENU_PAD
+        - 1.0
+        - THEME_MENU_HINT_H;
+    content_h.min(room.max(4.0 * THEME_MENU_ROW_H))
+}
+
+/// The themes in one narrow column, just above the theme button: a thin
+/// line between families, no titles. ↑/↓ show each theme at once, Enter
+/// keeps it, Escape goes back. It scrolls when the window is low. It covers
+/// the window: a click outside closes it (theme as before) and reaches
+/// nothing below.
+fn theme_menu(app: &App) -> Element<'_, Message> {
+    let mut list = column![].width(THEME_MENU_W);
+    for (i, (_, _, themes)) in theme::ThemeName::GROUPS.iter().enumerate() {
+        if i > 0 {
+            list = list.push(
+                container(hline())
+                    .height(THEME_MENU_SEP_H)
+                    .center_y(THEME_MENU_SEP_H)
+                    .padding(Padding::from([0.0, 8.0])),
+            );
+        }
+        for &t in *themes {
+            list = list.push(theme_menu_item(t, t == app.theme_name));
+        }
+    }
+    let hint = container(
+        text(i18n::tr(
+            "↑↓ try · Enter keep · Esc cancel",
+            "↑↓ essayer · Entrée garder · Échap annuler",
+        ))
+        .size(11)
+        .color(theme::p().text_muted)
+        .wrapping(Wrapping::Word),
     )
-    .padding(4)
+    .padding(Padding::from([4.0, 8.0]));
+    // Room above the status bar, minus a margin under the top bar.
+    let list_h = theme_menu_list_h(app.window.height);
+    let menu = container(
+        column![
+            iced::widget::scrollable(list)
+                .id(iced::widget::Id::new(crate::app::THEME_MENU_ID))
+                .direction(theme::vertical_scrollbar())
+                .style(theme::scroll_style)
+                .on_scroll(|v| {
+                    Message::ListScrolled(
+                        crate::app::ScrollList::ThemeMenu,
+                        v.absolute_offset().y,
+                        v.bounds().height,
+                    )
+                })
+                .height(list_h),
+            hline(),
+            hint,
+        ]
+        .width(THEME_MENU_W),
+    )
+    .padding(THEME_MENU_PAD)
     .style(theme::menu_box);
     opaque(
         mouse_area(
@@ -1676,37 +1757,58 @@ fn theme_menu(app: &App) -> Element<'_, Message> {
     )
 }
 
-/// A column of the theme menu: each group's title and themes, a line
-/// between groups.
-fn theme_groups<'a>(
-    app: &'a App,
-    groups: &[(&'static str, &'static str, &'static [theme::ThemeName])],
-) -> Element<'a, Message> {
-    let mut list = column![].width(THEME_MENU_COL_W);
-    for (i, (title_en, title_fr, themes)) in groups.iter().enumerate() {
-        if i > 0 {
-            list = list.push(container(hline()).padding(Padding::from([4.0, 4.0])));
-        }
-        list = list.push(
-            container(
-                text(i18n::tr(title_en, title_fr).to_uppercase())
-                    .size(11)
-                    .font(theme::SANS_SEMIBOLD)
-                    .color(theme::p().text_muted)
-                    .wrapping(Wrapping::None),
-            )
-            .padding(Padding {
-                top: 6.0,
-                right: 8.0,
-                bottom: 4.0,
-                left: 8.0,
-            }),
-        );
-        for &t in *themes {
-            list = list.push(theme_item(t, t == app.theme_name));
-        }
-    }
-    list.into()
+/// A theme of the status bar menu: a small swatch (its background and two
+/// branch colours), its name, a tick on the one shown.
+fn theme_menu_item<'a>(t: theme::ThemeName, current: bool) -> Element<'a, Message> {
+    let colors = t.palette();
+    let dot = |c: iced::Color| {
+        container(Space::new())
+            .width(6)
+            .height(6)
+            .style(move |_: &iced::Theme| container::Style {
+                background: Some(c.into()),
+                border: iced::Border {
+                    radius: 3.0.into(),
+                    ..iced::Border::default()
+                },
+                ..container::Style::default()
+            })
+    };
+    let swatch = container(row![dot(colors.lanes[0]), dot(colors.lanes[1])].spacing(2))
+        .padding(Padding::from([3.0, 4.0]))
+        .style(move |_: &iced::Theme| container::Style {
+            background: Some(colors.app_bg.into()),
+            border: iced::Border {
+                color: theme::p().control_border,
+                width: 1.0,
+                radius: 3.0.into(),
+            },
+            ..container::Style::default()
+        });
+    let tick: Element<'a, Message> = if current {
+        icon(Icon::Check, 11.0).into()
+    } else {
+        Space::new().width(11).into()
+    };
+    button(
+        row![
+            swatch,
+            text(t.to_string())
+                .size(12)
+                .width(Fill)
+                .wrapping(Wrapping::None),
+            tick,
+        ]
+        .spacing(8)
+        .height(Fill)
+        .align_y(Alignment::Center),
+    )
+    .width(Fill)
+    .height(THEME_MENU_ROW_H)
+    .padding(Padding::from([0.0, 8.0]))
+    .style(theme::button_item(current))
+    .on_press(Message::SetTheme(t))
+    .into()
 }
 
 /// One theme of the menu: a preview (its background and three branch
@@ -2020,6 +2122,15 @@ pub(crate) fn back_bar_to<'a>(title: &'a str, back: Element<'a, Message>) -> Ele
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn theme_menu_y_counts_rows_and_family_lines() {
+        let groups = &theme::ThemeName::GROUPS;
+        assert_eq!(theme_menu_y(groups[0].2[0]), 0.0);
+        assert_eq!(theme_menu_y(groups[0].2[1]), THEME_MENU_ROW_H);
+        let second = groups[0].2.len() as f32 * THEME_MENU_ROW_H + THEME_MENU_SEP_H;
+        assert_eq!(theme_menu_y(groups[1].2[0]), second);
+    }
 
     /// Room left for the identity at `window` px (French, repository open,
     /// Push reading « Publish », widest badge), as `top_actions` counts the

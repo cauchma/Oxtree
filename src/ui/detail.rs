@@ -25,6 +25,7 @@ use crate::ui::{back_button, current_size, flat_icon_button, panel_divider, tip}
 
 mod wip;
 pub use wip::wip_panel;
+pub(crate) use wip::{wip_files, wip_row_y};
 
 /// Lines of diff rendered at most (the widget tree must stay small).
 const MAX_RENDERED_LINES: usize = 1500;
@@ -32,7 +33,7 @@ const MAX_RENDERED_LINES: usize = 1500;
 const DIFF_SIZE: f32 = 12.0;
 const DIFF_LINE_H: f32 = 20.0;
 /// Files listed at most (one button each; huge commits stay responsive).
-const MAX_FILES: usize = 500;
+pub(crate) const MAX_FILES: usize = 500;
 /// Width of one +N / −N column of the file list.
 const STAT_W: f32 = 44.0;
 
@@ -1056,7 +1057,15 @@ fn line_no_width(fd: &FileDiff) -> f32 {
 
 /// The loaded diff, or the message to show instead.
 fn loaded_diff(app: &App) -> Result<&FileDiff, Element<'_, Message>> {
-    match &app.file_diff {
+    diff_state(app.file_diff.as_ref())
+}
+
+/// A diff that can be drawn, or the message to show in its place (loading,
+/// error, binary, no content change).
+fn diff_state(
+    diff: Option<&Result<FileDiff, crate::repo::RepoError>>,
+) -> Result<&FileDiff, Element<'_, Message>> {
+    match diff {
         None => Err(diff_message(
             i18n::tr("Computing diff…", "Calcul du diff…"),
             theme::p().text_muted,

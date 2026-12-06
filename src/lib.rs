@@ -8,6 +8,7 @@ mod editor;
 mod format;
 pub mod graph;
 pub mod i18n;
+pub mod init;
 pub mod logo;
 pub mod merge;
 mod picker;

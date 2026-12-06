@@ -55,7 +55,15 @@ pub fn view<'a>(app: &'a App, failure: Option<&'a str>) -> Element<'a, Message> 
     }
     // Started from a shortcut: "« . » n'est pas un dépôt" would mean nothing.
     let welcome = app.implicit && app.path.as_os_str() == ".";
-    if let Some(e) = app
+    // An offer to create the repository replaces the red error: the folder
+    // is named once, and it reads as a question, not a failure.
+    if let Some(dir) = app
+        .init_offer
+        .as_ref()
+        .filter(|_| app.projects_error.is_some() || failure.is_some())
+    {
+        col = col.push(init_offer(app, dir));
+    } else if let Some(e) = app
         .projects_error
         .as_deref()
         .or(failure.filter(|_| !welcome))
@@ -63,15 +71,27 @@ pub fn view<'a>(app: &'a App, failure: Option<&'a str>) -> Element<'a, Message> 
         col = col.push(text(e).size(13).color(theme::p().error_text));
     }
 
-    let add = primary_button(
-        if app.picking {
-            i18n::tr("Choosing folder…", "Choix du dossier…")
-        } else {
-            i18n::tr("Add repository…", "Ajouter un dépôt…")
-        },
-        theme::CONTROL_L,
-        (!busy).then_some(Message::PickFolder),
-    );
+    let add_label = if app.picking {
+        i18n::tr("Choosing folder…", "Choix du dossier…")
+    } else {
+        i18n::tr("Add repository…", "Ajouter un dépôt…")
+    };
+    // One main action at a time: the offer to create comes first.
+    let add: Element<'a, Message> = if app.init_offer.is_some() {
+        text_button(
+            add_label,
+            theme::CONTROL_L,
+            (!busy).then_some(Message::PickFolder),
+        )
+        .into()
+    } else {
+        primary_button(
+            add_label,
+            theme::CONTROL_L,
+            (!busy).then_some(Message::PickFolder),
+        )
+        .into()
+    };
     col = col.push(
         row![
             section_title(i18n::tr("PROJECTS", "PROJETS")),
@@ -674,5 +694,50 @@ fn project_row<'a>(
         ..Padding::ZERO
     })
     .align_y(Alignment::Center)
+    .into()
+}
+
+/// Under the "not a repository" error: create one in that folder (`git
+/// init`: a `.git` folder, nothing else), or leave it.
+fn init_offer<'a>(app: &'a App, dir: &'a std::path::Path) -> Element<'a, Message> {
+    column![
+        text(if i18n::is_fr() {
+            format!(
+                "« {} » n'est pas un dépôt git. Y en créer un ?",
+                dir.display()
+            )
+        } else {
+            format!(
+                "\"{}\" is not a Git repository. Create one here?",
+                dir.display()
+            )
+        })
+        .size(13)
+        .color(theme::p().text),
+        text(i18n::tr(
+            "Only a .git folder is added to it.",
+            "Seul un dossier .git y est ajouté.",
+        ))
+        .size(12)
+        .color(theme::p().text_muted),
+        row![
+            primary_button(
+                if app.initing {
+                    i18n::tr("Creating…", "Création…")
+                } else {
+                    i18n::tr("Create a repository here", "Créer un dépôt ici")
+                },
+                theme::CONTROL_L,
+                (!app.initing).then(|| Message::InitRepo(dir.to_path_buf())),
+            ),
+            text_button(
+                i18n::tr("Cancel", "Annuler"),
+                theme::CONTROL_L,
+                (!app.initing).then_some(Message::DismissInit),
+            ),
+        ]
+        .spacing(8),
+    ]
+    .spacing(8)
     .into()
 }

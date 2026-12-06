@@ -60,6 +60,9 @@ pub const PR_TITLE_ID: &str = "pr-title";
 pub const OPEN_ID: &str = "open-repo";
 /// Scroll of the branches sidebar.
 pub const SIDEBAR_ID: &str = "sidebar";
+pub const THEME_MENU_ID: &str = "theme-menu";
+pub const CHANGES_LIST_ID: &str = "changes-list";
+pub const WIP_LIST_ID: &str = "wip-list";
 fn busy_switch() -> &'static str {
     i18n::tr(
         "A network operation is in progress: wait for it to finish before switching projects.",
@@ -197,6 +200,57 @@ impl std::fmt::Display for Period {
     }
 }
 
+/// The list ↑/↓ move in: the last one clicked (the graph by default).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ListFocus {
+    #[default]
+    Graph,
+    /// Branches, tags of the left pane.
+    Sidebar,
+    /// Files of the selected commit's detail.
+    DetailFiles,
+    /// Files of the Modifications screen.
+    Changes,
+    /// Files of the "Uncommitted changes" panel.
+    WipFiles,
+    /// Themes of the Settings screen.
+    Themes,
+}
+
+/// Lists whose scroll is followed, so that ↑/↓ keep the row reached in
+/// sight without moving the list at each step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScrollList {
+    ThemeMenu,
+    Sidebar,
+    Changes,
+    /// The files above the diff of the "Uncommitted changes" panel.
+    Wip,
+}
+
+impl ScrollList {
+    fn id(self) -> &'static str {
+        match self {
+            ScrollList::ThemeMenu => THEME_MENU_ID,
+            ScrollList::Sidebar => SIDEBAR_ID,
+            ScrollList::Changes => CHANGES_LIST_ID,
+            ScrollList::Wip => WIP_LIST_ID,
+        }
+    }
+}
+
+/// Offset to scroll to so that the row at `y` (height `h`) shows in a
+/// viewport at `offset` of height `seen`; `None` when it already shows.
+fn keep_in_view(y: f32, h: f32, offset: f32, seen: f32) -> Option<f32> {
+    if y < offset {
+        Some(y)
+    } else if y + h > offset + seen {
+        Some((y + h - seen).max(0.0))
+    } else {
+        None
+    }
+}
+
 /// How the full-window diff shows a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DiffLayout {
@@ -326,6 +380,11 @@ pub struct App {
     pub(crate) settings_error: Option<String>,
     /// Why the last project could not be opened (shown on that screen).
     pub projects_error: Option<String>,
+    /// The folder just refused for not being a repository: a repository can
+    /// be created in it.
+    pub init_offer: Option<PathBuf>,
+    /// `git init` is running.
+    pub initing: bool,
     /// Projects whose folder no longer exists (checked when the screen opens).
     pub projects_missing: HashSet<PathBuf>,
     /// Folder dialog open, or a folder being checked before opening it.
@@ -448,6 +507,14 @@ pub struct App {
     pub theme_name: theme::ThemeName,
     /// The theme menu of the status bar is open.
     pub theme_menu: bool,
+    /// Theme in use when the menu opened: Escape goes back to it after ↑/↓
+    /// tried others.
+    pub theme_before_menu: Option<theme::ThemeName>,
+    /// The list ↑/↓ move in: the last one clicked.
+    pub list_focus: ListFocus,
+    /// Offset and visible height of the theme menu, the sidebar and the
+    /// Modifications files (`ScrollList` order); 0 high until reported.
+    list_scroll: [(f32, f32); 4],
     /// The branch popup (T-020, T-021), when open.
     pub branch_popup: Option<BranchPopup>,
     /// Width of the project button of the top bar, read from the layout:
@@ -528,6 +595,10 @@ pub struct App {
     select_head_on_load: bool,
     /// Last click on a ref row of the sidebar (double-click: switch).
     last_ref_click: Option<(usize, Instant)>,
+    /// Ref of the sidebar ↑/↓ start from: the last one clicked or reached.
+    ref_cursor: Option<usize>,
+    /// Last file clicked in the "Uncommitted changes" panel (double click).
+    last_wip_click: Option<((String, bool), Instant)>,
     /// Merge bar (T-014), open in place of the highlight bar.
     pub(crate) merge_bar: Option<MergeBar>,
     /// Branch checked out before a merge that stopped on conflicts: "Back
@@ -581,11 +652,16 @@ pub enum Message {
     /// repository is dropped).
     Loaded(PathBuf, Arc<Result<Loaded, RepoError>>),
     Scrolled(scrollable::Viewport),
+    /// A list ↑/↓ keep in sight scrolled: its offset and visible height.
+    ListScrolled(ScrollList, f32, f32),
     SelectRow(usize),
     /// Click on the "Uncommitted changes" row (double-click: `OpenChanges`).
     SelectWip,
     /// A file of that row's summary: the Modifications screen on it.
     OpenChangesAt(String, bool),
+    /// Click on a file of the "Uncommitted changes" panel: its diff below
+    /// (a double click opens Modifications on it).
+    WipFileClicked(String, bool),
     SelectCommit(usize),
     Key(Key, Modifiers),
     ModifiersChanged(Modifiers),
@@ -660,7 +736,12 @@ pub enum Message {
     PickFolder,
     FolderPicked(Result<Option<PathBuf>, String>),
     OpenProject(PathBuf),
-    ProjectChecked(Result<PathBuf, String>),
+    ProjectChecked(Result<PathBuf, (String, Option<PathBuf>)>),
+    /// "Create a repository here": `git init` in the folder that has none.
+    InitRepo(PathBuf),
+    InitDone(Result<PathBuf, String>),
+    /// "Cancel" of the offer to create a repository.
+    DismissInit,
     ProjectsChecked(HashSet<PathBuf>),
     RemoveProject(PathBuf),
     OpenChanges,
@@ -1077,6 +1158,8 @@ impl App {
             settings_open: false,
             settings_error: None,
             projects_error: None,
+            init_offer: None,
+            initing: false,
             projects_missing: HashSet::new(),
             picking: false,
             opening: false,
@@ -1152,6 +1235,9 @@ impl App {
             lang: saved.lang,
             theme_name: saved.theme,
             theme_menu: false,
+            theme_before_menu: None,
+            list_focus: ListFocus::Graph,
+            list_scroll: [(0.0, 0.0); 4],
             branch_popup: None,
             popup_anchor: 0.0,
             new_branch_at: None,
@@ -1192,6 +1278,8 @@ impl App {
             switch_orphans: None,
             select_head_on_load: false,
             last_ref_click: None,
+            ref_cursor: None,
+            last_wip_click: None,
             merge_bar: None,
             merge_return: None,
             merge_ending_commit: false,
@@ -1578,12 +1666,193 @@ impl App {
         ])
     }
 
+    /// Scrolls `list` just enough for the row at `y` (height `h`) to show;
+    /// `fallback` is its height until it reported one.
+    fn reveal_row(&self, list: ScrollList, y: f32, h: f32, fallback: f32) -> Task<Message> {
+        let (offset, seen) = self
+            .list_scroll
+            .get(list as usize)
+            .copied()
+            .unwrap_or_default();
+        let seen = if seen > 0.0 { seen } else { fallback };
+        match keep_in_view(y, h, offset, seen) {
+            Some(to) => operation::scroll_to(
+                Id::new(list.id()),
+                scrollable::AbsoluteOffset {
+                    x: None,
+                    y: Some(to),
+                },
+            ),
+            None => Task::none(),
+        }
+    }
+
+    /// Keeps the theme shown in sight in the menu.
+    fn reveal_menu_theme(&self) -> Task<Message> {
+        self.reveal_row(
+            ScrollList::ThemeMenu,
+            crate::ui::theme_menu_y(self.theme_name),
+            crate::ui::THEME_MENU_ROW_H,
+            crate::ui::theme_menu_list_h(self.window.height),
+        )
+    }
+
+    /// ↑/↓ in the theme menu: the theme shows at once, saved on Enter or
+    /// click, dropped on Escape or a click outside.
+    fn preview_theme(&mut self, delta: isize) -> Task<Message> {
+        let next = self.theme_name.step(&theme::ThemeName::menu_order(), delta);
+        self.theme_name = next;
+        theme::set_theme(next);
+        self.reveal_menu_theme()
+    }
+
+    /// Closes the theme menu: `keep` saves the theme shown, otherwise the
+    /// one in use before the menu opened comes back.
+    fn close_theme_menu(&mut self, keep: bool) -> Task<Message> {
+        self.theme_menu = false;
+        match (self.theme_before_menu.take(), keep) {
+            (Some(b), false) => {
+                self.theme_name = b;
+                theme::set_theme(b);
+                Task::none()
+            }
+            (Some(b), true) if b == self.theme_name => Task::none(),
+            (None, false) => Task::none(),
+            _ => self.save_settings(),
+        }
+    }
+
+    /// ↑/↓ on the themes of Settings (after a click on one): applied and saved.
+    fn step_theme(&mut self, delta: isize) -> Task<Message> {
+        let next = self.theme_name.step(&theme::ThemeName::menu_order(), delta);
+        if next == self.theme_name {
+            return Task::none();
+        }
+        self.theme_name = next;
+        theme::set_theme(next);
+        self.save_settings()
+    }
+
+    /// ↑/↓ on the files of the Modifications screen, in their shown order.
+    fn step_change(&mut self, delta: isize) -> Task<Message> {
+        let files = crate::ui::changes::shown_files(self);
+        if files.is_empty() {
+            return Task::none();
+        }
+        let current = self
+            .change_sel
+            .as_ref()
+            .and_then(|sel| files.iter().position(|(f, _)| f == sel));
+        let next = step_position(current, delta, files.len());
+        if Some(next) == current {
+            return Task::none();
+        }
+        let Some(((path, staged), y)) = files.get(next).cloned() else {
+            return Task::none();
+        };
+        let select = self.update(Message::ChangeSelect(path, staged));
+        let scroll = self.reveal_row(
+            ScrollList::Changes,
+            y,
+            theme::ITEM_H,
+            self.window.height / 2.0,
+        );
+        Task::batch([select, scroll])
+    }
+
+    /// The "Uncommitted changes" panel is shown (its file diff is wanted).
+    pub fn wip_preview_shown(&self) -> bool {
+        self.wip_selected
+            && self.detail_open
+            && !self.changes_open
+            && self.list_focus == ListFocus::WipFiles
+    }
+
+    /// ↑/↓ on the files of the "Uncommitted changes" panel (after a click
+    /// on one), in its order: staged, then unstaged.
+    fn step_wip_file(&mut self, delta: isize) -> Task<Message> {
+        let files = crate::ui::wip_files(self);
+        if files.is_empty() {
+            return Task::none();
+        }
+        let current = self
+            .change_sel
+            .as_ref()
+            .and_then(|sel| files.iter().position(|f| f == sel));
+        let next = step_position(current, delta, files.len());
+        if Some(next) == current {
+            return Task::none();
+        }
+        let Some((path, staged)) = files.get(next).cloned() else {
+            return Task::none();
+        };
+        let y = crate::ui::detail::wip_row_y(self, &path, staged);
+        let select = self.update(Message::ChangeSelect(path, staged));
+        let scroll = match y {
+            Some(y) => self.reveal_row(
+                ScrollList::Wip,
+                y,
+                theme::ITEM_H,
+                crate::ui::current_size(self, crate::sizes::Divider::DetailSplit),
+            ),
+            None => Task::none(),
+        };
+        Task::batch([select, scroll])
+    }
+
+    /// ↑/↓ on the branches and tags of the left pane (after a click on one):
+    /// the next one is highlighted and its commit selected.
+    fn step_ref(&mut self, delta: isize) -> Task<Message> {
+        let Some(loaded) = self.loaded() else {
+            return Task::none();
+        };
+        let refs = crate::ui::sidebar::shown_refs(self, loaded);
+        if refs.is_empty() {
+            // Nothing listed (filter): the graph moves instead.
+            return self.move_selection(delta);
+        }
+        let current = self
+            .ref_cursor
+            .and_then(|c| refs.iter().position(|i| *i == c))
+            .or_else(|| {
+                let sel = self.selected?;
+                refs.iter()
+                    .position(|i| loaded.data.refs.get(*i).is_some_and(|r| r.target == sel))
+            });
+        let next = step_position(current, delta, refs.len());
+        if Some(next) == current {
+            return Task::none();
+        }
+        let Some(&index) = refs.get(next) else {
+            return Task::none();
+        };
+        let y = crate::ui::sidebar::row_y(self, loaded, index);
+        self.ref_cursor = Some(index);
+        // As a click (shows hidden branches first), never toggling it off.
+        self.highlight = None;
+        let select = self.click_ref(index);
+        let scroll = match y {
+            Some(y) => self.reveal_row(
+                ScrollList::Sidebar,
+                y,
+                theme::ITEM_H,
+                self.window.height - 2.0 * theme::STATUS_H,
+            ),
+            None => Task::none(),
+        };
+        Task::batch([select, scroll])
+    }
+
     /// Previous / next file of the full-window diff (keyboard).
     fn step_file(&mut self, delta: isize) -> Task<Message> {
         let Some(Ok(detail)) = &self.detail else {
             return Task::none();
         };
-        let n = detail.files.len();
+        let mut n = detail.files.len();
+        if !self.diff_full {
+            // The detail panel lists the first files only.
+            n = n.min(crate::ui::detail::MAX_FILES);
+        }
         if n == 0 {
             return Task::none();
         }
@@ -1746,8 +2015,26 @@ impl App {
             | Message::Reload => true,
             _ => false,
         };
-        if self.theme_menu && shortcut {
-            self.theme_menu = false;
+        if self.theme_menu {
+            if let Message::Key(key, _) = &message {
+                // Every key stays in the menu (none moves the screen below).
+                return match key.as_ref() {
+                    Key::Named(Named::ArrowDown) => self.preview_theme(1),
+                    Key::Named(Named::ArrowUp) => self.preview_theme(-1),
+                    Key::Named(Named::Home) => {
+                        self.preview_theme(-(theme::ThemeName::ALL.len() as isize))
+                    }
+                    Key::Named(Named::End) => {
+                        self.preview_theme(theme::ThemeName::ALL.len() as isize)
+                    }
+                    Key::Named(Named::Enter) => self.close_theme_menu(true),
+                    _ => Task::none(),
+                };
+            }
+            if shortcut {
+                // The menu closes; the theme tried with ↑/↓ is dropped.
+                let _ = self.close_theme_menu(false);
+            }
         }
         // The branch popup open: every key is its own (never the graph's),
         // and a shortcut closes it, as it does the theme menu.
@@ -1902,6 +2189,10 @@ impl App {
                             self.path = last;
                             return Task::batch([self.reload(), self.refresh_changes()]);
                         }
+                        // Not a repository (and not the shortcut's "."): one can be created.
+                        let welcome = self.implicit && self.path.as_os_str() == ".";
+                        self.init_offer = (matches!(err, RepoError::NotARepo(_)) && !welcome)
+                            .then(|| self.path.clone());
                         self.state = LoadState::Failed(err.to_string());
                         return Task::batch([
                             self.check_projects(),
@@ -1917,12 +2208,19 @@ impl App {
                 }
                 Task::none()
             }
+            Message::ListScrolled(list, offset, height) => {
+                if let Some(slot) = self.list_scroll.get_mut(list as usize) {
+                    *slot = (offset, height);
+                }
+                Task::none()
+            }
             Message::Scrolled(viewport) => {
                 self.scroll_y = viewport.absolute_offset().y;
                 self.viewport_h = viewport.bounds().height;
                 Task::none()
             }
             Message::SelectRow(commit) => {
+                self.list_focus = ListFocus::Graph;
                 let double = self.click(ListRow::Commit(commit));
                 let select = self.select(commit, false);
                 if double {
@@ -1932,6 +2230,7 @@ impl App {
                 }
             }
             Message::SelectWip => {
+                self.list_focus = ListFocus::Graph;
                 let double = self.click(ListRow::Wip);
                 let select = self.select_wip();
                 if double {
@@ -1950,7 +2249,29 @@ impl App {
                 self.settings_open = false;
                 self.select(commit, true)
             }
+            Message::Key(key, _) if self.settings_open && !self.rules_shown() => {
+                match (self.list_focus, key.as_ref()) {
+                    (ListFocus::Themes, Key::Named(Named::ArrowDown)) => self.step_theme(1),
+                    (ListFocus::Themes, Key::Named(Named::ArrowUp)) => self.step_theme(-1),
+                    _ => Task::none(),
+                }
+            }
             Message::Key(..) if self.conflicts_open && self.merge.is_some() => Task::none(),
+            Message::Key(key, _)
+                if self.changes_open
+                    && self.confirm.is_none()
+                    && !self.subject_focused
+                    && !self.pr_open
+                    && !self.projects_open
+                    && !self.settings_open
+                    && !self.rules_shown() =>
+            {
+                match key.as_ref() {
+                    Key::Named(Named::ArrowDown) => self.step_change(1),
+                    Key::Named(Named::ArrowUp) => self.step_change(-1),
+                    _ => Task::none(),
+                }
+            }
             Message::Key(..)
                 if self.changes_open
                     || self.pr_open
@@ -1963,7 +2284,22 @@ impl App {
             Message::Key(key, modifiers) if self.diff_full => self.diff_key(&key, modifiers),
             Message::Key(key, modifiers) => {
                 let page = (self.viewport_h / theme::ROW_H).floor().max(1.0) as isize;
+                // While the merge bar is open, a click on a branch picks it:
+                // ↑/↓ stay on the graph rather than pick one.
+                let side = self.list_focus == ListFocus::Sidebar
+                    && self.sidebar_open
+                    && self.merge_bar.is_none();
+                let files = self.list_focus == ListFocus::DetailFiles
+                    && self.detail_open
+                    && self.selected.is_some();
+                let wip_files = self.list_focus == ListFocus::WipFiles && self.wip_preview_shown();
                 match key.as_ref() {
+                    Key::Named(Named::ArrowDown) if side => self.step_ref(1),
+                    Key::Named(Named::ArrowUp) if side => self.step_ref(-1),
+                    Key::Named(Named::ArrowDown) if wip_files => self.step_wip_file(1),
+                    Key::Named(Named::ArrowUp) if wip_files => self.step_wip_file(-1),
+                    Key::Named(Named::ArrowDown) if files => self.step_file(1),
+                    Key::Named(Named::ArrowUp) if files => self.step_file(-1),
                     Key::Named(Named::ArrowDown) => self.move_selection(1),
                     Key::Named(Named::ArrowUp) => self.move_selection(-1),
                     Key::Named(Named::PageDown) => self.move_selection(page),
@@ -1997,7 +2333,7 @@ impl App {
             }
             Message::Escape => {
                 if self.theme_menu {
-                    self.theme_menu = false;
+                    return self.close_theme_menu(false);
                 } else if self.branch_popup.is_some() {
                     return self.branch_popup_escape();
                 } else if self.rules_editor.as_ref().is_some_and(|r| r.confirm_leave) {
@@ -2053,8 +2389,10 @@ impl App {
                     return self.run_search();
                 } else if self.highlight.is_some() {
                     self.highlight = None;
+                    self.list_focus = ListFocus::Graph;
                 } else {
                     self.detail_open = false;
+                    self.list_focus = ListFocus::Graph;
                 }
                 Task::none()
             }
@@ -2437,7 +2775,25 @@ impl App {
                 self.recheck();
                 Task::batch([shown, next])
             }
+            Message::WipFileClicked(path, staged) => {
+                let now = Instant::now();
+                let key = (path, staged);
+                let double = self
+                    .last_wip_click
+                    .as_ref()
+                    .is_some_and(|(k, t)| *k == key && now.duration_since(*t) < DOUBLE_CLICK);
+                self.last_wip_click = (!double).then(|| (key.clone(), now));
+                let (path, staged) = key;
+                if double {
+                    return self.update(Message::OpenChangesAt(path, staged));
+                }
+                self.list_focus = ListFocus::WipFiles;
+                self.update(Message::ChangeSelect(path, staged))
+            }
             Message::ChangeSelect(path, staged) => {
+                if self.changes_open {
+                    self.list_focus = ListFocus::Changes;
+                }
                 self.change_sel = Some((path.clone(), staged));
                 self.change_diff = None;
                 self.diff_stale = false;
@@ -2589,13 +2945,16 @@ impl App {
                 self.load_worktrees()
             }
             Message::ToggleThemeMenu => {
-                self.theme_menu = !self.theme_menu;
-                Task::none()
+                if self.theme_menu {
+                    return self.close_theme_menu(false);
+                }
+                self.theme_menu = true;
+                self.theme_before_menu = Some(self.theme_name);
+                // A low window: the current theme may be below the fold.
+                self.list_scroll[ScrollList::ThemeMenu as usize] = (0.0, 0.0);
+                self.reveal_menu_theme()
             }
-            Message::CloseThemeMenu => {
-                self.theme_menu = false;
-                Task::none()
-            }
+            Message::CloseThemeMenu => self.close_theme_menu(false),
             Message::CloseRequested(id) => window::is_maximized(id).map(Message::CloseWindow),
             Message::CloseWindow(maximized) => {
                 self.window_maximized = maximized;
@@ -2622,7 +2981,14 @@ impl App {
                 self.save_settings()
             }
             Message::SetTheme(name) => {
-                self.theme_menu = false;
+                if self.theme_menu {
+                    self.theme_name = name;
+                    theme::set_theme(name);
+                    return self.close_theme_menu(true);
+                }
+                if self.settings_open {
+                    self.list_focus = ListFocus::Themes;
+                }
                 if self.theme_name == name {
                     return Task::none();
                 }
@@ -2779,7 +3145,13 @@ impl App {
                 Task::none()
             }
             Message::OpenChangedFile(path) => self.editor_update(EditorMsg::Open(path, None)),
-            Message::Editor(m) => self.editor_update(m),
+            Message::Editor(m) => {
+                // Typing in the command field: the arrows are the field's.
+                if matches!(m, EditorMsg::CommandChanged(_)) {
+                    self.list_focus = ListFocus::Graph;
+                }
+                self.editor_update(m)
+            }
             Message::AskDiscard(..) if self.committing => Task::none(),
             Message::AskDiscard(row, paths) => {
                 self.discard_confirm = (!paths.is_empty()).then_some((row, paths));
@@ -3184,6 +3556,8 @@ impl App {
             // Over the screen it was opened from, which stays as it is (its
             // flags kept): `view` and Escape test `settings_open` first.
             Message::ToggleSettings => {
+                // Back in Settings, the arrows wait for a click on a theme.
+                self.list_focus = ListFocus::Graph;
                 self.settings_open = true;
                 self.editor_detect()
             }
@@ -3251,6 +3625,7 @@ impl App {
                     Task::none()
                 };
                 self.projects_error = None;
+                self.init_offer = None;
                 Task::batch([self.check_projects(), worktrees])
             }
             Message::ProjectsChecked(missing) => {
@@ -3260,6 +3635,7 @@ impl App {
             Message::CloseProjects => {
                 self.projects_open = false;
                 self.projects_error = None;
+                self.init_offer = None;
                 // The list is rebuilt: back where it was.
                 operation::scroll_to(
                     Id::new(LIST_ID),
@@ -3275,6 +3651,7 @@ impl App {
                 }
                 self.picking = true;
                 self.projects_error = None;
+                self.init_offer = None;
                 // Start next to the current repository: projects are often siblings.
                 let start = self
                     .loaded()
@@ -3318,11 +3695,50 @@ impl App {
                         Task::none()
                     }
                     Ok(workdir) => self.switch_to(workdir),
-                    Err(e) => {
+                    Err((e, not_a_repo)) => {
                         self.projects_error = Some(e);
+                        self.init_offer = not_a_repo;
                         Task::none()
                     }
                 }
+            }
+            Message::InitRepo(path) => {
+                if self.initing {
+                    return Task::none();
+                }
+                self.initing = true;
+                Task::perform(
+                    background(move || crate::init::init(&path).map_err(|e| e.to_string())),
+                    |r| {
+                        Message::InitDone(r.unwrap_or_else(|| {
+                            Err(i18n::tr("operation interrupted", "opération interrompue").into())
+                        }))
+                    },
+                )
+            }
+            Message::InitDone(result) => {
+                self.initing = false;
+                match result {
+                    // The user went elsewhere while git ran: nothing to open.
+                    Ok(_) if self.init_offer.take().is_none() => Task::none(),
+                    // A fetch started meanwhile would end on the new repository.
+                    Ok(_) if self.remote_busy.is_some() || self.branch_busy => {
+                        self.projects_error = Some(busy_switch().into());
+                        Task::none()
+                    }
+                    Ok(workdir) => self.switch_to(workdir),
+                    Err(e) => {
+                        self.projects_error = Some(e);
+                        self.init_offer = None;
+                        Task::none()
+                    }
+                }
+            }
+            Message::DismissInit => {
+                self.init_offer = None;
+                self.projects_error = None;
+                self.init_offer = None;
+                Task::none()
             }
             Message::RemoveProject(path) => {
                 self.projects.retain(|p| *p != path);
@@ -3373,7 +3789,10 @@ impl App {
                     Task::none()
                 }
             }
-            Message::SelectFile(i) => self.show_file(i),
+            Message::SelectFile(i) => {
+                self.list_focus = ListFocus::DetailFiles;
+                self.show_file(i)
+            }
             Message::OpenDiffFull => {
                 match &self.detail {
                     // No file, or the detail failed: nothing to show.
@@ -3488,6 +3907,8 @@ impl App {
                 Task::none()
             }
             Message::RefClicked(i) => {
+                self.list_focus = ListFocus::Sidebar;
+                self.ref_cursor = Some(i);
                 // Checked before the click toggles the highlight off.
                 let now = Instant::now();
                 let double = switch::is_double_click(self.last_ref_click, i, now);
@@ -3577,6 +3998,7 @@ impl App {
                 }
             }
             Message::OpenSearch => {
+                self.list_focus = ListFocus::Graph;
                 // The search selects commits of the list: leave the diff first.
                 self.diff_full = false;
                 self.changes_open = false;
@@ -3721,7 +4143,8 @@ impl App {
             lang: self.lang,
             only_current: self.only_current,
             changes_tree: self.changes_tree,
-            theme: self.theme_name,
+            // A theme tried in the menu is not saved until kept.
+            theme: self.theme_before_menu.unwrap_or(self.theme_name),
             diff_split: self.diff_layout == DiffLayout::Split,
             conflicts_columns: self.conflicts_view == ConflictsView::Columns,
             sidebar: self.sidebar_open,
@@ -4081,7 +4504,7 @@ impl App {
                     self.diff_stale = false;
                     self.clear_pick();
                 }
-                if !self.changes_open {
+                if !self.changes_open && !self.wip_preview_shown() {
                     // Screen closed: the diff is reloaded when it opens.
                     self.diff_stale = false;
                     return Task::none();
@@ -4261,11 +4684,20 @@ impl App {
         }
         self.opening = true;
         self.projects_error = None;
+        self.init_offer = None;
         Task::perform(
-            background(move || repo::workdir_of(&path).map_err(|e| e.to_string())),
+            background(move || {
+                repo::workdir_of(&path).map_err(|e| {
+                    let offer = matches!(e, RepoError::NotARepo(_)).then(|| path.clone());
+                    (e.to_string(), offer)
+                })
+            }),
             |r| {
                 Message::ProjectChecked(r.unwrap_or_else(|| {
-                    Err(i18n::tr("check interrupted", "vérification interrompue").into())
+                    Err((
+                        i18n::tr("check interrupted", "vérification interrompue").into(),
+                        None,
+                    ))
                 }))
             },
         )
@@ -4306,6 +4738,7 @@ impl App {
         self.implicit = false;
         self.projects_open = false;
         self.projects_error = None;
+        self.init_offer = None;
         self.open_input.clear();
         self.scroll_y = 0.0;
         self.ref_filter.clear();
@@ -4357,6 +4790,8 @@ impl App {
 
     /// Indices into the commit list are stale after a reload.
     fn reset_after_reload(&mut self) {
+        self.list_focus = ListFocus::Graph;
+        self.ref_cursor = None;
         self.selected = None;
         self.wip_selected = false;
         self.detail = None;
@@ -4432,6 +4867,14 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keep_in_view_scrolls_only_when_the_row_leaves() {
+        // Visible: 100..300.
+        assert_eq!(keep_in_view(150.0, 24.0, 100.0, 200.0), None);
+        assert_eq!(keep_in_view(80.0, 24.0, 100.0, 200.0), Some(80.0));
+        assert_eq!(keep_in_view(290.0, 24.0, 100.0, 200.0), Some(114.0));
+    }
 
     #[test]
     fn wip_row_shifts_the_commits_by_one() {

@@ -261,7 +261,7 @@ fn appearance(app: &App) -> Element<'_, Message> {
         column![
             caption(
                 i18n::tr("Theme", "Thème"),
-                None,
+                Some("↑ ↓"),
                 i18n::tr(
                     "Colours of the whole interface, graph included.",
                     "Couleurs de toute l'interface, graphe compris.",
@@ -290,34 +290,43 @@ fn appearance(app: &App) -> Element<'_, Message> {
     )
 }
 
-/// The four theme families in a 2 × 2 grid, each a title and its themes
-/// (the items of the status bar menu).
+/// The themes family by family, in two balanced columns read down the
+/// first then down the second (the order of ↑/↓, `ThemeName::menu_order`,
+/// as the status bar menu). A family cut between the columns shows its
+/// title again at the top of the second.
 fn theme_grid(app: &App) -> Element<'_, Message> {
-    let family = |(en, fr, themes): &(&'static str, &'static str, &'static [theme::ThemeName])| {
-        let mut list = column![
-            container(
-                text(i18n::tr(en, fr))
-                    .size(12)
-                    .color(theme::p().text_2)
-                    .wrapping(Wrapping::None),
-            )
-            .padding(Padding::from([4.0, 8.0]))
-        ]
-        .width(Fill);
-        for &t in *themes {
-            list = list.push(theme_item(t, t == app.theme_name));
+    let order = theme::ThemeName::menu_order();
+    let (first, second) = order.split_at(order.len().div_ceil(2));
+    row![theme_column(app, first), theme_column(app, second)]
+        .spacing(16)
+        .into()
+}
+
+/// A column of the theme grid: each family title above the themes it starts.
+fn theme_column<'a>(app: &App, themes: &[theme::ThemeName]) -> Element<'a, Message> {
+    let mut list = column![].width(Fill);
+    let mut last = None;
+    for &t in themes {
+        let family = theme::ThemeName::GROUPS
+            .iter()
+            .position(|(_, _, g)| g.contains(&t));
+        if family != last
+            && let Some((en, fr, _)) = family.and_then(|f| theme::ThemeName::GROUPS.get(f))
+        {
+            list = list.push(
+                container(
+                    text(i18n::tr(en, fr))
+                        .size(12)
+                        .color(theme::p().text_2)
+                        .wrapping(Wrapping::None),
+                )
+                .padding(Padding::from([4.0, 8.0])),
+            );
         }
-        Element::from(list)
-    };
-    let mut grid = column![].spacing(16);
-    for pair in theme::ThemeName::GROUPS.chunks(2) {
-        let mut line = row![].spacing(16);
-        for group in pair {
-            line = line.push(family(group));
-        }
-        grid = grid.push(line);
+        list = list.push(theme_item(t, t == app.theme_name));
+        last = family;
     }
-    grid.into()
+    list.into()
 }
 
 fn display(app: &App) -> Element<'_, Message> {

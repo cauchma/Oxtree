@@ -237,6 +237,25 @@ impl ThemeName {
         ThemeName::ALL.into_iter().find(|t| t.key() == key)
     }
 
+    /// The themes family by family (`GROUPS`): the order of the status
+    /// bar menu and of Settings, that ↑/↓ follow.
+    pub fn menu_order() -> Vec<ThemeName> {
+        Self::GROUPS
+            .iter()
+            .flat_map(|(_, _, g)| g.iter().copied())
+            .collect()
+    }
+
+    /// The theme `delta` places from `self` in `order`, stopping at the ends.
+    pub fn step(self, order: &[ThemeName], delta: isize) -> ThemeName {
+        let Some(pos) = order.iter().position(|t| *t == self) else {
+            return order.first().copied().unwrap_or(self);
+        };
+        let last = order.len().saturating_sub(1) as isize;
+        let next = (pos as isize + delta).clamp(0, last) as usize;
+        order.get(next).copied().unwrap_or(self)
+    }
+
     /// Colours of this theme (the menu shows a preview of each).
     pub fn palette(self) -> &'static Palette {
         match self {
@@ -1147,7 +1166,9 @@ static FRANCE: Palette = Palette {
     },
 };
 
-/// Belgium: deep obsidian black canvas with Belgian gold and crimson accents.
+/// Belgium: the flag's black as the canvas, its yellow for selection,
+/// buttons, links and focused fields, its red for avatars and the second
+/// lane (deletions stay a softer salmon: red would read as an error).
 static BELGIUM: Palette = Palette {
     app_bg: rgb(0x121110),
     panel_bg: rgb(0x181715),
@@ -1169,9 +1190,9 @@ static BELGIUM: Palette = Palette {
     scroller: rgb(0x423D36),
     scroller_hover: rgb(0x5E564C),
     lanes: [
-        rgb(0x7AB8F5),
-        rgb(0xF46B75),
         rgb(0xF5D033),
+        rgb(0xF05A62),
+        rgb(0x7AB8F5),
         rgb(0xFF9F5A),
         rgb(0x5DD484),
     ],
@@ -1191,8 +1212,8 @@ static BELGIUM: Palette = Palette {
     link: rgb(0xF7D84E),
     link_hover: rgb(0xFCE47A),
     link_pressed: rgb(0xFFF0A8),
-    avatar_bg: rgb(0x332914),
-    avatar_text: rgb(0xF7D84E),
+    avatar_bg: rgb(0x3D1519),
+    avatar_text: rgb(0xFF6B73),
     shadow: Color {
         a: 0.45,
         ..Color::BLACK
@@ -2138,6 +2159,16 @@ mod tests {
         assert_eq!(flat.len(), ThemeName::ALL.len());
         flat.sort_by_key(|t| t.index());
         assert_eq!(flat, ThemeName::ALL);
+    }
+
+    #[test]
+    fn step_stops_at_the_ends() {
+        let order = ThemeName::menu_order();
+        let first = order[0];
+        let last = order[order.len() - 1];
+        assert_eq!(first.step(&order, -1), first);
+        assert_eq!(last.step(&order, 1), last);
+        assert_eq!(first.step(&order, 1), order[1]);
     }
 
     #[test]
