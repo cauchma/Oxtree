@@ -79,6 +79,10 @@ pub enum Icon {
         warning: bool,
         color: Color,
     },
+    /// Prompt ">_" (git console), in that colour.
+    Terminal(Color),
+    /// Four corners pointing in (leave full window).
+    Collapse,
 }
 
 /// Icon of a file of the changed files list, by type (issue #13): one hue
@@ -414,6 +418,33 @@ impl<Message> canvas::Program<Message> for Icon {
                     corner((14.0, 4.0), (20.0, 4.0), (20.0, 10.0)),
                     corner((20.0, 14.0), (20.0, 20.0), (14.0, 20.0)),
                     corner((10.0, 20.0), (4.0, 20.0), (4.0, 14.0)),
+                ] {
+                    frame.stroke(&path, stroke(c, 2.0));
+                }
+            }
+            Icon::Terminal(c) => {
+                let chevron = Path::new(|b| {
+                    b.move_to(p(5.0, 7.0));
+                    b.line_to(p(10.0, 12.0));
+                    b.line_to(p(5.0, 17.0));
+                });
+                frame.stroke(&chevron, stroke(c, 2.2));
+                frame.stroke(&Path::line(p(12.0, 17.0), p(19.0, 17.0)), stroke(c, 2.2));
+            }
+            Icon::Collapse => {
+                let c = theme::p().text_2;
+                let corner = |a: (f32, f32), b: (f32, f32), d: (f32, f32)| {
+                    Path::new(|p_| {
+                        p_.move_to(p(a.0, a.1));
+                        p_.line_to(p(b.0, b.1));
+                        p_.line_to(p(d.0, d.1));
+                    })
+                };
+                for path in [
+                    corner((4.0, 10.0), (10.0, 10.0), (10.0, 4.0)),
+                    corner((14.0, 4.0), (14.0, 10.0), (20.0, 10.0)),
+                    corner((20.0, 14.0), (14.0, 14.0), (14.0, 20.0)),
+                    corner((10.0, 20.0), (10.0, 14.0), (4.0, 14.0)),
                 ] {
                     frame.stroke(&path, stroke(c, 2.0));
                 }

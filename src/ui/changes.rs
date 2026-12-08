@@ -1165,7 +1165,7 @@ fn commit_form(app: &App) -> Element<'_, Message> {
 fn completion_layer<'a>(typed: &'a str, rest: &'a str) -> Element<'a, Message> {
     let spans: Vec<Span<'a, (), iced::Font>> = vec![
         span(typed).color(Color::TRANSPARENT),
-        span(rest).color(theme::p().text_muted),
+        span(rest).color(theme::p().dim_text),
     ];
     let key = container(text("Tab").size(11).color(theme::p().text_2))
         .padding(Padding::from([0.0, 5.0]))
@@ -1639,9 +1639,17 @@ pub fn view(app: &App) -> Element<'_, Message> {
     if let Some(banner) = conflicts::merge_banner(app) {
         screen = screen.push(banner);
     }
-    screen = screen.push(body);
-    // Same status bar as the graph, theme choice included (issue #11).
+    screen = screen.push(
+        container(body)
+            .height(super::console::screen_height(app))
+            .clip(true),
+    );
+    // Same status bar as the graph, theme choice included (issue #11), and
+    // the git console above it.
     if let Some(loaded) = app.loaded() {
+        if app.console.open {
+            screen = screen.push(super::console::panel(app, loaded));
+        }
         screen = screen.push(hline()).push(status_bar(app, loaded));
     }
     screen.into()

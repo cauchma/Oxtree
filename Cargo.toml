@@ -7,4 +7,4 @@ edition = "2024"
 
 [dependencies]
 git2 = "0.21"
-iced = { version = "0.14", features = ["canvas"] }
+iced = { version = "0.14", features = ["canvas", "advanced"] }

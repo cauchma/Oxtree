@@ -4,6 +4,7 @@ mod branch_popup;
 pub(crate) mod changes;
 mod commit_list;
 mod conflicts;
+pub(crate) mod console;
 pub(crate) mod detail;
 pub(crate) use detail::wip_files;
 mod graph_canvas;
@@ -57,6 +58,7 @@ pub fn panel_height(app: &App) -> f32 {
         - banner
         - search
         - (theme::STATUS_H + 1.0)
+        - console::docked_height(app)
 }
 
 /// Height of the result notice under the top bar (0 when there is none): one
@@ -113,7 +115,14 @@ fn notice_parts(msg: &str) -> (&str, Vec<&str>) {
 
 /// Allowed range of the size behind `divider` for the current window.
 pub fn size_bounds(app: &App, divider: Divider) -> (f32, f32) {
-    let (min, max) = sizes::bounds(divider, app.window, panel_height(app));
+    // Only the detail split depends on the panel height (which depends on
+    // the console height: asking it for the console would loop).
+    let panel_h = if divider == Divider::DetailSplit {
+        panel_height(app)
+    } else {
+        0.0
+    };
+    let (min, max) = sizes::bounds(divider, app.window, panel_h);
     if matches!(divider, Divider::Graph) {
         // The graph never takes the description's last 160 px; bounding the
         // size itself (not only the drawing) keeps dragging responsive.
@@ -156,6 +165,7 @@ pub fn current_size(app: &App, divider: Divider) -> f32 {
         Divider::Author => s.author,
         Divider::Commit => s.commit,
         Divider::Date => s.date,
+        Divider::Console => s.console,
     };
     let (min, max) = size_bounds(app, divider);
     value.clamp(min, max)
@@ -1368,15 +1378,23 @@ fn main_screen<'a>(app: &'a App, loaded: &'a Loaded) -> Element<'a, Message> {
         diff_view,
     ];
 
-    let (search_bar, search_line) = if app.search.open {
+    let (search_bar, search_line) = if app.search.open && !app.console.full {
         (search::bar(app), hline())
     } else {
         (empty(), empty())
     };
+    let console_panel = if app.console.open {
+        console::panel(app, loaded)
+    } else {
+        empty()
+    };
     column![
         search_bar,
         search_line,
-        container(middle).height(Fill),
+        container(middle)
+            .height(console::screen_height(app))
+            .clip(true),
+        console_panel,
         hline(),
         status_bar(app, loaded),
     ]
@@ -1394,7 +1412,9 @@ pub(super) fn status_bar<'a>(app: &'a App, loaded: &'a Loaded) -> Element<'a, Me
             .color(theme::p().text_muted)
             .wrapping(Wrapping::None)
     };
-    let mut bar = row![].spacing(16).align_y(Alignment::Center);
+    let mut bar = row![console::status_toggle(app)]
+        .spacing(16)
+        .align_y(Alignment::Center);
 
     if app.diff_full && app.selected.is_some() {
         bar = bar.push(small(

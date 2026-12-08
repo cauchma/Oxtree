@@ -1418,6 +1418,8 @@ pub const CONTROL_S: f32 = 24.0;
 pub const COLUMN_HEADER_H: f32 = 32.0;
 pub const BAR_H: f32 = 36.0;
 pub const STATUS_H: f32 = 28.0;
+/// Git console panel, default height.
+pub const CONSOLE_H: f32 = 280.0;
 /// Top bar (10 px padding around 28 px controls, the height of the project
 /// and branch buttons) and search bar (two rows).
 pub const TOP_BAR_H: f32 = 48.0;
@@ -1953,6 +1955,18 @@ pub fn input_invalid(invalid: bool) -> impl Fn(&Theme, text_input::Status) -> te
     }
 }
 
+/// Git console prompt: no box, the text sits on the panel.
+pub fn console_input(_: &Theme, _: text_input::Status) -> text_input::Style {
+    text_input::Style {
+        background: Color::TRANSPARENT.into(),
+        border: Border::default(),
+        icon: p().text_muted,
+        placeholder: p().text_muted,
+        value: p().text,
+        selection: alpha(p().link, 0.35),
+    }
+}
+
 /// Multi-line field (commit and pull request descriptions), like `input`.
 pub fn editor_style(_: &Theme, status: text_editor::Status) -> text_editor::Style {
     let border = match status {
@@ -1969,6 +1983,17 @@ pub fn editor_style(_: &Theme, status: text_editor::Status) -> text_editor::Styl
         },
         placeholder: p().text_muted,
         value: p().text,
+        selection: alpha(p().link, 0.35),
+    }
+}
+
+/// Output of the git console: text that can be selected, nothing around it.
+pub fn console_output(_: &Theme, _: text_editor::Status) -> text_editor::Style {
+    text_editor::Style {
+        background: Color::TRANSPARENT.into(),
+        border: Border::default(),
+        placeholder: p().text_muted,
+        value: p().text_2,
         selection: alpha(p().link, 0.35),
     }
 }

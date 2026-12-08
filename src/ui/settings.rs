@@ -369,6 +369,16 @@ fn display(app: &App) -> Element<'_, Message> {
                 Message::ToggleSidebar,
             ),
             switch(
+                i18n::tr("Git console", "Console Git"),
+                Some(i18n::tr("Ctrl+`", "Ctrl+²")),
+                i18n::tr(
+                    "Type git commands in this project, with Tab completion.",
+                    "Taper des commandes git dans ce projet, avec complétion Tab.",
+                ),
+                app.console.open,
+                Message::ToggleConsole,
+            ),
+            switch(
                 i18n::tr("On origin only", "Sur origin seulement"),
                 None,
                 i18n::tr(

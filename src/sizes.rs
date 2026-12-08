@@ -23,12 +23,14 @@ pub enum Divider {
     Author,
     Commit,
     Date,
+    /// Top edge of the git console (anchored at the bottom).
+    Console,
 }
 
 impl Divider {
     /// Whether the divider moves vertically (it splits rows, not columns).
     pub fn vertical(self) -> bool {
-        self == Divider::DetailSplit
+        matches!(self, Divider::DetailSplit | Divider::Console)
     }
 
     /// +1 when moving the divider right / down makes the size bigger, -1 when
@@ -36,7 +38,11 @@ impl Divider {
     fn direction(self) -> f32 {
         match self {
             Divider::Sidebar | Divider::DiffFiles | Divider::Graph | Divider::DetailSplit => 1.0,
-            Divider::Detail | Divider::Author | Divider::Commit | Divider::Date => -1.0,
+            Divider::Detail
+            | Divider::Author
+            | Divider::Commit
+            | Divider::Date
+            | Divider::Console => -1.0,
         }
     }
 }
@@ -55,6 +61,7 @@ pub struct Sizes {
     pub author: f32,
     pub commit: f32,
     pub date: f32,
+    pub console: f32,
 }
 
 impl Default for Sizes {
@@ -68,6 +75,7 @@ impl Default for Sizes {
             author: theme::COL_AUTHOR,
             commit: theme::COL_COMMIT,
             date: theme::COL_DATE,
+            console: theme::CONSOLE_H,
         }
     }
 }
@@ -83,6 +91,7 @@ impl Sizes {
             Divider::Author => self.author = value,
             Divider::Commit => self.commit = value,
             Divider::Date => self.date = value,
+            Divider::Console => self.console = value,
         }
     }
 
@@ -102,6 +111,7 @@ impl Sizes {
             Divider::Author => self.author = default.author,
             Divider::Commit => self.commit = default.commit,
             Divider::Date => self.date = default.date,
+            Divider::Console => self.console = default.console,
         }
     }
 }
@@ -120,6 +130,12 @@ pub fn bounds(divider: Divider, window: Size, panel_h: f32) -> (f32, f32) {
         Divider::Author => (60.0, 400.0),
         Divider::Commit => (60.0, 200.0),
         Divider::Date => (70.0, 260.0),
+        // Header, prompt and four lines at least; the screen above keeps
+        // 220 px between the top bar and the status bar.
+        Divider::Console => (
+            160.0,
+            window.height - theme::TOP_BAR_H - (theme::STATUS_H + 1.0) - theme::DIVIDER_HIT - 220.0,
+        ),
     };
     (min, max.max(min))
 }
@@ -198,6 +214,7 @@ mod tests {
             Divider::Author,
             Divider::Commit,
             Divider::Date,
+            Divider::Console,
         ] {
             let (min, max) = bounds(d, tiny, 100.0);
             assert!(min <= max, "{d:?}");

@@ -13,6 +13,7 @@ use iced::{Element, Point, Size, Subscription, Task, event, mouse, window};
 use crate::branch;
 use crate::changes::{self, ChangeCount, Changes};
 use crate::commit_rules::{self, Level, RuleError, Violation};
+use crate::console::{self, Console};
 use crate::format;
 use crate::graph::{self, Graph};
 use crate::i18n::{self, Lang};
@@ -63,6 +64,8 @@ pub const SIDEBAR_ID: &str = "sidebar";
 pub const THEME_MENU_ID: &str = "theme-menu";
 pub const CHANGES_LIST_ID: &str = "changes-list";
 pub const WIP_LIST_ID: &str = "wip-list";
+pub const CONSOLE_ID: &str = "console-input";
+pub const CONSOLE_OUT_ID: &str = "console-output";
 fn busy_switch() -> &'static str {
     i18n::tr(
         "A network operation is in progress: wait for it to finish before switching projects.",
@@ -612,6 +615,8 @@ pub struct App {
     conflicts_on_load: bool,
     /// "Open files with" and the editors found for it.
     pub(crate) editor: EditorState,
+    /// Git console panel (Ctrl+`).
+    pub console: Console,
 }
 
 #[derive(Debug, Clone)]
@@ -900,6 +905,37 @@ pub enum Message {
     ToggleMergeBar,
     /// The branch popup (T-020).
     BranchPopup(PopupMsg),
+    /// Show / hide the git console.
+    ToggleConsole,
+    /// Git console: full window / docked at the bottom.
+    ConsoleFull,
+    ConsoleInput(String),
+    ConsoleSubmit,
+    /// Click on an item of the completion list.
+    ConsolePick(usize),
+    ConsoleClear,
+    /// Click in the panel: the cursor goes to the prompt.
+    ConsoleFocus,
+    /// Button released in the panel: the cursor goes to the prompt, unless
+    /// output text was just selected.
+    ConsoleRelease,
+    /// Selection, scroll… in the output (it is read-only).
+    ConsoleOut(text_editor::Action),
+    /// Cursor moved while selecting output text (window coordinates).
+    ConsoleSelectMove(Point),
+    ConsoleSelectEnd,
+    /// Selection held past the output's edge: scroll one step.
+    ConsoleSelectTick,
+    /// That step done: where the selection now ends, and whether to go on.
+    ConsoleSelectStep(Option<SelectStep>),
+    /// A key the console may take (Tab, ↑, ↓, Ctrl+L), and whether its input
+    /// has the focus (otherwise the key goes to the screen).
+    ConsoleKey(Key, Modifiers, bool),
+    /// What completion knows of that working tree.
+    ConsoleContext(PathBuf, Arc<Result<console::Context, String>>),
+    /// A command finished in that working tree: may it have changed the
+    /// repository?, its output.
+    ConsoleDone(PathBuf, bool, Arc<console::Output>),
 }
 
 impl std::fmt::Debug for Loaded {
@@ -908,7 +944,88 @@ impl std::fmt::Debug for Loaded {
     }
 }
 
+/// Keys the console takes when its input has the focus.
+fn is_console_key(key: &Key, modifiers: Modifiers) -> bool {
+    match key.as_ref() {
+        Key::Named(Named::Tab | Named::ArrowUp | Named::ArrowDown) => true,
+        Key::Character("l") => modifiers.command(),
+        _ => false,
+    }
+}
+
 /// Runs blocking work on a dedicated thread and resolves with its result.
+/// One auto-scroll step of a selection held past the output's edge.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SelectStep {
+    /// Where the selection now ends, in the output text's coordinates.
+    pub drag: Point,
+}
+
+/// Finds the console output; if the pointer is above or below it, scrolls
+/// it (faster further away) and gives where the selection ends: the edge
+/// line, under the pointer's column.
+struct SelectScroll {
+    target: Id,
+    pointer: Point,
+    step: Option<SelectStep>,
+}
+
+impl iced::advanced::widget::Operation<Option<SelectStep>> for SelectScroll {
+    fn traverse(
+        &mut self,
+        operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation<Option<SelectStep>>),
+    ) {
+        operate(self);
+    }
+
+    fn scrollable(
+        &mut self,
+        id: Option<&iced::advanced::widget::Id>,
+        bounds: iced::Rectangle,
+        content_bounds: iced::Rectangle,
+        translation: iced::Vector,
+        state: &mut dyn iced::advanced::widget::operation::Scrollable,
+    ) {
+        if id != Some(&self.target) {
+            return;
+        }
+        let p = self.pointer;
+        let bottom = bounds.y + bounds.height;
+        let past = if p.y > bottom {
+            p.y - bottom
+        } else if p.y < bounds.y {
+            p.y - bounds.y
+        } else {
+            0.0
+        };
+        if past == 0.0 {
+            return;
+        }
+        let max_top = (content_bounds.height - bounds.height).max(0.0);
+        let step = (past.abs() / 2.0).clamp(4.0, 40.0).copysign(past);
+        let top = (translation.y + step).clamp(0.0, max_top);
+        state.scroll_by(
+            scrollable::AbsoluteOffset {
+                x: 0.0,
+                y: top - translation.y,
+            },
+            bounds,
+            content_bounds,
+        );
+        // The editor's padding: 8 above, 16 on the left.
+        self.step = Some(SelectStep {
+            drag: Point::new(
+                (p.x - bounds.x - 16.0).max(0.0),
+                (p.y.clamp(bounds.y, bottom - 1.0) - bounds.y + top - 8.0).max(0.0),
+            ),
+        });
+    }
+
+    fn finish(&self) -> iced::advanced::widget::operation::Outcome<Option<SelectStep>> {
+        iced::advanced::widget::operation::Outcome::Some(self.step)
+    }
+}
+
 fn background<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> impl Future<Output = Option<T>> + Send {
@@ -1194,6 +1311,7 @@ impl App {
             window_size: saved.window,
             window_maximized: saved.maximized,
             sizes: saved.sizes,
+            console: Console::shown(saved.console),
             drag: None,
             hovered_divider: None,
             last_click: None,
@@ -1339,7 +1457,21 @@ impl App {
             iced::Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
                 Some(Message::ModifiersChanged(m))
             }
-            iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
+            iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                key,
+                modifiers,
+                physical_key,
+                ..
+            }) => {
+                // Ctrl+` as in VS Code: the key under Esc, whatever the
+                // layout (² on AZERTY).
+                if modifiers.command()
+                    && (physical_key
+                        == keyboard::key::Physical::Code(keyboard::key::Code::Backquote)
+                        || key.as_ref() == Key::Character("`"))
+                {
+                    return Some(Message::ToggleConsole);
+                }
                 match key.as_ref() {
                     Key::Named(Named::Escape) => Some(Message::Escape),
                     Key::Character("f") if modifiers.command() => Some(Message::OpenSearch),
@@ -1386,9 +1518,25 @@ impl App {
             }
             _ => None,
         });
+        // While output text is selected with the button held: the cursor,
+        // even past the panel, and the release.
+        let select = if self.console.selecting {
+            event::listen_with(|event, _status, _window: window::Id| match event {
+                iced::Event::Mouse(mouse::Event::CursorMoved { position }) => {
+                    Some(Message::ConsoleSelectMove(position))
+                }
+                iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                    Some(Message::ConsoleSelectEnd)
+                }
+                _ => None,
+            })
+        } else {
+            Subscription::none()
+        };
         Subscription::batch([
             base,
             drag,
+            select,
             window::close_requests().map(Message::CloseRequested),
         ])
     }
@@ -2012,6 +2160,7 @@ impl App {
             | Message::ToggleChanges
             | Message::ToggleMergeBar
             | Message::ToggleSettings
+            | Message::ToggleConsole
             | Message::Reload => true,
             _ => false,
         };
@@ -2143,7 +2292,12 @@ impl App {
                         if std::mem::take(&mut self.conflicts_on_load) && self.merge.is_some() {
                             self.conflicts_open = true;
                         }
-                        let count = Task::batch([count, self.merge_bar_reloaded()]);
+                        let console_ctx = if self.console.open {
+                            self.console_context()
+                        } else {
+                            Task::none()
+                        };
+                        let count = Task::batch([count, self.merge_bar_reloaded(), console_ctx]);
                         if let Some(oid) = self.select_on_load.take()
                             && let Some(i) = self
                                 .loaded()
@@ -2249,80 +2403,34 @@ impl App {
                 self.settings_open = false;
                 self.select(commit, true)
             }
-            Message::Key(key, _) if self.settings_open && !self.rules_shown() => {
-                match (self.list_focus, key.as_ref()) {
-                    (ListFocus::Themes, Key::Named(Named::ArrowDown)) => self.step_theme(1),
-                    (ListFocus::Themes, Key::Named(Named::ArrowUp)) => self.step_theme(-1),
-                    _ => Task::none(),
-                }
-            }
-            Message::Key(..) if self.conflicts_open && self.merge.is_some() => Task::none(),
-            Message::Key(key, _)
-                if self.changes_open
-                    && self.confirm.is_none()
-                    && !self.subject_focused
-                    && !self.pr_open
-                    && !self.projects_open
-                    && !self.settings_open
-                    && !self.rules_shown() =>
+            Message::Key(key, modifiers)
+                if self.console.open && is_console_key(&key, modifiers) =>
             {
-                match key.as_ref() {
-                    Key::Named(Named::ArrowDown) => self.step_change(1),
-                    Key::Named(Named::ArrowUp) => self.step_change(-1),
-                    _ => Task::none(),
-                }
+                operation::is_focused(Id::new(CONSOLE_ID))
+                    .map(move |focused| Message::ConsoleKey(key.clone(), modifiers, focused))
             }
-            Message::Key(..)
-                if self.changes_open
-                    || self.pr_open
-                    || self.projects_open
-                    || self.settings_open
-                    || self.rules_shown() =>
-            {
-                Task::none()
+            Message::ConsoleKey(Key::Named(Named::Tab), modifiers, false) if !modifiers.shift() => {
+                self.tab_subject()
             }
-            Message::Key(key, modifiers) if self.diff_full => self.diff_key(&key, modifiers),
-            Message::Key(key, modifiers) => {
-                let page = (self.viewport_h / theme::ROW_H).floor().max(1.0) as isize;
-                // While the merge bar is open, a click on a branch picks it:
-                // ↑/↓ stay on the graph rather than pick one.
-                let side = self.list_focus == ListFocus::Sidebar
-                    && self.sidebar_open
-                    && self.merge_bar.is_none();
-                let files = self.list_focus == ListFocus::DetailFiles
-                    && self.detail_open
-                    && self.selected.is_some();
-                let wip_files = self.list_focus == ListFocus::WipFiles && self.wip_preview_shown();
-                match key.as_ref() {
-                    Key::Named(Named::ArrowDown) if side => self.step_ref(1),
-                    Key::Named(Named::ArrowUp) if side => self.step_ref(-1),
-                    Key::Named(Named::ArrowDown) if wip_files => self.step_wip_file(1),
-                    Key::Named(Named::ArrowUp) if wip_files => self.step_wip_file(-1),
-                    Key::Named(Named::ArrowDown) if files => self.step_file(1),
-                    Key::Named(Named::ArrowUp) if files => self.step_file(-1),
-                    Key::Named(Named::ArrowDown) => self.move_selection(1),
-                    Key::Named(Named::ArrowUp) => self.move_selection(-1),
-                    Key::Named(Named::PageDown) => self.move_selection(page),
-                    Key::Named(Named::PageUp) => self.move_selection(-page),
-                    Key::Named(Named::Home) if modifiers.command() || !self.search.open => {
-                        self.move_selection(isize::MIN / 2)
-                    }
-                    Key::Named(Named::End) if modifiers.command() || !self.search.open => {
-                        self.move_selection(isize::MAX / 2)
-                    }
-                    Key::Named(Named::F3) if modifiers.shift() => self.goto_result(-1),
-                    Key::Named(Named::F3) => self.goto_result(1),
-                    Key::Named(Named::Enter) if self.selected.is_some() => {
-                        self.update(Message::OpenDiffFull)
-                    }
-                    Key::Named(Named::Enter) if self.wip_selected && self.confirm.is_none() => {
-                        self.update(Message::OpenChanges)
-                    }
-                    // Only opens the confirmation (sidebar shown).
-                    Key::Named(Named::Delete) if self.sidebar_open => self.delete_key(),
-                    _ => Task::none(),
-                }
+            Message::Key(key, modifiers) | Message::ConsoleKey(key, modifiers, false) => {
+                self.screen_key(key, modifiers)
             }
+            Message::ConsoleKey(key, modifiers, true) => self.console_key(key, modifiers),
+            Message::ToggleConsole
+            | Message::ConsoleFull
+            | Message::ConsoleInput(_)
+            | Message::ConsoleClear
+            | Message::ConsoleFocus
+            | Message::ConsoleRelease
+            | Message::ConsoleOut(_)
+            | Message::ConsoleSelectStep(_)
+            | Message::ConsoleSelectMove(_)
+            | Message::ConsoleSelectEnd
+            | Message::ConsoleSelectTick
+            | Message::ConsolePick(_)
+            | Message::ConsoleSubmit
+            | Message::ConsoleDone(..)
+            | Message::ConsoleContext(..) => self.console_update(message),
             Message::ModifiersChanged(m) => {
                 self.shift = m.shift();
                 Task::none()
@@ -2330,6 +2438,13 @@ impl App {
             Message::WindowResized(size) => {
                 self.window = size;
                 Task::none()
+            }
+            Message::Escape if self.console.open && self.console.close_popup() => {
+                self.console_focus()
+            }
+            // Full screen: Esc docks the console again (as the full-screen diff).
+            Message::Escape if self.console.open && self.console.full => {
+                self.update(Message::ConsoleFull)
             }
             Message::Escape => {
                 if self.theme_menu {
@@ -3388,18 +3503,12 @@ impl App {
                 }
                 Task::none()
             }
-            Message::TabPressed => {
-                // Only on the commit form, with something to add.
-                if self.changes_open
-                    && !self.settings_open
-                    && !self.rules_shown()
-                    && self.completion.is_some()
-                {
-                    operation::is_focused(Id::new(COMMIT_ID)).map(Message::CompleteSubject)
-                } else {
-                    Task::none()
-                }
-            }
+            // Tab in the console input (no field takes it): completion there.
+            Message::TabPressed if self.console.open => operation::is_focused(Id::new(CONSOLE_ID))
+                .map(|focused| {
+                    Message::ConsoleKey(Key::Named(Named::Tab), Modifiers::default(), focused)
+                }),
+            Message::TabPressed => self.tab_subject(),
             Message::CompleteSubject(focused) => {
                 let Some(rest) = self.completion.clone().filter(|_| focused) else {
                     return Task::none();
@@ -4148,6 +4257,7 @@ impl App {
             diff_split: self.diff_layout == DiffLayout::Split,
             conflicts_columns: self.conflicts_view == ConflictsView::Columns,
             sidebar: self.sidebar_open,
+            console: self.console.open,
             only_origin: self.only_origin,
             sizes: self.sizes,
             window: self.window_size,
@@ -4669,6 +4779,348 @@ impl App {
     }
 
     /// Reloads history and merge state from disk.
+    /// Messages of the git console. Kept out of `update`: its stack frame,
+    /// already large in debug builds, must not grow (`update` calls itself).
+    #[inline(never)]
+    fn console_update(&mut self, message: Message) -> Task<Message> {
+        let task = self.console_message(message);
+        self.console.sync();
+        task
+    }
+
+    #[inline(never)]
+    fn console_message(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::ToggleConsole => {
+                let c = &mut self.console;
+                c.open = !c.open;
+                c.popup = None;
+                if !c.open {
+                    c.full = false;
+                    return self.save_settings();
+                }
+                c.welcome();
+                Task::batch([
+                    self.console_focus(),
+                    self.console_context(),
+                    self.save_settings(),
+                ])
+            }
+            Message::ConsoleFull => {
+                self.console.full = !self.console.full;
+                self.console_focus()
+            }
+            Message::ConsoleInput(value) => {
+                self.console.edit(value);
+                Task::none()
+            }
+            Message::ConsoleFocus => Task::batch([
+                operation::focus(Id::new(CONSOLE_ID)),
+                operation::move_cursor_to_end(Id::new(CONSOLE_ID)),
+            ]),
+            Message::ConsoleRelease => {
+                if self.console.view.selection().is_some() {
+                    return Task::none();
+                }
+                self.console_message(Message::ConsoleFocus)
+            }
+            Message::ConsoleOut(action) => match action {
+                // Typing in the output goes to the prompt.
+                text_editor::Action::Edit(text_editor::Edit::Insert(ch)) => {
+                    let mut input = self.console.input.clone();
+                    input.push(ch);
+                    self.console.edit(input);
+                    self.console_focus()
+                }
+                text_editor::Action::Edit(text_editor::Edit::Paste(pasted)) => {
+                    let mut input = self.console.input.clone();
+                    input.push_str(pasted.lines().next().unwrap_or_default());
+                    self.console.edit(input);
+                    self.console_focus()
+                }
+                text_editor::Action::Edit(_) => Task::none(),
+                action => {
+                    if matches!(action, text_editor::Action::Click(_)) {
+                        self.console.selecting = true;
+                    }
+                    self.console.view.perform(action);
+                    Task::none()
+                }
+            },
+            Message::ConsoleSelectMove(p) => {
+                self.console.pointer = Some(p);
+                self.console_select_step(false)
+            }
+            Message::ConsoleSelectEnd => {
+                self.console.selecting = false;
+                self.console.pointer = None;
+                Task::none()
+            }
+            Message::ConsoleSelectTick => self.console_select_step(true),
+            Message::ConsoleSelectStep(step) => {
+                let c = &mut self.console;
+                let Some(step) = step.filter(|_| c.selecting) else {
+                    c.ticking = false;
+                    return Task::none();
+                };
+                c.view.perform(text_editor::Action::Drag(step.drag));
+                // Back in 30 ms while the cursor stays past the edge.
+                Task::perform(
+                    background(|| std::thread::sleep(Duration::from_millis(30))),
+                    |_| Message::ConsoleSelectTick,
+                )
+            }
+            Message::ConsoleClear => {
+                self.console.clear();
+                operation::focus(Id::new(CONSOLE_ID))
+            }
+            Message::ConsolePick(i) => {
+                self.console.select(i);
+                self.console.accept();
+                self.console_focus()
+            }
+            Message::ConsoleSubmit => {
+                if let Some(l) = self.loaded() {
+                    self.console.label = crate::ui::console::prompt_label(l);
+                }
+                self.console_submit()
+            }
+            _ => self.console_other(message),
+        }
+    }
+
+    /// Selection held past the top or bottom of the output: one step of
+    /// scrolling, done by an operation on the output (it knows where the
+    /// output is and how far it is scrolled). One step at a time.
+    fn console_select_step(&mut self, from_tick: bool) -> Task<Message> {
+        let c = &mut self.console;
+        // A step or its timer is under way: it reads the latest pointer.
+        if c.ticking && !from_tick {
+            return Task::none();
+        }
+        let (Some(pointer), true) = (c.pointer, c.selecting) else {
+            c.ticking = false;
+            return Task::none();
+        };
+        c.ticking = true;
+        iced::advanced::widget::operate(SelectScroll {
+            target: Id::new(CONSOLE_OUT_ID),
+            pointer,
+            step: None,
+        })
+        .map(Message::ConsoleSelectStep)
+    }
+
+    /// Runs the submitted line (or the console command it is).
+    fn console_submit(&mut self) -> Task<Message> {
+        match self.console.submit() {
+            console::Submit::Nothing => self.console_focus(),
+            console::Submit::Close => self.update(Message::ToggleConsole),
+            console::Submit::Run(args) => {
+                let Some(workdir) = self.loaded().map(|l| l.data.workdir.clone()) else {
+                    self.console.running = None;
+                    return Task::none();
+                };
+                let writes = console::writes(&args);
+                let asked = workdir.clone();
+                Task::batch([
+                    self.console_focus(),
+                    Task::perform(
+                        background(move || console::run(&workdir, &args)),
+                        move |out| {
+                            Message::ConsoleDone(
+                                asked.clone(),
+                                writes,
+                                Arc::new(out.unwrap_or_else(|| console::Output {
+                                    ok: false,
+                                    stdout: String::new(),
+                                    stderr: "interrupted".into(),
+                                })),
+                            )
+                        },
+                    ),
+                ])
+            }
+        }
+    }
+
+    #[inline(never)]
+    fn console_other(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::ConsoleDone(workdir, writes, out) => {
+                self.console.running = None;
+                self.console.output(&out);
+                let here = self
+                    .loaded()
+                    .is_some_and(|l| format::same_path(&l.data.workdir, &workdir));
+                if !(writes && here) {
+                    return self.console_focus();
+                }
+                // The graph, the branches and the changes follow what git did.
+                // A failed command may still have written (a merge stopped on
+                // conflicts): reloaded too, but said only after a success.
+                if out.ok {
+                    self.console.push(
+                        console::LineKind::Hint,
+                        i18n::tr(
+                            "Graph, branches and changes refreshed.",
+                            "Graphe, branches et modifications rafraîchis.",
+                        ),
+                    );
+                }
+                Task::batch([self.console_focus(), self.update(Message::Reload)])
+            }
+            Message::ConsoleContext(workdir, result) => {
+                let here = self
+                    .loaded()
+                    .is_some_and(|l| format::same_path(&l.data.workdir, &workdir));
+                if here && let Ok(ctx) = Arc::unwrap_or_clone(result) {
+                    self.console.ctx = Some(ctx);
+                }
+                Task::none()
+            }
+            _ => Task::none(),
+        }
+    }
+
+    /// A key for the screen (not for a field that has the focus).
+    fn screen_key(&mut self, key: Key, modifiers: Modifiers) -> Task<Message> {
+        match () {
+            _ if self.settings_open && !self.rules_shown() => {
+                match (self.list_focus, key.as_ref()) {
+                    (ListFocus::Themes, Key::Named(Named::ArrowDown)) => self.step_theme(1),
+                    (ListFocus::Themes, Key::Named(Named::ArrowUp)) => self.step_theme(-1),
+                    _ => Task::none(),
+                }
+            }
+            _ if self.conflicts_open && self.merge.is_some() => Task::none(),
+            _ if self.changes_open
+                && self.confirm.is_none()
+                && !self.subject_focused
+                && !self.pr_open
+                && !self.projects_open
+                && !self.settings_open
+                && !self.rules_shown() =>
+            {
+                match key.as_ref() {
+                    Key::Named(Named::ArrowDown) => self.step_change(1),
+                    Key::Named(Named::ArrowUp) => self.step_change(-1),
+                    _ => Task::none(),
+                }
+            }
+            _ if self.changes_open
+                || self.pr_open
+                || self.projects_open
+                || self.settings_open
+                || self.rules_shown() =>
+            {
+                Task::none()
+            }
+            _ if self.diff_full => self.diff_key(&key, modifiers),
+            _ => {
+                let page = (self.viewport_h / theme::ROW_H).floor().max(1.0) as isize;
+                // While the merge bar is open, a click on a branch picks it:
+                // ↑/↓ stay on the graph rather than pick one.
+                let side = self.list_focus == ListFocus::Sidebar
+                    && self.sidebar_open
+                    && self.merge_bar.is_none();
+                let files = self.list_focus == ListFocus::DetailFiles
+                    && self.detail_open
+                    && self.selected.is_some();
+                let wip_files = self.list_focus == ListFocus::WipFiles && self.wip_preview_shown();
+                match key.as_ref() {
+                    Key::Named(Named::ArrowDown) if side => self.step_ref(1),
+                    Key::Named(Named::ArrowUp) if side => self.step_ref(-1),
+                    Key::Named(Named::ArrowDown) if wip_files => self.step_wip_file(1),
+                    Key::Named(Named::ArrowUp) if wip_files => self.step_wip_file(-1),
+                    Key::Named(Named::ArrowDown) if files => self.step_file(1),
+                    Key::Named(Named::ArrowUp) if files => self.step_file(-1),
+                    Key::Named(Named::ArrowDown) => self.move_selection(1),
+                    Key::Named(Named::ArrowUp) => self.move_selection(-1),
+                    Key::Named(Named::PageDown) => self.move_selection(page),
+                    Key::Named(Named::PageUp) => self.move_selection(-page),
+                    Key::Named(Named::Home) if modifiers.command() || !self.search.open => {
+                        self.move_selection(isize::MIN / 2)
+                    }
+                    Key::Named(Named::End) if modifiers.command() || !self.search.open => {
+                        self.move_selection(isize::MAX / 2)
+                    }
+                    Key::Named(Named::F3) if modifiers.shift() => self.goto_result(-1),
+                    Key::Named(Named::F3) => self.goto_result(1),
+                    Key::Named(Named::Enter) if self.selected.is_some() => {
+                        self.update(Message::OpenDiffFull)
+                    }
+                    Key::Named(Named::Enter) if self.wip_selected && self.confirm.is_none() => {
+                        self.update(Message::OpenChanges)
+                    }
+                    // Only opens the confirmation (sidebar shown).
+                    Key::Named(Named::Delete) if self.sidebar_open => self.delete_key(),
+                    _ => Task::none(),
+                }
+            }
+        }
+    }
+
+    /// Tab outside the console: completes the commit subject.
+    fn tab_subject(&mut self) -> Task<Message> {
+        // Only on the commit form, with something to add.
+        if self.changes_open
+            && !self.settings_open
+            && !self.rules_shown()
+            && self.completion.is_some()
+        {
+            operation::is_focused(Id::new(COMMIT_ID)).map(Message::CompleteSubject)
+        } else {
+            Task::none()
+        }
+    }
+
+    /// Tab, ↑, ↓ and Ctrl+L in the console input.
+    fn console_key(&mut self, key: Key, modifiers: Modifiers) -> Task<Message> {
+        let c = &mut self.console;
+        // The list shows only with two items or more: else ↑ / ↓ browse the history.
+        let list = c.popup.as_ref().is_some_and(|p| p.items.len() > 1);
+        match key.as_ref() {
+            Key::Named(Named::Tab) => c.tab(modifiers.shift()),
+            Key::Named(Named::ArrowUp) if list => c.move_sel(-1),
+            Key::Named(Named::ArrowDown) if list => c.move_sel(1),
+            Key::Named(Named::ArrowUp) => c.browse(-1),
+            Key::Named(Named::ArrowDown) => c.browse(1),
+            Key::Character("l") if modifiers.command() => {
+                c.lines.clear();
+                return Task::none();
+            }
+            _ => return Task::none(),
+        }
+        operation::move_cursor_to_end(Id::new(CONSOLE_ID))
+    }
+
+    /// Reads, in the background, what completion needs of the open repository.
+    fn console_context(&self) -> Task<Message> {
+        let Some(workdir) = self.loaded().map(|l| l.data.workdir.clone()) else {
+            return Task::none();
+        };
+        let asked = workdir.clone();
+        Task::perform(
+            background(move || console::read_context(&workdir)),
+            move |r| {
+                Message::ConsoleContext(
+                    asked.clone(),
+                    Arc::new(r.unwrap_or_else(|| Err("interrupted".into()))),
+                )
+            },
+        )
+    }
+
+    /// Focus on the console input, cursor at the end, output scrolled down.
+    fn console_focus(&self) -> Task<Message> {
+        Task::batch([
+            operation::focus(Id::new(CONSOLE_ID)),
+            operation::move_cursor_to_end(Id::new(CONSOLE_ID)),
+            operation::snap_to_end(Id::new(CONSOLE_OUT_ID)),
+        ])
+    }
+
     fn reload(&mut self) -> Task<Message> {
         load_task(self.path.clone())
     }
@@ -4928,5 +5380,14 @@ mod tests {
         // Idle again: the next request starts at once.
         assert!(r.request());
         assert!(!r.finish());
+    }
+
+    /// `update` keeps several `Message`s on its stack frame, large in debug
+    /// builds: a bigger payload (`Arc` it) overflows the main thread's stack.
+    /// 256 bytes: the size before the git console, which adds none.
+    #[test]
+    fn message_does_not_grow() {
+        let size = std::mem::size_of::<Message>();
+        assert!(size <= 256, "Message is {size} bytes");
     }
 }
