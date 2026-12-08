@@ -72,7 +72,10 @@ mod tests {
         let dir = temp("plain");
         let workdir = init(&dir).expect("init");
         assert!(dir.join(".git").is_dir());
-        assert!(format::same_path(&workdir, &dir));
+        // Same folder, maybe not the same spelling: TEMP can be a short
+        // 8.3 path (C:\Users\LONGNA~1\…) where git gives the long one.
+        let real = |p: &Path| std::fs::canonicalize(p).expect("canonicalize");
+        assert_eq!(real(&workdir), real(&dir));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
