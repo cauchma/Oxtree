@@ -32,6 +32,7 @@ mod branch_popup;
 mod branches;
 mod editor;
 mod merge_bar;
+mod stash;
 mod switch;
 pub(crate) use branch_list::{
     Active, BranchList, EnterAction, FooterLevel, HEADER_H, LIST_ID as BRANCH_LIST_ID, ROW_H,
@@ -45,6 +46,8 @@ pub use branches::{BranchConfirm, BranchTarget};
 pub use editor::{EditorMsg, EditorState};
 pub(crate) use merge_bar::{Badge, MergeBar, no_source, short_ref};
 pub use merge_bar::{MergeBarMsg, Outcome, RefChoice};
+pub use stash::{STASH_BRANCH_ID, STASH_MESSAGE_ID, StashAsk, StashForm, StashMsg, StashView};
+pub(crate) use stash::{push_opts, stash_ref};
 pub use switch::{SwitchAsk, SwitchPlan};
 pub(crate) use switch::{busy_reason, modified_files};
 
@@ -612,6 +615,20 @@ pub struct App {
     conflicts_on_load: bool,
     /// "Open files with" and the editors found for it.
     pub(crate) editor: EditorState,
+    /// The stash shown in the detail panel (`selected` is then `None`),
+    /// and its files once read.
+    pub stash_selected: Option<Oid>,
+    pub stash_view: Option<StashView>,
+    /// The "Stash changes" form, open in the detail panel.
+    pub stash_form: Option<StashForm>,
+    /// A question about stashes (drop, drop all, branch name).
+    pub stash_ask: Option<StashAsk>,
+    /// Stash row of the sidebar under the cursor (its actions show).
+    pub stash_hover: Option<Oid>,
+    /// The stash a running action is about (its notice names it).
+    stash_target: Option<Oid>,
+    /// The switch running was "Stash and switch" (its notice says so).
+    stash_switched: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -644,6 +661,10 @@ pub enum NoticeAction {
     /// A switch refused because the branch is checked out there: open
     /// that worktree as the project.
     OpenWorktree(PathBuf),
+    /// A stash just dropped: "Undo" puts it back (its commit, its message).
+    RestoreStash(Oid, String),
+    /// Back on a branch left with "Stash and switch": "Pop stash@{n}".
+    PopStash(Oid, String),
 }
 
 #[derive(Debug, Clone)]
@@ -900,6 +921,8 @@ pub enum Message {
     ToggleMergeBar,
     /// The branch popup (T-020).
     BranchPopup(PopupMsg),
+    /// Stashes: form, detail, actions.
+    Stash(StashMsg),
 }
 
 impl std::fmt::Debug for Loaded {
@@ -1286,6 +1309,13 @@ impl App {
             select_on_load: None,
             conflicts_on_load: false,
             editor: EditorState::new(saved.editor, saved.editor_command.clone()),
+            stash_selected: None,
+            stash_view: None,
+            stash_form: None,
+            stash_ask: None,
+            stash_hover: None,
+            stash_target: None,
+            stash_switched: false,
         };
         // Status read with the history: the "Uncommitted changes" row comes
         // with the graph instead of pushing the list just after it.
@@ -1359,6 +1389,9 @@ impl App {
                     }
                     Key::Character("g" | "G") if modifiers.command() && modifiers.shift() => {
                         Some(Message::ToggleChanges)
+                    }
+                    Key::Character("s" | "S") if modifiers.command() && modifiers.shift() => {
+                        Some(Message::Stash(StashMsg::OpenForm))
                     }
                     // "Create a branch here": the selected commit.
                     Key::Character("n" | "N") if modifiers.command() && modifiers.shift() => {
@@ -1499,6 +1532,7 @@ impl App {
     /// Selects the "Uncommitted changes" row: its summary in the detail
     /// panel, read from the last status (no git read here).
     fn select_wip(&mut self) -> Task<Message> {
+        self.leave_stash();
         self.wip_selected = true;
         self.selected = None;
         self.detail_open = true;
@@ -1579,7 +1613,8 @@ impl App {
         let oid = info.oid;
         let workdir = loaded.data.workdir.clone();
         let branches = containing_branches(loaded, commit);
-        let changed = self.selected != Some(commit);
+        let changed = self.selected != Some(commit) || self.stash_selected.is_some();
+        self.leave_stash();
         self.selected = Some(commit);
         self.wip_selected = false;
         self.detail_open = true;
@@ -1634,6 +1669,9 @@ impl App {
     }
 
     fn load_file_diff(&mut self, file: usize) -> Task<Message> {
+        if self.stash_selected.is_some() {
+            return self.load_stash_file_diff(file);
+        }
         let (Some(loaded), Some(Ok(detail))) = (self.loaded(), &self.detail) else {
             return Task::none();
         };
@@ -2111,6 +2149,7 @@ impl App {
                             .filter(|_| self.detail_open)
                             .and_then(|(i, l)| l.data.commits.get(i).map(|c| c.oid));
                         let keep_wip = self.wip_selected && self.detail_open;
+                        let keep_stash = self.stash_selected.filter(|_| self.detail_open);
                         // A read during the commit (window focus) does not
                         // settle it: the one after it does.
                         if !self.committing {
@@ -2167,6 +2206,21 @@ impl App {
                             if let Some(t) = self.loaded().and_then(|l| l.data.head.target()) {
                                 return Task::batch([self.select(t, false), count, save]);
                             }
+                        }
+                        // A question about a stash gone meanwhile goes too.
+                        if let Some(StashAsk::Drop(o) | StashAsk::Branch { oid: o, .. }) =
+                            &self.stash_ask
+                            && self.stash_info(*o).is_none()
+                        {
+                            self.stash_ask = None;
+                        }
+                        if matches!(self.stash_ask, Some(StashAsk::Clear))
+                            && self.loaded().is_some_and(|l| l.data.stashes.is_empty())
+                        {
+                            self.stash_ask = None;
+                        }
+                        if let Some(t) = self.stash_reloaded(keep_stash) {
+                            return Task::batch([t, count, save]);
                         }
                         if let Some(i) = again {
                             return Task::batch([self.select(i, false), count, save]);
@@ -2341,6 +2395,12 @@ impl App {
                     return self.update(Message::RulesLeave(false));
                 } else if self.confirm.is_some() {
                     self.confirm = None;
+                } else if self.stash_ask.is_some() && self.graph_shown() {
+                    if !self.branch_busy {
+                        self.stash_ask = None;
+                    }
+                } else if self.stash_form.is_some() && self.graph_shown() {
+                    self.stash_form = None;
                 } else if self.projects_open && !self.settings_open && self.wt_confirm.is_some() {
                     self.wt_confirm = None;
                 } else if self.merge_error.is_some() && !self.settings_open {
@@ -3771,7 +3831,9 @@ impl App {
                 Task::none()
             }
             // Late detail of a commit left for the "Uncommitted changes" row.
-            Message::DetailLoaded(_) if self.wip_selected => Task::none(),
+            Message::DetailLoaded(_) if self.wip_selected || self.stash_selected.is_some() => {
+                Task::none()
+            }
             Message::DetailLoaded(result) => {
                 let result = Arc::unwrap_or_clone(result);
                 if let (Ok(d), Some(sel), Some(l)) = (&result, self.selected, self.loaded())
@@ -3793,6 +3855,8 @@ impl App {
                 self.list_focus = ListFocus::DetailFiles;
                 self.show_file(i)
             }
+            // The full-window diff is a commit's.
+            Message::OpenDiffFull if self.stash_selected.is_some() => Task::none(),
             Message::OpenDiffFull => {
                 match &self.detail {
                     // No file, or the detail failed: nothing to show.
@@ -3948,6 +4012,7 @@ impl App {
             Message::MergeBar(m) => self.merge_bar_update(m),
             Message::ToggleMergeBar => self.toggle_merge_bar(),
             Message::BranchPopup(msg) => self.branch_popup_update(msg),
+            Message::Stash(msg) => self.stash_update(msg),
             Message::SwitchBack(name) => self.switch_back(&name),
             Message::RefRowHover(i, true) => {
                 self.ref_row_hover = Some(i);
@@ -4321,6 +4386,7 @@ impl App {
             | Message::OpenProject(_)
             | Message::OpenSearch
             | Message::BranchPopup(PopupMsg::OpenNew(_))
+            | Message::Stash(StashMsg::OpenForm)
             | Message::CloseRequested(_) => true,
             Message::BranchPopup(PopupMsg::Toggle) => self.branch_popup.is_none(),
             Message::CloseSettings => self.rules_editor.as_ref().is_some_and(|r| r.from_settings),
@@ -4420,6 +4486,8 @@ impl App {
                     | NoticeAction::SwitchBack(_)
                     | NoticeAction::SwitchTo(_)
                     | NoticeAction::SwitchToThen(_)
+                    | NoticeAction::RestoreStash(..)
+                    | NoticeAction::PopStash(..)
             )
         );
         let ok = self.remote_notice.as_ref().is_some_and(|(ok, _)| *ok);
@@ -4789,7 +4857,20 @@ impl App {
     }
 
     /// Indices into the commit list are stale after a reload.
+    /// A commit or the "Uncommitted changes" row takes the detail panel.
+    fn leave_stash(&mut self) {
+        self.stash_selected = None;
+        self.stash_view = None;
+        self.stash_form = None;
+        if !self.branch_busy {
+            self.stash_ask = self.stash_ask.take().filter(|a| *a == StashAsk::Clear);
+        }
+    }
+
     fn reset_after_reload(&mut self) {
+        self.stash_selected = None;
+        self.stash_view = None;
+        self.stash_hover = None;
         self.list_focus = ListFocus::Graph;
         self.ref_cursor = None;
         self.selected = None;

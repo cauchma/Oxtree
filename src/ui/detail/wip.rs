@@ -172,6 +172,15 @@ pub fn wip_panel<'a>(app: &'a App, loaded: &'a Loaded, width: f32) -> Element<'a
     ]
     .spacing(4);
 
+    let stash_blocked = app.stash_blocked();
+    let stash = text_button(
+        "Stash…",
+        theme::CONTROL_M,
+        stash_blocked
+            .is_none()
+            .then_some(Message::Stash(crate::app::StashMsg::OpenForm)),
+    )
+    .style(theme::button_secondary);
     let action = row![
         tip(
             primary_button(
@@ -187,6 +196,16 @@ pub fn wip_panel<'a>(app: &'a App, loaded: &'a Loaded, width: f32) -> Element<'a
         text(i18n::tr("Enter", "Entrée"))
             .size(12)
             .color(pal.text_muted),
+        tip(
+            stash,
+            stash_blocked.unwrap_or_else(|| {
+                i18n::tr(
+                    "Save these changes aside to switch tasks (Ctrl+Shift+S)",
+                    "Stasher ces modifications pour changer de tâche (Ctrl+Maj+S)",
+                )
+                .to_string()
+            }),
+        ),
     ]
     .spacing(12)
     .align_y(Alignment::Center);

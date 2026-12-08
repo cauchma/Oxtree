@@ -6,7 +6,10 @@ use iced::widget::{
 };
 use iced::{Alignment, Element, Fill, Padding};
 
-use crate::app::{App, BranchConfirm, BranchTarget, Loaded, Message, NewFrom, PopupMsg, SwitchAsk};
+use crate::app::{
+    App, BranchConfirm, BranchTarget, Loaded, Message, NewFrom, PopupMsg, StashAsk, StashMsg,
+    SwitchAsk,
+};
 use crate::branch::SwitchTarget;
 use crate::format;
 use crate::format::plural;
@@ -100,6 +103,71 @@ fn new_branch_button<'a>(loaded: &Loaded) -> Element<'a, Message> {
             .style(theme::button_item(false))
             .on_press_maybe(press),
         hint,
+    )
+}
+
+/// "Clear" and "+" of STASHES: drop them all (asked first), stash the
+/// local changes (the form, in the detail panel).
+fn stash_header_actions<'a>(app: &App, any: bool) -> Element<'a, Message> {
+    let has_changes = app.change_count.is_some_and(|c| c.files > 0);
+    let blocked = app.stash_blocked();
+    let plus_hint = match (&blocked, has_changes) {
+        (Some(r), _) => r.clone(),
+        (None, false) => {
+            i18n::tr("No local change to stash", "Aucune modification à stasher").to_string()
+        }
+        (None, true) => i18n::tr(
+            "Stash local changes… (Ctrl+Shift+S)",
+            "Stasher les modifications… (Ctrl+Maj+S)",
+        )
+        .to_string(),
+    };
+    let plus = tip(
+        button(container(icon(Icon::Plus, 12.0)).center(Fill))
+            .width(HEADER_H)
+            .height(HEADER_H)
+            .padding(0)
+            .style(theme::button_item(false))
+            .on_press_maybe(
+                (blocked.is_none() && has_changes).then_some(Message::Stash(StashMsg::OpenForm)),
+            ),
+        plus_hint,
+    );
+    let mut r = row![].spacing(2).align_y(Alignment::Center);
+    if any {
+        r = r.push(tip(
+            button(text("Clear").size(11).color(theme::p().text_muted))
+                .padding(Padding::from([2.0, 4.0]))
+                .style(theme::button_item(false))
+                .on_press_maybe(
+                    blocked
+                        .is_none()
+                        .then_some(Message::Stash(StashMsg::AskClear)),
+                ),
+            i18n::tr(
+                "Drop every stash… (git stash clear)",
+                "Supprimer tous les stashes… (git stash clear)",
+            ),
+        ));
+    }
+    r.push(plus).into()
+}
+
+/// "Stash and switch" link of the switch question.
+fn stash_switch_link<'a>() -> Element<'a, Message> {
+    tip(
+        button(
+            text(i18n::tr("Stash changes and switch", "Stasher et switcher"))
+                .size(11)
+                .wrapping(Wrapping::WordOrGlyph),
+        )
+        .padding(Padding::from([4.0, 0.0]))
+        .style(theme::button_link)
+        .on_press(Message::Stash(StashMsg::AndSwitch)),
+        i18n::tr(
+            "Your changes wait in a stash; coming back here offers to pop them",
+            "Vos modifications attendent dans un stash\u{a0}; en revenant ici, Oxtree propose de les remettre",
+        ),
     )
 }
 
@@ -558,15 +626,15 @@ fn switch_banner<'a>(
         details.push(if fr {
             let nt = if n > 1 { "nt" } else { "" };
             format!(
-                "{files} ici diffère{nt} sur {x}{nb}: git refuserait le switch. Commitez ou \
-                 abandonnez ces modifications d'abord."
+                "{files} ici diffère{nt} sur {x}{nb}: git refuserait le switch. Commitez, \
+                 stashez ou abandonnez ces modifications d'abord."
             )
         } else {
             let files = plural(n, "file", "files", "", "");
             let differ = if n == 1 { "differs" } else { "differ" };
             format!(
-                "{files} changed here {differ} on {x}: git would refuse the switch. Commit or \
-                 discard these changes first."
+                "{files} changed here {differ} on {x}: git would refuse the switch. Commit, \
+                 stash or discard these changes first."
             )
         });
     } else if ask.carried > 0 {
@@ -579,20 +647,20 @@ fn switch_banner<'a>(
             };
             format!(
                 "{files} {suit} sur {x} (rien n'est perdu). Pour les laisser ici, \
-                 commitez-les d'abord."
+                 stashez-les ou commitez-les d'abord."
             )
         } else {
             let come = if ask.carried == 1 { "comes" } else { "come" };
             format!(
                 "{files} {come} with you to {x} (nothing is lost). To leave them here, \
-                 commit them first."
+                 stash or commit them first."
             )
         });
     }
     let action = if c.running {
         i18n::tr("Switching…", "Switch…").to_string()
     } else if !refused.is_empty() {
-        String::new()
+        i18n::tr("Stash and switch", "Stasher et switcher").to_string()
     } else if c.lost > 0 {
         i18n::tr("Switch anyway", "Switcher quand même").to_string()
     } else if ask.carried > 0 {
@@ -645,7 +713,10 @@ fn switch_banner<'a>(
             Message::BranchPopup(PopupMsg::OpenNewThen(c.name.clone())),
         ));
     }
-    if ask.carried > 0 {
+    if ask.carried > 0 || !refused.is_empty() {
+        if !c.running && refused.is_empty() {
+            links = links.push(stash_switch_link());
+        }
         links = links.push(small_link(
             i18n::tr("View changes", "Voir les modifications"),
             Message::OpenChanges,
@@ -659,10 +730,15 @@ fn switch_banner<'a>(
             details,
             link,
             action,
-            confirm: (!c.running && app.switch_refused(&ask.target).is_none())
-                .then_some(Message::ConfirmSwitch),
+            confirm: (!c.running && app.switch_refused(&ask.target).is_none()).then_some(
+                if refused.is_empty() {
+                    Message::ConfirmSwitch
+                } else {
+                    Message::Stash(StashMsg::AndSwitch)
+                },
+            ),
             running: c.running,
-            danger: c.lost > 0 || !refused.is_empty(),
+            danger: c.lost > 0,
         },
         width,
     )
@@ -866,42 +942,45 @@ pub fn panel<'a>(app: &'a App, loaded: &'a Loaded, width: f32) -> Element<'a, Me
     }
 
     let stashes: Vec<_> = data.stashes.iter().filter(|s| keep(&s.message)).collect();
-    let mut col = column![section_header("STASHES".to_string(), stashes.len(), None)];
-    for s in stashes {
-        let label = format!("stash@{{{}}} {}", s.index, s.message);
-        let chars = ((width - 72.0) / theme::mono_width(1, 13.0))
-            .floor()
-            .max(4.0) as usize;
-        let shown = format::ellipsize(&label, chars).into_owned();
-        // Stash commits are not in the graph: listed, not clickable.
-        col = col.push(tip(
-            container(
-                row![
-                    marker_box(icon(Icon::Stash, 12.0)),
-                    container(
-                        text(shown)
-                            .size(13)
-                            .font(theme::MONO)
-                            .color(theme::p().text_2)
-                            .wrapping(Wrapping::None)
-                    )
-                    .width(Fill)
-                    .clip(true),
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center),
-            )
-            .height(theme::ITEM_H)
-            .align_y(Alignment::Center)
-            .padding(Padding::from([0.0, 8.0])),
-            format!(
-                "{label}\n{}",
-                i18n::tr(
-                    "Preview unavailable (stash outside graph)",
-                    "Aperçu non disponible (stash hors du graphe)",
-                )
-            ),
+    let mut col = column![section_header(
+        "STASHES".to_string(),
+        stashes.len(),
+        Some(stash_header_actions(app, !data.stashes.is_empty()))
+    )];
+    if matches!(app.stash_ask, Some(StashAsk::Clear)) {
+        let n = data.stashes.len();
+        let what = plural(n, "stash", "stashes", "stash", "stashes");
+        col = col.push(crate::ui::stash::sidebar_question(
+            app,
+            if i18n::is_fr() {
+                format!("Supprimer {what}\u{a0}? Ils ne pourront pas être remis.")
+            } else {
+                format!("Drop {what}? They cannot be put back.")
+            },
+            "Clear".to_string(),
         ));
+    }
+    for s in stashes {
+        col = col.push(crate::ui::stash::sidebar_row(app, s, width));
+        if matches!(&app.stash_ask, Some(StashAsk::Drop(o)) if *o == s.oid)
+            && app.stash_selected != Some(s.oid)
+        {
+            col = col.push(crate::ui::stash::sidebar_question(
+                app,
+                if i18n::is_fr() {
+                    format!(
+                        "Supprimer stash@{{{}}}\u{a0}? «\u{a0}Restaurer\u{a0}» reste possible juste après.",
+                        s.index
+                    )
+                } else {
+                    format!(
+                        "Drop stash@{{{}}}? You can restore it right after.",
+                        s.index
+                    )
+                },
+                "Drop".to_string(),
+            ));
+        }
     }
     sections = sections.push(col).push(Space::new().height(8));
 
