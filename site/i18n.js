@@ -4,7 +4,7 @@ export const TRANSLATIONS = {
   en: {
     'meta.title': 'Oxtree — Native Rust Git Client with History Graph',
     'meta.description':
-      'Native Linux & Windows Git desktop client built in Rust with iced and git2. Loads 50k commits in ~0.7s, zero Electron, read-only by default, full branch & merge workflow, partial staging, commit rules, and 19 built-in themes.',
+      'Native Linux & Windows Git desktop client built in Rust with iced and git2. Loads 50k commits in ~0.7s, zero Electron, read-only by default, full branch, stash & merge workflow, partial staging, integrated Git console, commit rules, and 19 built-in themes.',
     'skip.main': 'Skip to main content',
 
     'nav.aria': 'Primary navigation',
@@ -22,7 +22,7 @@ export const TRANSLATIONS = {
     'hero.eyebrow': 'v0.3.0 · Free & Open Source (GPLv3) · Native Rust · Zero Electron',
     'hero.title': 'Your Git history, at native speed.',
     'hero.subtitle':
-      'Oxtree is a lightweight desktop Git client built in Rust with iced and git2. Opens 50,000 commits in ~0.7s, stays read-only until you click, and gives you branch & merge previews, surgical staging, and clear diffs.',
+      'Oxtree is a lightweight desktop Git client built in Rust with iced and git2. Opens 50,000 commits in ~0.7s, stays read-only until you click, and gives you branch & merge previews, full stash management, surgical staging, and an integrated Git console.',
     'hero.cta.download': 'Download Oxtree',
     'hero.cta.download_windows': 'Download for Windows (.exe)',
     'hero.cta.download_linux': 'Download for Linux (.AppImage)',
@@ -54,7 +54,15 @@ export const TRANSLATIONS = {
 
     'features.staging.title': 'Surgical staging & WIP row',
     'features.staging.desc':
-      'Inspect uncommitted changes directly at the top of the graph with inline file diffs. Stage whole files, folders, hunks, or cherry-picked lines without touching disk — commit form above files, amend included.',
+      'Inspect uncommitted changes directly at the top of the graph with inline file diffs. Stage whole files, folders, hunks, or cherry-picked lines without touching disk — commit, amend, or stash right from the same screen.',
+
+    'features.stash.title': 'Full stash management',
+    'features.stash.desc':
+      'Stash chosen files, untracked files, or staged changes (Ctrl+Shift+S) with the exact git command shown. Inspect stash diffs, Pop/Apply with --index, branch from a stash, Drop with instant restore, or use “Stash and switch”.',
+
+    'features.console.title': 'Integrated Git console',
+    'features.console.desc':
+      'Run git commands directly inside Oxtree (Ctrl+`) docked or full-screen, with Tab completion for subcommands, branches, tags, remotes, files, and options, ↑ / ↓ history, and live graph refresh after writes. Git only — not a system shell.',
 
     'features.rules.title': 'Team commit message rules',
     'features.rules.desc':
@@ -68,29 +76,22 @@ export const TRANSLATIONS = {
     'features.worktrees.desc':
       'Switch between recent repositories with Ctrl+O, list, create, and safely delete linked Git worktrees (with automatic dirty-tree protection), or initialize a non-Git folder with one-click git init.',
 
-    'features.keyboard.title': 'Keyboard-first ergonomics',
-    'features.keyboard.desc':
-      '↑ / ↓ arrows follow whichever list you clicked — commits, branches, changed files, or themes — while dedicated shortcuts keep search, branch switching, merging, staging, and settings at your fingertips.',
-
-    'features.themes.title': '19 built-in themes & Settings',
-    'features.themes.desc':
-      'Four families — Classics, High contrast, Soft, and Originals — with a compact live-preview menu in the status bar (↑ / ↓, Enter, Esc) and a dedicated Settings screen (Ctrl+,) that persists your layout.',
-
     'views.eyebrow': 'Real interface, zero mockups',
     'views.title': 'Explore every screen of Oxtree',
     'views.subtitle':
-      'Captured natively at 1440×900 directly from Oxtree on Linux using its embedded Inter and JetBrains Mono fonts.',
+      'Captured natively at 1440×900 directly from Oxtree using its embedded Inter and JetBrains Mono fonts.',
     'views.tablist_aria': 'Oxtree interface views',
     'views.enlarge': 'Enlarge view',
 
     'views.tab.graph': 'Commit Graph',
     'views.tab.detail': 'Commit Detail & Diff',
-    'views.tab.branches': 'Branches & Tags',
+    'views.tab.branches': 'Branches, Tags & Stashes',
     'views.tab.changes': 'Partial Staging',
     'views.tab.search': 'Search & Filters',
+    'views.tab.console': 'Git Console',
 
     'views.caption.graph':
-      'Multi-lane DAG graph with cubic bezier routing, an Uncommitted changes row at the top with live diff preview, branch selector, Merge… button, Changes count badge, and instant virtualized scrolling.',
+      'Multi-lane DAG graph with cubic bezier routing, an Uncommitted changes row at the top with live diff preview, branch selector, Merge… button, Changes count badge, Git console toggle, and instant virtualized scrolling.',
     'views.alt.graph':
       'Oxtree commit graph view showing the Uncommitted changes row, colored lanes, branch pills, merge commits, and v0.2.0 and v0.3.0 tags',
 
@@ -100,19 +101,24 @@ export const TRANSLATIONS = {
       'Oxtree commit detail side panel showing changed files, Create branch here action, and an inline diff preview',
 
     'views.caption.branches':
-      'Toggle the Branches & Tags sidebar (Ctrl+B) to filter refs, create, switch, merge, or delete local and remote branches with safety confirmation, inspect ahead/behind counts, and highlight any lane.',
+      'Toggle the Branches & Tags sidebar (Ctrl+B) to filter refs, manage stashes (create, inspect, Pop, Apply, Branch, Drop with restore, Clear), switch, merge, or delete branches, inspect ahead/behind counts, and highlight any lane.',
     'views.alt.branches':
-      'Oxtree Branches and Tags sidebar open on the left with Switch, Merge, and Delete branch controls highlighting a feature branch lane',
+      'Oxtree Branches, Tags, and Stashes sidebar open on the left with Switch, Merge, and Stash controls highlighting a feature branch lane',
 
     'views.caption.changes':
-      'Commit form right at the top with repository commit-rules checks and Tab completion, flat list or folder tree, and surgical staging by file, folder, hunk, or individual checked lines.',
+      'Commit or stash right from the top with repository commit-rules checks and Tab completion, flat list or folder tree, and surgical staging by file, folder, hunk, or individual checked lines.',
     'views.alt.changes':
-      'Oxtree Changes screen showing the commit form with repository rules above the folder tree and line-level diff staging',
+      'Oxtree Changes screen showing the commit and stash controls above the folder tree and line-level diff staging',
 
     'views.caption.search':
       'Search instantly across commit messages, authors, and hashes (Ctrl+F), combine author, path, and period filters, or hide non-matching commits and jump with F3 / Shift+F3.',
     'views.alt.search':
       'Oxtree search and filter bar open above the commit graph with matching commits highlighted',
+
+    'views.caption.console':
+      'Open the Git console (Ctrl+`) docked or full-screen to run git commands with inline and popup Tab completion (subcommands, branches, tags, remotes, files, options), ↑ / ↓ history, and automatic refresh of the graph after write commands.',
+    'views.alt.console':
+      'Oxtree integrated Git console docked below the commit graph with live Tab completion suggestions for branches',
 
     'lightbox.close': 'Close preview',
     'lightbox.prev': 'Previous view',
@@ -203,6 +209,7 @@ export const TRANSLATIONS = {
     'shortcuts.ctx.branches': 'Branches',
     'shortcuts.ctx.search': 'Search',
     'shortcuts.ctx.changes': 'Changes',
+    'shortcuts.ctx.console': 'Console',
 
     'shortcuts.row.projects': 'Open Projects & Worktrees switcher',
     'shortcuts.row.sidebar': 'Toggle Branches & Tags sidebar',
@@ -210,6 +217,8 @@ export const TRANSLATIONS = {
     'shortcuts.row.branch_new': 'Create a branch from the selected commit',
     'shortcuts.row.merge': 'Open or close the Merge bar with live preview',
     'shortcuts.row.changes': 'Open or close the Changes & Staging screen',
+    'shortcuts.row.stash': 'Open the Stash changes form',
+    'shortcuts.row.console': 'Toggle integrated Git console (Ctrl+² on AZERTY)',
     'shortcuts.row.search': 'Open or close Search & Filters bar',
     'shortcuts.row.only_current': 'Toggle “Current branch only” view',
     'shortcuts.row.settings': 'Open or close Settings',
@@ -221,6 +230,7 @@ export const TRANSLATIONS = {
     'shortcuts.row.next_match': 'Jump to next / previous search match',
     'shortcuts.row.tab_complete': 'Auto-complete Conventional Commit type',
     'shortcuts.row.commit': 'Submit commit from the Changes screen',
+    'shortcuts.row.console_keys': 'Complete git commands/refs/files, browse history, or clear output',
     'shortcuts.row.escape': 'Clear search, revert theme preview, close panel, or return to graph',
 
     'footer.tagline': 'Free & open-source native Rust Git client for Linux and Windows.',
@@ -236,7 +246,7 @@ export const TRANSLATIONS = {
   fr: {
     'meta.title': 'Oxtree — Client Git natif en Rust avec historique en graphe',
     'meta.description':
-      'Client Git desktop natif Linux & Windows écrit en Rust avec iced et git2. Charge 50 000 commits en ~0,7 s, zéro Electron, lecture seule par défaut, gestion complète des branches et merges, staging par bloc/ligne, règles de commit et 19 thèmes intégrés.',
+      'Client Git desktop natif Linux & Windows écrit en Rust avec iced et git2. Charge 50 000 commits en ~0,7 s, zéro Electron, lecture seule par défaut, gestion complète des branches, stashes et merges, staging par bloc/ligne, console Git intégrée, règles de commit et 19 thèmes intégrés.',
     'skip.main': 'Aller au contenu principal',
 
     'nav.aria': 'Navigation principale',
@@ -254,7 +264,7 @@ export const TRANSLATIONS = {
     'hero.eyebrow': 'v0.3.0 · Gratuit & open source (GPLv3) · Rust natif · Zéro Electron',
     'hero.title': 'Votre historique Git, à vitesse native.',
     'hero.subtitle':
-      'Oxtree est un client Git desktop léger écrit en Rust avec iced et git2. Ouvre 50 000 commits en ~0,7 s, reste en lecture seule tant que vous ne cliquez pas, et offre gestion des branches, aperçu de merge, staging chirurgical et diffs limpides.',
+      'Oxtree est un client Git desktop léger écrit en Rust avec iced et git2. Ouvre 50 000 commits en ~0,7 s, reste en lecture seule tant que vous ne cliquez pas, et offre gestion des branches, stashes complets, aperçu de merge, staging chirurgical et console Git intégrée.',
     'hero.cta.download': 'Télécharger Oxtree',
     'hero.cta.download_windows': 'Télécharger pour Windows (.exe)',
     'hero.cta.download_linux': 'Télécharger pour Linux (.AppImage)',
@@ -286,7 +296,15 @@ export const TRANSLATIONS = {
 
     'features.staging.title': 'Staging chirurgical & ligne WIP',
     'features.staging.desc':
-      'Consultez les modifications non commitées en tête du graphe avec aperçu diff direct. Stagez par fichier, dossier, bloc ou lignes cochées sans jamais modifier le disque — formulaire en haut, amend inclus.',
+      'Consultez les modifications non commitées en tête du graphe avec aperçu diff direct. Stagez par fichier, dossier, bloc ou lignes cochées sans jamais modifier le disque — commitez, amendez ou stashez depuis le même écran.',
+
+    'features.stash.title': 'Gestion complète des stashes',
+    'features.stash.desc':
+      'Stashez les fichiers choisis, les fichiers non suivis ou l’index (Ctrl+Maj+S) avec la commande git exacte affichée. Inspectez le diff d’un stash, Pop/Apply avec --index, branche depuis un stash, suppression restaurable et « Stasher et switcher ».',
+
+    'features.console.title': 'Console Git intégrée',
+    'features.console.desc':
+      'Exécutez vos commandes git dans Oxtree (Ctrl+`) en panneau ou plein écran, avec complétion Tab (sous-commandes, branches, tags, remotes, fichiers, options), historique ↑ / ↓ et rafraîchissement automatique du graphe. Uniquement git, pas un shell système.',
 
     'features.rules.title': 'Règles de message de commit',
     'features.rules.desc':
@@ -300,29 +318,22 @@ export const TRANSLATIONS = {
     'features.worktrees.desc':
       'Passez d’un dépôt récent à l’autre avec Ctrl+O, listez, créez et supprimez vos worktrees Git en sécurité (refus automatique si des modifications subsistent), ou initialisez un dossier via git init en un clic.',
 
-    'features.keyboard.title': 'Ergonomie pensée pour le clavier',
-    'features.keyboard.desc':
-      'Les flèches ↑ / ↓ suivent automatiquement la dernière liste cliquée (commits, branches, fichiers ou thèmes), avec des raccourcis dédiés pour rechercher, switcher, merger, stager et ouvrir les réglages.',
-
-    'features.themes.title': '19 thèmes & Réglages',
-    'features.themes.desc':
-      'Quatre familles — Classiques, Haut contraste, Doux et Originaux — avec menu compact d’aperçu en direct dans la barre d’état (↑ / ↓, Entrée, Échap) et écran Réglages (Ctrl+,) qui mémorise votre mise en page.',
-
     'views.eyebrow': 'Vraie interface, zéro maquette truquée',
     'views.title': 'Explorez chaque écran d’Oxtree',
     'views.subtitle':
-      'Capturés nativement en 1440×900 directement depuis Oxtree sous Linux avec ses polices embarquées Inter et JetBrains Mono.',
+      'Capturés nativement en 1440×900 directement depuis Oxtree avec ses polices embarquées Inter et JetBrains Mono.',
     'views.tablist_aria': 'Vues de l’interface Oxtree',
     'views.enlarge': 'Agrandir la vue',
 
     'views.tab.graph': 'Graphe principal',
     'views.tab.detail': 'Détail & diff',
-    'views.tab.branches': 'Branches & tags',
+    'views.tab.branches': 'Branches, tags & stashes',
     'views.tab.changes': 'Staging partiel',
     'views.tab.search': 'Recherche & filtres',
+    'views.tab.console': 'Console Git',
 
     'views.caption.graph':
-      'Graphe DAG multi-pistes avec courbes de Bézier, ligne « Modifications non commitées » en tête avec aperçu diff, sélecteur de branche, bouton Merge…, pastille de compteur et défilement virtualisé.',
+      'Graphe DAG multi-pistes avec courbes de Bézier, ligne « Modifications non commitées » en tête avec aperçu diff, sélecteur de branche, bouton Merge…, pastille de compteur, bouton Console Git et défilement virtualisé.',
     'views.alt.graph':
       'Vue principale du graphe Oxtree montrant la ligne des modifications non commitées, les pistes colorées, badges de branches, merges et tags v0.2.0 et v0.3.0',
 
@@ -332,19 +343,24 @@ export const TRANSLATIONS = {
       'Panneau latéral de détail d’un commit Oxtree avec les fichiers modifiés, le bouton Créer une branche ici et l’aperçu diff intégré',
 
     'views.caption.branches':
-      'Ouvrez la barre latérale Branches & tags (Ctrl+B) pour filtrer vos refs, créer, switcher, merger ou supprimer vos branches locales et distantes avec confirmation, voir l’avance/retard et mettre en avant une piste.',
+      'Ouvrez la barre latérale Branches & tags (Ctrl+B) pour filtrer vos refs, gérer vos stashes (créer, inspecter, Pop, Apply, branche, suppression restaurable, vider), switcher, merger ou supprimer vos branches et mettre en avant une piste.',
     'views.alt.branches':
-      'Barre latérale Branches et tags d’Oxtree ouverte à gauche avec les actions Switch, Merge et Suppression sur une branche mise en avant',
+      'Barre latérale Branches, tags et stashes d’Oxtree ouverte à gauche avec les actions Switch, Merge et la liste des stashes sur une branche mise en avant',
 
     'views.caption.changes':
-      'Formulaire de commit en haut avec vérification des règles du dépôt et complétion Tab, vue liste ou arbre de dossiers, et staging chirurgical par fichier, dossier, bloc ou lignes sélectionnées.',
+      'Commitez ou stashez directement en haut avec vérification des règles du dépôt et complétion Tab, vue liste ou arbre de dossiers, et staging chirurgical par fichier, dossier, bloc ou lignes sélectionnées.',
     'views.alt.changes':
-      'Écran Modifications d’Oxtree affichant le formulaire de commit et ses règles au-dessus de l’arbre des fichiers avec sélection ligne par ligne',
+      'Écran Modifications d’Oxtree affichant les boutons Stash et Commit avec les règles du dépôt au-dessus de l’arbre des fichiers et du staging ligne par ligne',
 
     'views.caption.search':
       'Recherchez instantanément par message, auteur ou hash (Ctrl+F), combinez les filtres auteur, chemin et période, ou masquez les commits non correspondants et naviguez avec F3 / Maj+F3.',
     'views.alt.search':
       'Barre de recherche et filtres d’Oxtree ouverte au-dessus du graphe avec les résultats correspondants surlignés',
+
+    'views.caption.console':
+      'Ouvrez la console Git (Ctrl+` ou Ctrl+²) en panneau ou plein écran pour taper vos commandes git avec complétion Tab en ligne et par liste (sous-commandes, branches, tags, remotes, fichiers, options), historique ↑ / ↓ et rafraîchissement automatique du graphe.',
+    'views.alt.console':
+      'Console Git intégrée d’Oxtree ancrée sous le graphe des commits avec suggestions de complétion Tab en direct sur les branches',
 
     'lightbox.close': 'Fermer l’aperçu',
     'lightbox.prev': 'Vue précédente',
@@ -435,6 +451,7 @@ export const TRANSLATIONS = {
     'shortcuts.ctx.branches': 'Branches',
     'shortcuts.ctx.search': 'Recherche',
     'shortcuts.ctx.changes': 'Modifications',
+    'shortcuts.ctx.console': 'Console',
 
     'shortcuts.row.projects': 'Ouvrir l’écran Projets & Worktrees',
     'shortcuts.row.sidebar': 'Afficher / masquer la barre latérale Branches & tags',
@@ -442,6 +459,8 @@ export const TRANSLATIONS = {
     'shortcuts.row.branch_new': 'Créer une branche depuis le commit sélectionné',
     'shortcuts.row.merge': 'Ouvrir ou fermer la barre de merge avec aperçu en direct',
     'shortcuts.row.changes': 'Ouvrir ou fermer l’écran Modifications & staging',
+    'shortcuts.row.stash': 'Ouvrir le formulaire de stash des modifications',
+    'shortcuts.row.console': 'Ouvrir ou fermer la console Git intégrée (Ctrl+² sur AZERTY)',
     'shortcuts.row.search': 'Ouvrir ou fermer la barre Recherche & filtres',
     'shortcuts.row.only_current': 'Basculer le mode « Branche courante seule »',
     'shortcuts.row.settings': 'Ouvrir ou fermer les Réglages',
@@ -453,6 +472,7 @@ export const TRANSLATIONS = {
     'shortcuts.row.next_match': 'Aller au résultat de recherche suivant / précédent',
     'shortcuts.row.tab_complete': 'Compléter le type Conventional Commits',
     'shortcuts.row.commit': 'Valider le commit depuis l’écran Modifications',
+    'shortcuts.row.console_keys': 'Compléter les commandes/refs/fichiers git, parcourir l’historique ou vider la sortie',
     'shortcuts.row.escape': 'Effacer la recherche, annuler l’aperçu de thème, fermer le panneau ou revenir au graphe',
 
     'footer.tagline': 'Client Git natif en Rust, gratuit et open source pour Linux et Windows.',

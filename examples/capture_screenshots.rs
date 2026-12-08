@@ -90,6 +90,7 @@ enum Shot {
     BranchesSidebar,
     SearchFilters,
     ChangesStaging,
+    GitConsole,
 }
 
 impl Shot {
@@ -100,6 +101,7 @@ impl Shot {
             Shot::BranchesSidebar => "branches-sidebar.rgba",
             Shot::SearchFilters => "search-filters.rgba",
             Shot::ChangesStaging => "changes-staging.rgba",
+            Shot::GitConsole => "git-console.rgba",
         }
     }
 }
@@ -110,9 +112,12 @@ enum Phase {
     Settling(Shot, u8),
     Capturing(Shot),
     WaitingDetail,
+    WaitingBranches,
     WaitingSearch,
     WaitingChanges,
     WaitingChangeDiff,
+    WaitingConsoleRun,
+    WaitingConsoleSuggest(u8),
     Done,
 }
 
@@ -205,6 +210,12 @@ impl CaptureApp {
                 }
                 Task::none()
             }
+            Phase::WaitingBranches => {
+                if self.inner.detail.is_some() && self.inner.file_diff.is_some() {
+                    self.phase = Phase::Settling(Shot::BranchesSidebar, SETTLE_FRAMES);
+                }
+                Task::none()
+            }
             Phase::WaitingSearch => {
                 let ready = !self.inner.search.busy
                     && self
@@ -248,6 +259,24 @@ impl CaptureApp {
                 }
                 Task::none()
             }
+            Phase::WaitingConsoleRun => {
+                if self.inner.console.open
+                    && self.inner.console.running.is_none()
+                    && self.inner.console.ctx.is_some()
+                {
+                    self.phase = Phase::WaitingConsoleSuggest(SETTLE_FRAMES);
+                    return self.dispatch(Message::ConsoleInput("git switch f".to_string()));
+                }
+                Task::none()
+            }
+            Phase::WaitingConsoleSuggest(0) => {
+                self.phase = Phase::Settling(Shot::GitConsole, SETTLE_FRAMES);
+                Task::none()
+            }
+            Phase::WaitingConsoleSuggest(left) => {
+                self.phase = Phase::WaitingConsoleSuggest(left - 1);
+                Task::none()
+            }
             Phase::Settling(shot, 0) => {
                 self.phase = Phase::Capturing(shot);
                 Self::take_shot(shot)
@@ -289,7 +318,7 @@ impl CaptureApp {
                 if let Some(ref_idx) = self.find_branch_ref("feat/worktree-panel") {
                     tasks.push(self.dispatch(Message::RefClicked(ref_idx)));
                 }
-                self.phase = Phase::Settling(Shot::BranchesSidebar, SETTLE_FRAMES);
+                self.phase = Phase::WaitingBranches;
                 Task::batch(tasks)
             }
             Shot::BranchesSidebar => {
@@ -309,6 +338,16 @@ impl CaptureApp {
                 ])
             }
             Shot::ChangesStaging => {
+                self.phase = Phase::WaitingConsoleRun;
+                Task::batch([
+                    self.dispatch(Message::CloseChanges),
+                    self.dispatch(Message::CloseDetail),
+                    self.dispatch(Message::ToggleConsole),
+                    self.dispatch(Message::ConsoleInput("git status -sb".to_string())),
+                    self.dispatch(Message::ConsoleSubmit),
+                ])
+            }
+            Shot::GitConsole => {
                 self.phase = Phase::Done;
                 iced::exit()
             }

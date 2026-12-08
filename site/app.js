@@ -3,7 +3,7 @@ import { THEMES, THEME_GROUPS } from './themes.js';
 
 const STORAGE_LANG_KEY = 'oxtree-lang';
 
-const SHOT_ORDER = ['graph', 'detail', 'branches', 'changes', 'search'];
+const SHOT_ORDER = ['graph', 'detail', 'branches', 'changes', 'search', 'console'];
 
 const SHOTS = {
   graph: {
@@ -40,6 +40,13 @@ const SHOTS = {
     titleKey: 'views.tab.search',
     captionKey: 'views.caption.search',
     altKey: 'views.alt.search',
+  },
+  console: {
+    webp: 'assets/screenshots/git-console.webp',
+    png: 'assets/screenshots/git-console.png',
+    titleKey: 'views.tab.console',
+    captionKey: 'views.caption.console',
+    altKey: 'views.alt.console',
   },
 };
 

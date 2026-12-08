@@ -5,18 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="dark">
   <title>Oxtree — Native Rust Git Client with History Graph</title>
-  <meta name="description" content="Native Linux &amp; Windows Git desktop client built in Rust with iced and git2. Loads 50k commits in ~0.7s, zero Electron, read-only by default, full branch &amp; merge workflow, partial staging, commit rules, and 19 built-in themes.">
+  <meta name="description" content="Native Linux &amp; Windows Git desktop client built in Rust with iced and git2. Loads 50k commits in ~0.7s, zero Electron, read-only by default, full branch, stash &amp; merge workflow, partial staging, integrated Git console, commit rules, and 19 built-in themes.">
 
   <!-- Open Graph / Twitter Card -->
   <link rel="canonical" href="https://oxtree.org/">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Oxtree — Native Rust Git Client with History Graph">
-  <meta property="og:description" content="Native Rust Git client for Linux and Windows. ~0.7s for 50k commits, zero Electron, read-only by default, branch &amp; merge preview, partial staging, commit rules, and 19 built-in themes.">
+  <meta property="og:description" content="Native Rust Git client for Linux and Windows. ~0.7s for 50k commits, zero Electron, read-only by default, branch &amp; merge preview, full stash management, partial staging, integrated Git console, and 19 built-in themes.">
   <meta property="og:image" content="https://oxtree.org/assets/screenshots/graph-main.png">
   <meta property="og:url" content="https://oxtree.org/">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Oxtree — Native Rust Git Client">
-  <meta name="twitter:description" content="Native Rust Git client with history graph, branch &amp; merge preview, partial staging, commit rules, worktrees, and 19 built-in themes.">
+  <meta name="twitter:description" content="Native Rust Git client with history graph, branch &amp; merge preview, full stash management, partial staging, integrated Git console, commit rules, worktrees, and 19 built-in themes.">
   <meta name="twitter:image" content="https://oxtree.org/assets/screenshots/graph-main.png">
 
   <link rel="icon" type="image/svg+xml" href="assets/logo.svg">
@@ -106,7 +106,7 @@
           </p>
           <h1 class="hero-title" data-i18n="hero.title">Your Git history, at native speed.</h1>
           <p class="hero-subtitle" data-i18n="hero.subtitle">
-            Oxtree is a lightweight desktop Git client built in Rust with iced and git2. Opens 50,000 commits in ~0.7s, stays read-only until you click, and gives you branch &amp; merge previews, surgical staging, and clear diffs.
+            Oxtree is a lightweight desktop Git client built in Rust with iced and git2. Opens 50,000 commits in ~0.7s, stays read-only until you click, and gives you branch &amp; merge previews, full stash management, surgical staging, and an integrated Git console.
           </p>
 
           <div class="hero-actions">
@@ -160,8 +160,8 @@
                 src="assets/screenshots/graph-main.png"
                 alt="Oxtree main commit graph showing colored branch lanes, merge commits, and release tags"
                 data-i18n-alt="hero.screenshot_alt"
-                width="1728"
-                height="1080"
+                width="1440"
+                height="900"
                 fetchpriority="high"
                 decoding="async"
               >
@@ -227,7 +227,31 @@
             </div>
             <h3 data-i18n="features.staging.title">Surgical staging &amp; WIP row</h3>
             <p data-i18n="features.staging.desc">
-              Inspect uncommitted changes directly at the top of the graph with inline file diffs. Stage whole files, folders, hunks, or cherry-picked lines without touching disk — commit form above files, amend included.
+              Inspect uncommitted changes directly at the top of the graph with inline file diffs. Stage whole files, folders, hunks, or cherry-picked lines without touching disk — commit, amend, or stash right from the same screen.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon feature-icon--gold" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/>
+              </svg>
+            </div>
+            <h3 data-i18n="features.stash.title">Full stash management</h3>
+            <p data-i18n="features.stash.desc">
+              Stash chosen files, untracked files, or staged changes (Ctrl+Shift+S) with the exact git command shown. Inspect stash diffs, Pop/Apply with --index, branch from a stash, Drop with instant restore, or use “Stash and switch”.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon feature-icon--orange" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>
+              </svg>
+            </div>
+            <h3 data-i18n="features.console.title">Integrated Git console</h3>
+            <p data-i18n="features.console.desc">
+              Run git commands directly inside Oxtree (Ctrl+`) docked or full-screen, with Tab completion for subcommands, branches, tags, remotes, files, and options, ↑ / ↓ history, and live graph refresh after writes. Git only — not a system shell.
             </p>
           </article>
 
@@ -266,30 +290,6 @@
               Switch between recent repositories with Ctrl+O, list, create, and safely delete linked Git worktrees (with automatic dirty-tree protection), or initialize a non-Git folder with one-click git init.
             </p>
           </article>
-
-          <article class="feature-card">
-            <div class="feature-icon feature-icon--green" aria-hidden="true">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/>
-              </svg>
-            </div>
-            <h3 data-i18n="features.keyboard.title">Keyboard-first ergonomics</h3>
-            <p data-i18n="features.keyboard.desc">
-              ↑ / ↓ arrows follow whichever list you clicked — commits, branches, changed files, or themes — while dedicated shortcuts keep search, branch switching, merging, staging, and settings at your fingertips.
-            </p>
-          </article>
-
-          <article class="feature-card">
-            <div class="feature-icon feature-icon--gold" aria-hidden="true">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18 2.5 2.5 0 0 0 2.5-2.5c0-.6-.2-1.1-.6-1.5-.4-.4-.6-.9-.6-1.5A2.5 2.5 0 0 1 15.8 13H18a3 3 0 0 0 3-3 7 7 0 0 0-9-7Z"/>
-              </svg>
-            </div>
-            <h3 data-i18n="features.themes.title">19 built-in themes &amp; Settings</h3>
-            <p data-i18n="features.themes.desc">
-              Four families — Classics, High contrast, Soft, and Originals — with a compact live-preview menu in the status bar (↑ / ↓, Enter, Esc) and a dedicated Settings screen (Ctrl+,) that persists your layout.
-            </p>
-          </article>
         </div>
       </div>
     </section>
@@ -301,7 +301,7 @@
           <p class="eyebrow" data-i18n="views.eyebrow">Real interface, zero mockups</p>
           <h2 class="section-title" data-i18n="views.title">Explore every screen of Oxtree</h2>
           <p class="section-subtitle" data-i18n="views.subtitle">
-            Captured natively at 1440×900 directly from Oxtree on Linux using its embedded Inter and JetBrains Mono fonts.
+            Captured natively at 1440×900 directly from Oxtree using its embedded Inter and JetBrains Mono fonts.
           </p>
         </div>
 
@@ -310,9 +310,10 @@
             <div class="tablist" role="tablist" aria-label="Oxtree interface views" data-i18n-aria="views.tablist_aria">
               <button type="button" class="tab-btn" role="tab" id="tab-view-graph" aria-selected="true" tabindex="0" data-tab="graph" data-i18n="views.tab.graph">Commit Graph</button>
               <button type="button" class="tab-btn" role="tab" id="tab-view-detail" aria-selected="false" tabindex="-1" data-tab="detail" data-i18n="views.tab.detail">Commit Detail &amp; Diff</button>
-              <button type="button" class="tab-btn" role="tab" id="tab-view-branches" aria-selected="false" tabindex="-1" data-tab="branches" data-i18n="views.tab.branches">Branches &amp; Tags</button>
+              <button type="button" class="tab-btn" role="tab" id="tab-view-branches" aria-selected="false" tabindex="-1" data-tab="branches" data-i18n="views.tab.branches">Branches, Tags &amp; Stashes</button>
               <button type="button" class="tab-btn" role="tab" id="tab-view-changes" aria-selected="false" tabindex="-1" data-tab="changes" data-i18n="views.tab.changes">Partial Staging</button>
               <button type="button" class="tab-btn" role="tab" id="tab-view-search" aria-selected="false" tabindex="-1" data-tab="search" data-i18n="views.tab.search">Search &amp; Filters</button>
+              <button type="button" class="tab-btn" role="tab" id="tab-view-console" aria-selected="false" tabindex="-1" data-tab="console" data-i18n="views.tab.console">Git Console</button>
             </div>
           </div>
 
@@ -323,13 +324,13 @@
                   <button type="button" class="shot-trigger" data-lightbox-key="graph" aria-label="Enlarge view" data-i18n-aria="views.enlarge">
                     <picture>
                       <source srcset="assets/screenshots/graph-main.webp" type="image/webp">
-                      <img src="assets/screenshots/graph-main.png" alt="Oxtree commit graph view showing colored lanes, branch pills, merge commits, and v0.2.0 and v0.3.0 tags" data-i18n-alt="views.alt.graph" width="1728" height="1080" loading="lazy" decoding="async">
+                      <img src="assets/screenshots/graph-main.png" alt="Oxtree commit graph view showing colored lanes, branch pills, merge commits, and v0.2.0 and v0.3.0 tags" data-i18n-alt="views.alt.graph" width="1440" height="900" loading="lazy" decoding="async">
                     </picture>
                   </button>
                 </div>
                 <div class="showcase-caption-bar">
                   <figcaption class="showcase-caption" data-i18n="views.caption.graph">
-                    Multi-lane DAG graph with cubic bezier routing, an Uncommitted changes row at the top with live diff preview, branch selector, Merge… button, Changes count badge, and instant virtualized scrolling.
+                    Multi-lane DAG graph with cubic bezier routing, an Uncommitted changes row at the top with live diff preview, branch selector, Merge… button, Changes count badge, Git console toggle, and instant virtualized scrolling.
                   </figcaption>
                   <button type="button" class="btn btn-secondary btn-compact" data-lightbox-key="graph" data-i18n="views.enlarge">Enlarge view</button>
                 </div>
@@ -344,7 +345,7 @@
                   <button type="button" class="shot-trigger" data-lightbox-key="detail" aria-label="Enlarge view" data-i18n-aria="views.enlarge">
                     <picture>
                       <source srcset="assets/screenshots/commit-detail.webp" type="image/webp">
-                      <img src="assets/screenshots/commit-detail.png" alt="Oxtree commit detail side panel showing changed files and an inline syntax diff preview" data-i18n-alt="views.alt.detail" width="1728" height="1080" loading="lazy" fetchpriority="low" decoding="async">
+                      <img src="assets/screenshots/commit-detail.png" alt="Oxtree commit detail side panel showing changed files and an inline syntax diff preview" data-i18n-alt="views.alt.detail" width="1440" height="900" loading="lazy" fetchpriority="low" decoding="async">
                     </picture>
                   </button>
                 </div>
@@ -365,13 +366,13 @@
                   <button type="button" class="shot-trigger" data-lightbox-key="branches" aria-label="Enlarge view" data-i18n-aria="views.enlarge">
                     <picture>
                       <source srcset="assets/screenshots/branches-sidebar.webp" type="image/webp">
-                      <img src="assets/screenshots/branches-sidebar.png" alt="Oxtree Branches and Tags sidebar open on the left highlighting a feature branch lane in the graph" data-i18n-alt="views.alt.branches" width="1728" height="1080" loading="lazy" fetchpriority="low" decoding="async">
+                      <img src="assets/screenshots/branches-sidebar.png" alt="Oxtree Branches, Tags, and Stashes sidebar open on the left highlighting a feature branch lane in the graph" data-i18n-alt="views.alt.branches" width="1440" height="900" loading="lazy" fetchpriority="low" decoding="async">
                     </picture>
                   </button>
                 </div>
                 <div class="showcase-caption-bar">
                   <figcaption class="showcase-caption" data-i18n="views.caption.branches">
-                    Toggle the Branches &amp; Tags sidebar (Ctrl+B) to filter refs, create, switch, merge, or delete local and remote branches with safety confirmation, inspect ahead/behind counts, and highlight any lane.
+                    Toggle the Branches &amp; Tags sidebar (Ctrl+B) to filter refs, manage stashes (create, inspect, Pop, Apply, Branch, Drop with restore, Clear), switch, merge, or delete branches, inspect ahead/behind counts, and highlight any lane.
                   </figcaption>
                   <button type="button" class="btn btn-secondary btn-compact" data-lightbox-key="branches" data-i18n="views.enlarge">Enlarge view</button>
                 </div>
@@ -386,13 +387,13 @@
                   <button type="button" class="shot-trigger" data-lightbox-key="changes" aria-label="Enlarge view" data-i18n-aria="views.enlarge">
                     <picture>
                       <source srcset="assets/screenshots/changes-staging.webp" type="image/webp">
-                      <img src="assets/screenshots/changes-staging.png" alt="Oxtree Modifications screen showing the folder tree of staged and unstaged files alongside line-level diff staging" data-i18n-alt="views.alt.changes" width="1728" height="1080" loading="lazy" fetchpriority="low" decoding="async">
+                      <img src="assets/screenshots/changes-staging.png" alt="Oxtree Changes screen showing the commit and stash controls above the folder tree and line-level diff staging" data-i18n-alt="views.alt.changes" width="1440" height="900" loading="lazy" fetchpriority="low" decoding="async">
                     </picture>
                   </button>
                 </div>
                 <div class="showcase-caption-bar">
                   <figcaption class="showcase-caption" data-i18n="views.caption.changes">
-                    Commit form right at the top with repository commit-rules checks and Tab completion, flat list or folder tree, and surgical staging by file, folder, hunk, or individual checked lines.
+                    Commit or stash right from the top with repository commit-rules checks and Tab completion, flat list or folder tree, and surgical staging by file, folder, hunk, or individual checked lines.
                   </figcaption>
                   <button type="button" class="btn btn-secondary btn-compact" data-lightbox-key="changes" data-i18n="views.enlarge">Enlarge view</button>
                 </div>
@@ -407,7 +408,7 @@
                   <button type="button" class="shot-trigger" data-lightbox-key="search" aria-label="Enlarge view" data-i18n-aria="views.enlarge">
                     <picture>
                       <source srcset="assets/screenshots/search-filters.webp" type="image/webp">
-                      <img src="assets/screenshots/search-filters.png" alt="Oxtree search and filter bar open above the commit graph with matching commits highlighted" data-i18n-alt="views.alt.search" width="1728" height="1080" loading="lazy" fetchpriority="low" decoding="async">
+                      <img src="assets/screenshots/search-filters.png" alt="Oxtree search and filter bar open above the commit graph with matching commits highlighted" data-i18n-alt="views.alt.search" width="1440" height="900" loading="lazy" fetchpriority="low" decoding="async">
                     </picture>
                   </button>
                 </div>
@@ -416,6 +417,27 @@
                     Search instantly across commit messages, authors, and hashes (Ctrl+F), combine author, path, and period filters, or hide non-matching commits and jump with F3 / Shift+F3.
                   </figcaption>
                   <button type="button" class="btn btn-secondary btn-compact" data-lightbox-key="search" data-i18n="views.enlarge">Enlarge view</button>
+                </div>
+              </figure>
+            </div>
+          </div>
+
+          <div role="tabpanel" aria-labelledby="tab-view-console" data-panel="console" hidden="until-found">
+            <div class="tabpanel-inner">
+              <figure class="showcase-figure">
+                <div class="showcase-frame">
+                  <button type="button" class="shot-trigger" data-lightbox-key="console" aria-label="Enlarge view" data-i18n-aria="views.enlarge">
+                    <picture>
+                      <source srcset="assets/screenshots/git-console.webp" type="image/webp">
+                      <img src="assets/screenshots/git-console.png" alt="Oxtree integrated Git console docked below the commit graph with live Tab completion suggestions for branches" data-i18n-alt="views.alt.console" width="1440" height="900" loading="lazy" fetchpriority="low" decoding="async">
+                    </picture>
+                  </button>
+                </div>
+                <div class="showcase-caption-bar">
+                  <figcaption class="showcase-caption" data-i18n="views.caption.console">
+                    Open the Git console (Ctrl+`) docked or full-screen to run git commands with inline and popup Tab completion (subcommands, branches, tags, remotes, files, options), ↑ / ↓ history, and automatic refresh of the graph after write commands.
+                  </figcaption>
+                  <button type="button" class="btn btn-secondary btn-compact" data-lightbox-key="console" data-i18n="views.enlarge">Enlarge view</button>
                 </div>
               </figure>
             </div>
@@ -891,6 +913,16 @@ cargo build --release
                 <td><span class="ctx-badge" data-i18n="shortcuts.ctx.global">Global</span></td>
               </tr>
               <tr>
+                <td><span class="key-combo"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd></span></td>
+                <td data-i18n="shortcuts.row.stash">Open the Stash changes form</td>
+                <td><span class="ctx-badge" data-i18n="shortcuts.ctx.global">Global</span></td>
+              </tr>
+              <tr>
+                <td><span class="key-combo"><kbd>Ctrl</kbd>+<kbd>`</kbd></span></td>
+                <td data-i18n="shortcuts.row.console">Toggle integrated Git console (Ctrl+² on AZERTY)</td>
+                <td><span class="ctx-badge" data-i18n="shortcuts.ctx.global">Global</span></td>
+              </tr>
+              <tr>
                 <td><span class="key-combo"><kbd>Ctrl</kbd>+<kbd>F</kbd></span></td>
                 <td data-i18n="shortcuts.row.search">Open or close Search &amp; Filters bar</td>
                 <td><span class="ctx-badge" data-i18n="shortcuts.ctx.global">Global</span></td>
@@ -944,6 +976,11 @@ cargo build --release
                 <td><span class="key-combo"><kbd>Ctrl</kbd>+<kbd>Enter</kbd></span></td>
                 <td data-i18n="shortcuts.row.commit">Submit commit from the Changes screen</td>
                 <td><span class="ctx-badge" data-i18n="shortcuts.ctx.changes">Changes</span></td>
+              </tr>
+              <tr>
+                <td><span class="key-combo"><kbd>Tab</kbd> / <kbd>↑</kbd> <kbd>↓</kbd> · <kbd>Ctrl</kbd>+<kbd>L</kbd></span></td>
+                <td data-i18n="shortcuts.row.console_keys">Complete git commands/refs/files, browse history, or clear output</td>
+                <td><span class="ctx-badge" data-i18n="shortcuts.ctx.console">Console</span></td>
               </tr>
               <tr>
                 <td><span class="key-combo"><kbd>Esc</kbd></span></td>
@@ -1016,7 +1053,7 @@ cargo build --release
       <div class="lightbox-stage">
         <picture>
           <source id="lightbox-source-webp" srcset="assets/screenshots/graph-main.webp" type="image/webp">
-          <img id="lightbox-img" src="assets/screenshots/graph-main.png" alt="" width="1728" height="1080">
+          <img id="lightbox-img" src="assets/screenshots/graph-main.png" alt="" width="1440" height="900">
         </picture>
       </div>
       <button
@@ -1031,7 +1068,7 @@ cargo build --release
         </svg>
       </button>
     </div>
-    <span id="lightbox-counter" class="visually-hidden">1 / 5</span>
+    <span id="lightbox-counter" class="visually-hidden">1 / 6</span>
     <span id="lightbox-caption" class="visually-hidden"></span>
     <div id="lightbox-live" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
   </dialog>
