@@ -19,7 +19,7 @@ export const TRANSLATIONS = {
     'nav.menu_open': 'Open navigation menu',
     'nav.menu_close': 'Close navigation menu',
 
-    'hero.eyebrow': 'v0.2.0 · Free & Open Source (GPLv3) · Native Rust · Zero Electron',
+    'hero.eyebrow': 'v0.3.0 · Free & Open Source (GPLv3) · Native Rust · Zero Electron',
     'hero.title': 'Your Git history, at native speed.',
     'hero.subtitle':
       'Oxtree is a lightweight desktop Git client built in Rust with iced and git2. Opens 50,000 commits in ~0.7s, stays read-only until you click, and gives you branch & merge previews, surgical staging, and clear diffs.',
@@ -147,14 +147,14 @@ export const TRANSLATIONS = {
 
     'install.win.installer_title': 'Windows x64 Installer (Inno Setup 6)',
     'install.win.installer_desc':
-      'Download the latest oxtree-x64-setup.exe (v0.2.0) from GitHub Releases (a portable .zip archive is also available). Installs per-user by default without administrator privileges (system-wide install is also offered).',
+      'Download the latest oxtree-x64-setup.exe (v0.3.0) from GitHub Releases (a portable .zip archive is also available). Installs per-user by default without administrator privileges (system-wide install is also offered).',
     'install.win.feature_1': 'Start Menu entry and clean uninstaller',
     'install.win.feature_2': 'Optional “Open in Oxtree” folder right-click menu',
     'install.win.feature_3': 'Optional oxtree CLI command added to your PATH',
     'install.win.download_btn': 'Installer',
     'install.win.portable_btn': 'Portable archive',
     'install.checksums_link': 'Verify downloads with SHA256SUMS.txt',
-    'install.release_notes': 'Release notes (v0.2.0)',
+    'install.release_notes': 'Release notes (v0.3.0)',
     'install.win.smartscreen_title': 'About Windows SmartScreen',
     'install.win.smartscreen_body':
       'The installer is currently unsigned, so Windows SmartScreen displays “Unknown publisher” on first launch. Click “More info” → “Run anyway” to proceed safely — or verify the build directly from this open-source repository.',
@@ -251,7 +251,7 @@ export const TRANSLATIONS = {
     'nav.menu_open': 'Ouvrir le menu de navigation',
     'nav.menu_close': 'Fermer le menu de navigation',
 
-    'hero.eyebrow': 'v0.2.0 · Gratuit & open source (GPLv3) · Rust natif · Zéro Electron',
+    'hero.eyebrow': 'v0.3.0 · Gratuit & open source (GPLv3) · Rust natif · Zéro Electron',
     'hero.title': 'Votre historique Git, à vitesse native.',
     'hero.subtitle':
       'Oxtree est un client Git desktop léger écrit en Rust avec iced et git2. Ouvre 50 000 commits en ~0,7 s, reste en lecture seule tant que vous ne cliquez pas, et offre gestion des branches, aperçu de merge, staging chirurgical et diffs limpides.',
@@ -379,14 +379,14 @@ export const TRANSLATIONS = {
 
     'install.win.installer_title': 'Installeur Windows x64 (Inno Setup 6)',
     'install.win.installer_desc':
-      'Téléchargez oxtree-x64-setup.exe (v0.2.0) depuis GitHub Releases (une archive .zip portable est aussi proposée). S’installe par défaut pour l’utilisateur courant, sans droits administrateur (« pour tous » reste proposé).',
+      'Téléchargez oxtree-x64-setup.exe (v0.3.0) depuis GitHub Releases (une archive .zip portable est aussi proposée). S’installe par défaut pour l’utilisateur courant, sans droits administrateur (« pour tous » reste proposé).',
     'install.win.feature_1': 'Entrée dans le menu Démarrer et désinstalleur propre',
     'install.win.feature_2': 'Option « Ouvrir dans Oxtree » au clic droit sur un dossier',
     'install.win.feature_3': 'Option commande oxtree ajoutée au PATH',
     'install.win.download_btn': 'Installeur',
     'install.win.portable_btn': 'Archive portable',
     'install.checksums_link': 'Vérifier les fichiers via SHA256SUMS.txt',
-    'install.release_notes': 'Notes de version (v0.2.0)',
+    'install.release_notes': 'Notes de version (v0.3.0)',
     'install.win.smartscreen_title': 'À propos de Windows SmartScreen',
     'install.win.smartscreen_body':
       'L’installeur n’est pas encore signé : au premier lancement, Windows SmartScreen affiche « éditeur inconnu ». Cliquez sur « Informations complémentaires » → « Exécuter quand même » pour poursuivre sereinement — ou compilez directement depuis ce dépôt open-source.',
