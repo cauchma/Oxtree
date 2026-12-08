@@ -928,6 +928,10 @@ pub enum Message {
     BranchPopup(PopupMsg),
     /// Show / hide the git console.
     ToggleConsole,
+    /// Git console: open when the app starts, or not (setting).
+    ToggleConsoleAtLaunch,
+    /// Git console: completion list while typing, or only on Tab.
+    ToggleConsoleSuggest,
     /// Git console: full window / docked at the bottom.
     ConsoleFull,
     ConsoleInput(String),
@@ -1334,7 +1338,7 @@ impl App {
             window_size: saved.window,
             window_maximized: saved.maximized,
             sizes: saved.sizes,
-            console: Console::shown(saved.console),
+            console: Console::shown(saved.console_at_launch, saved.console_quiet),
             drag: None,
             hovered_divider: None,
             last_click: None,
@@ -2471,6 +2475,8 @@ impl App {
             }
             Message::ConsoleKey(key, modifiers, true) => self.console_key(key, modifiers),
             Message::ToggleConsole
+            | Message::ToggleConsoleAtLaunch
+            | Message::ToggleConsoleSuggest
             | Message::ConsoleFull
             | Message::ConsoleInput(_)
             | Message::ConsoleClear
@@ -2514,7 +2520,9 @@ impl App {
                     if !self.branch_busy {
                         self.stash_ask = None;
                     }
-                } else if self.stash_form.is_some() && self.graph_shown() {
+                } else if self.stash_form.as_ref().is_some_and(|f| !f.in_changes)
+                    && self.graph_shown()
+                {
                     self.stash_form = None;
                 } else if self.projects_open && !self.settings_open && self.wt_confirm.is_some() {
                     self.wt_confirm = None;
@@ -2539,6 +2547,11 @@ impl App {
                     self.discard_confirm = None;
                 } else if self.changes_open && self.mark_confirm.is_some() {
                     self.mark_confirm = None;
+                } else if self.changes_open
+                    && self.stash_form.as_ref().is_some_and(|f| f.in_changes)
+                {
+                    // Back to the commit form.
+                    self.stash_form = None;
                 } else if self.changes_open && self.subject_focused && self.completion.is_some() {
                     // The grey completion goes; the field keeps the focus.
                     self.subject_focused = false;
@@ -4322,7 +4335,8 @@ impl App {
             diff_split: self.diff_layout == DiffLayout::Split,
             conflicts_columns: self.conflicts_view == ConflictsView::Columns,
             sidebar: self.sidebar_open,
-            console: self.console.open,
+            console_at_launch: self.console.at_launch,
+            console_quiet: self.console.quiet,
             only_origin: self.only_origin,
             sizes: self.sizes,
             window: self.window_size,
@@ -4859,6 +4873,10 @@ impl App {
     #[inline(never)]
     fn console_message(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::ToggleConsoleAtLaunch => {
+                self.console.at_launch = !self.console.at_launch;
+                self.save_settings()
+            }
             Message::ToggleConsole => {
                 let c = &mut self.console;
                 c.open = !c.open;
@@ -4873,6 +4891,11 @@ impl App {
                     self.console_context(),
                     self.save_settings(),
                 ])
+            }
+            Message::ToggleConsoleSuggest => {
+                self.console.quiet = !self.console.quiet;
+                self.console.popup = None;
+                self.save_settings()
             }
             Message::ConsoleFull => {
                 self.console.full = !self.console.full;

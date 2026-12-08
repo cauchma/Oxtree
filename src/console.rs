@@ -844,6 +844,10 @@ pub struct Console {
     /// Position in the history while browsing it with ↑ / ↓.
     pub hist: Option<usize>,
     pub popup: Option<Popup>,
+    /// No completion list while typing: only Tab opens it (setting).
+    pub quiet: bool,
+    /// Open when the app starts (setting); Ctrl+² opens it meanwhile.
+    pub at_launch: bool,
     /// A command is running (the next one waits).
     pub running: Option<String>,
     pub ctx: Option<Context>,
@@ -874,10 +878,13 @@ pub enum Submit {
 }
 
 impl Console {
-    /// The console as saved: open or not (its welcome lines when open).
-    pub fn shown(open: bool) -> Self {
+    /// The console at start: open only if set so (its welcome lines then).
+    pub fn shown(at_launch: bool, quiet: bool) -> Self {
+        let open = at_launch;
         let mut c = Console {
             open,
+            quiet,
+            at_launch,
             ..Console::default()
         };
         if open {
@@ -1079,9 +1086,12 @@ impl Console {
     }
 
     /// Offers completion for the word being typed (none for an empty word:
-    /// Tab asks for it).
+    /// Tab asks for it; none at all when quiet).
     fn suggest(&mut self) {
         self.popup = None;
+        if self.quiet {
+            return;
+        }
         let empty = Context::default();
         let done = complete(&self.input, self.ctx.as_ref().unwrap_or(&empty));
         if done.word.is_empty() || done.items.is_empty() {
@@ -1291,6 +1301,30 @@ mod tests {
         assert_eq!(values("git restore --staged src/"), ["src/app.rs"]);
         assert_eq!(values("git rm src/u"), ["src/ui/"]);
         assert_eq!(values("git checkout -- C"), ["Cargo.toml"]);
+    }
+
+    #[test]
+    fn quiet_waits_for_tab() {
+        let mut c = Console {
+            ctx: Some(ctx()),
+            quiet: true,
+            ..Console::default()
+        };
+        // Nothing offered while typing.
+        c.edit("git checkout fe".into());
+        assert!(c.popup.is_none());
+        assert_eq!(c.ghost(), None);
+        // Tab lists what fits, then takes the highlighted one.
+        c.tab(false);
+        assert_eq!(c.popup.as_ref().map(|p| p.items.len()), Some(2));
+        c.tab(false);
+        assert_eq!(c.input, "git checkout feat/diff-minimap ");
+        assert!(c.popup.is_none());
+        // One match: completed at once, nothing offered after.
+        c.edit("git add s".into());
+        c.tab(false);
+        assert_eq!(c.input, "git add src/");
+        assert!(c.popup.is_none());
     }
 
     #[test]

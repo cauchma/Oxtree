@@ -1312,7 +1312,7 @@ fn main_screen<'a>(app: &'a App, loaded: &'a Loaded) -> Element<'a, Message> {
         && (app.selected.is_some()
             || app.wip_selected
             || app.stash_selected.is_some()
-            || app.stash_form.is_some())
+            || app.stash_form.as_ref().is_some_and(|f| !f.in_changes))
         && !full;
     let side_w = current_size(app, Divider::Sidebar);
     let detail_w = current_size(app, Divider::Detail);
@@ -1344,7 +1344,7 @@ fn main_screen<'a>(app: &'a App, loaded: &'a Loaded) -> Element<'a, Message> {
     };
     let (detail, detail_line) = if show_detail {
         (
-            if let Some(form) = &app.stash_form {
+            if let Some(form) = app.stash_form.as_ref().filter(|f| !f.in_changes) {
                 stash::form_panel(app, form, detail_w)
             } else if app.stash_selected.is_some() {
                 stash::panel(app, loaded, detail_w)

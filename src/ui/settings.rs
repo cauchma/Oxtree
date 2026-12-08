@@ -236,6 +236,36 @@ pub(super) fn switch<'a>(
     .into()
 }
 
+/// A setting of the row above (same group): its caption indented by 24,
+/// close under it; the hover fill keeps the rows' full width.
+fn child_switch<'a>(label: &'a str, help: &'a str, on: bool, msg: Message) -> Element<'a, Message> {
+    let toggled = msg.clone();
+    button(
+        row![
+            container(caption(label, None, help)).padding(Padding {
+                left: 24.0,
+                ..Padding::ZERO
+            }),
+            control(
+                checkbox(on)
+                    .on_toggle(move |_| toggled.clone())
+                    .size(14)
+                    .style(theme::checkbox_style),
+            ),
+        ]
+        .spacing(24)
+        .align_y(Alignment::Center),
+    )
+    .width(Fill)
+    .padding(Padding {
+        top: 4.0,
+        ..ROW_PAD
+    })
+    .style(theme::button_item(false))
+    .on_press(msg)
+    .into()
+}
+
 /// One button of a segmented control (as "Blocks | Three columns" of the
 /// conflict screen).
 /// Control of a few exclusive choices: `(label, active, message)` for
@@ -368,16 +398,33 @@ fn display(app: &App) -> Element<'_, Message> {
                 app.sidebar_open,
                 Message::ToggleSidebar,
             ),
-            switch(
-                i18n::tr("Git console", "Console Git"),
-                Some(i18n::tr("Ctrl+`", "Ctrl+²")),
-                i18n::tr(
-                    "Type git commands in this project, with Tab completion.",
-                    "Taper des commandes git dans ce projet, avec complétion Tab.",
+            // The console and its own setting: one group (no hairline
+            // between), the child indented right under it.
+            column![
+                switch(
+                    i18n::tr(
+                        "Git console open at launch",
+                        "Console Git ouverte au lancement"
+                    ),
+                    Some(i18n::tr("Ctrl+`", "Ctrl+²")),
+                    i18n::tr(
+                        "Otherwise closed: Ctrl+` or the git button of the status bar opens it.",
+                        "Sinon fermée\u{a0}: Ctrl+² ou le bouton git de la barre d'état l'ouvre.",
+                    ),
+                    app.console.at_launch,
+                    Message::ToggleConsoleAtLaunch,
                 ),
-                app.console.open,
-                Message::ToggleConsole,
-            ),
+                child_switch(
+                    i18n::tr("Suggestions while typing", "Suggestions pendant la frappe"),
+                    i18n::tr(
+                        "The list follows what you type. Off: only with Tab.",
+                        "La liste suit la frappe. Désactivées\u{a0}: seulement avec Tab.",
+                    ),
+                    !app.console.quiet,
+                    Message::ToggleConsoleSuggest,
+                ),
+            ]
+            .into(),
             switch(
                 i18n::tr("On origin only", "Sur origin seulement"),
                 None,

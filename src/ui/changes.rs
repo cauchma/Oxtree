@@ -1131,28 +1131,46 @@ fn commit_form(app: &App) -> Element<'_, Message> {
     } else {
         format!("Commit ({staged})")
     };
-    // As wide as its widest label: it does not jump when the label changes.
-    let widest = [
-        format!("Commit ({staged})"),
-        i18n::tr("Amend commit", "Amender le commit").to_string(),
-        i18n::tr("Committing…", "Commit en cours…").to_string(),
-    ]
-    .iter()
-    .map(|l| super::label_w(l, 13.0) + 28.0)
-    .fold(0.0, f32::max);
-    let go = container(primary_button(
+    // Stash and Commit share the row, half each, labels centred.
+    let fixed = |label: String, font, msg: Option<Message>| {
+        button(container(text(label).size(13).font(font).wrapping(Wrapping::None)).center(Fill))
+            .width(Fill)
+            .height(theme::CONTROL_L)
+            .padding(0)
+            .on_press_maybe(msg)
+    };
+    let go = fixed(
         label,
-        theme::CONTROL_L,
+        theme::SANS_SEMIBOLD,
         ready.then_some(Message::DoCommit),
-    ))
-    .align_right(widest);
+    )
+    .style(theme::button_primary);
+    // Commit or set aside: the other way out of the same changes.
+    let blocked = app.stash_blocked();
+    let stash = fixed(
+        "Stash".to_string(),
+        theme::SANS,
+        (blocked.is_none() && !app.committing)
+            .then_some(Message::Stash(crate::app::StashMsg::OpenForm)),
+    )
+    .style(theme::button_secondary);
+    let stash = tip(
+        stash,
+        blocked.unwrap_or_else(|| {
+            i18n::tr(
+                "Stash these changes instead of committing them (Ctrl+Shift+S)",
+                "Stasher ces modifications au lieu de les commiter (Ctrl+Maj+S)",
+            )
+            .to_string()
+        }),
+    );
+    // The hint on its own line (it would wrap next to two buttons), then
+    // Stash and Commit side by side, half the width each.
+    col = col.push(text(hint).size(12).color(theme::p().text_muted));
     col = col.push(
-        row![
-            text(hint).size(12).color(theme::p().text_muted).width(Fill),
-            go
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center),
+        row![container(stash).width(Fill), go]
+            .spacing(8)
+            .align_y(Alignment::Center),
     );
     col.into()
 }
@@ -1612,15 +1630,24 @@ fn pick_bar(app: &App, staged: bool) -> Element<'_, Message> {
 pub fn view(app: &App) -> Element<'_, Message> {
     // The message first (as in VS Code): the field typed in stays put when
     // rule problems show under it; the file lists give way below.
-    let left = column![
-        commit_form(app),
-        hline(),
-        files_band(app),
-        hline(),
-        file_lists(app)
-    ]
-    .width(LIST_W)
-    .height(Fill);
+    let form = match app.stash_form.as_ref().filter(|f| f.in_changes) {
+        Some(f) => container(super::stash::changes_form(
+            app,
+            f,
+            LIST_W - 2.0 * theme::PAD_X,
+        ))
+        .padding(Padding {
+            top: LIST_PAD,
+            bottom: 16.0,
+            left: theme::PAD_X,
+            right: theme::PAD_X,
+        })
+        .into(),
+        None => commit_form(app),
+    };
+    let left = column![form, hline(), files_band(app), hline(), file_lists(app)]
+        .width(LIST_W)
+        .height(Fill);
     let body = row![
         container(left).style(theme::panel).height(Fill),
         container(Space::new())

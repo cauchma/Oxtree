@@ -34,8 +34,10 @@ pub struct Settings {
     pub conflicts_columns: bool,
     /// Branch pane shown.
     pub sidebar: bool,
-    /// Git console shown.
-    pub console: bool,
+    /// Git console open when the app starts (setting; closed by default).
+    pub console_at_launch: bool,
+    /// Git console: no completion list while typing (Tab still completes).
+    pub console_quiet: bool,
     /// Branch pane: "Sur origin seulement".
     pub only_origin: bool,
     /// Panels and columns: only the sizes set by hand differ from the default.
@@ -163,7 +165,8 @@ fn parse(text: &str) -> Settings {
             "diff_layout" => s.diff_split = value == "split",
             "conflicts_view" => s.conflicts_columns = value == "columns",
             "sidebar" => s.sidebar = value == "shown",
-            "console" => s.console = value == "shown",
+            "console_at_launch" => s.console_at_launch = value == "open",
+            "console_suggestions" => s.console_quiet = value == "off",
             "only_origin_branches" => s.only_origin = flag(value),
             "window" => s.window = parse_window(value),
             "window_maximized" => s.maximized = flag(value),
@@ -260,8 +263,17 @@ fn render(s: &Settings) -> String {
     );
     out.push_str(&format!("editor = {}\n", s.editor.key()));
     out.push_str(&format!(
-        "console = {}\n",
-        if s.console { "shown" } else { "hidden" }
+        "console_at_launch = {}\n",
+        if s.console_at_launch {
+            "open"
+        } else {
+            "closed"
+        }
+    ));
+    out.push_str(&format!(
+        "console_suggestions = {}
+",
+        if s.console_quiet { "off" } else { "on" }
     ));
     // One line per key: a pasted line break would cut the command.
     let command = s.editor_command.replace(['\n', '\r'], " ");
@@ -338,7 +350,8 @@ mod tests {
             diff_split: true,
             conflicts_columns: true,
             sidebar: true,
-            console: true,
+            console_at_launch: true,
+            console_quiet: true,
             only_origin: true,
             sizes: Sizes {
                 sidebar: Some(251.5),

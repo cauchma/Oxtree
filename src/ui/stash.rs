@@ -25,15 +25,21 @@ fn stash_msg(m: StashMsg) -> Message {
     Message::Stash(m)
 }
 
-fn title_row<'a>(label: String, close: Message) -> Element<'a, Message> {
+fn title_row<'a>(label: String, close: Message, compact: bool) -> Element<'a, Message> {
+    // Compact (Changes screen): a 14 px title, its ✕ on the fields' edge.
+    let (size, close_h) = if compact {
+        (14, theme::CONTROL_S)
+    } else {
+        (18, theme::CONTROL_M)
+    };
     row![
         text(label)
-            .size(18)
+            .size(size)
             .font(theme::SANS_SEMIBOLD)
             .color(theme::p().text)
             .width(Fill),
         tip(
-            flat_icon_button("✕", theme::CONTROL_M, Some(close)),
+            flat_icon_button("✕", close_h, Some(close)),
             i18n::tr("Close (Esc)", "Fermer (Échap)"),
         ),
     ]
@@ -60,53 +66,100 @@ fn small_check<'a>(
     )
 }
 
-/// The "Stash changes" form.
+/// The "Stash changes" form, in the detail panel of the graph.
 pub fn form_panel<'a>(app: &'a App, form: &'a StashForm, width: f32) -> Element<'a, Message> {
+    let content = form_content(app, form, width - 48.0, false);
+    container(
+        scrollable(container(content).padding(Padding::from([20.0, 24.0])))
+            .direction(theme::vertical_scrollbar())
+            .style(theme::scroll_style)
+            .height(Fill),
+    )
+    .width(width)
+    .height(Fill)
+    .style(theme::detail_panel)
+    .into()
+}
+
+/// The same form in the Changes screen, in place of the commit form
+/// (`width`: what is inside its margins). Shorter: no explanation, and
+/// the file list scrolls past a few rows (the lists below show them all).
+pub(crate) fn changes_form<'a>(
+    app: &'a App,
+    form: &'a StashForm,
+    width: f32,
+) -> Element<'a, Message> {
+    form_content(app, form, width, true).into()
+}
+
+/// What both forms hold; `width` is the room for it.
+fn form_content<'a>(
+    app: &'a App,
+    form: &'a StashForm,
+    width: f32,
+    compact: bool,
+) -> iced::widget::Column<'a, Message> {
     let pal = theme::p();
     let fr = i18n::is_fr();
     let files = app.stash_files();
     let staged = app.staged_paths();
     let opts = push_opts(form, &files);
 
-    let head = column![
-        title_row(
-            i18n::tr("Stash changes", "Stasher les modifications").to_string(),
-            stash_msg(StashMsg::CloseForm)
-        ),
-        text(i18n::tr(
-            "Saves your changes aside and cleans the working tree: switch tasks, \
-             then pop them back here or on another branch.",
-            "Met vos modifications de côté et nettoie le working tree\u{a0}: \
-             changez de tâche, puis faites un pop ici ou sur une autre branche.",
-        ))
-        .line_height(LineHeight::Relative(1.55))
-        .color(pal.text_2),
-    ]
+    let mut head = column![title_row(
+        i18n::tr("Stash changes", "Stasher les modifications").to_string(),
+        stash_msg(StashMsg::CloseForm),
+        compact,
+    )]
     .spacing(8);
+    if !compact {
+        head = head.push(
+            text(i18n::tr(
+                "Saves your changes aside and cleans the working tree: switch tasks, \
+                 then pop them back here or on another branch.",
+                "Met vos modifications de côté et nettoie le working tree\u{a0}: \
+                 changez de tâche, puis faites un pop ici ou sur une autre branche.",
+            ))
+            .line_height(LineHeight::Relative(1.55))
+            .color(pal.text_2),
+        );
+    }
 
-    let message = column![
-        text(i18n::tr("Message (optional)", "Message (facultatif)"))
-            .size(12)
-            .color(pal.text_muted),
-        text_input(
-            i18n::tr("WIP on the current branch…", "WIP sur la branche courante…"),
-            &form.message,
-        )
-        .id(iced::widget::Id::new(STASH_MESSAGE_ID))
-        .on_input(|m| stash_msg(StashMsg::FormMessage(m)))
-        .on_submit(stash_msg(StashMsg::Push))
-        .size(13)
-        .line_height(theme::lh(18.0))
-        .padding(Padding::from([7.0, 10.0]))
-        .style(theme::input(pal.link)),
-    ]
-    .spacing(6);
+    // Compact: the commit subject's field (28 px, placeholder only).
+    let mut message = column![].spacing(6);
+    if !compact {
+        message = message.push(
+            text(i18n::tr("Message (optional)", "Message (facultatif)"))
+                .size(12)
+                .color(pal.text_muted),
+        );
+    }
+    let field = text_input(
+        if compact {
+            i18n::tr("Stash message (optional)", "Message du stash (facultatif)")
+        } else {
+            i18n::tr("WIP on the current branch…", "WIP sur la branche courante…")
+        },
+        &form.message,
+    )
+    .id(iced::widget::Id::new(STASH_MESSAGE_ID))
+    .on_input(|m| stash_msg(StashMsg::FormMessage(m)))
+    .on_submit(stash_msg(StashMsg::Push))
+    .size(13);
+    let field = if compact {
+        field
+            .line_height(theme::lh(16.0))
+            .padding(Padding::from([6.0, 8.0]))
+    } else {
+        field
+            .line_height(theme::lh(18.0))
+            .padding(Padding::from([7.0, 10.0]))
+    };
+    let message = message.push(field.style(theme::input(pal.link)));
 
     // One row per changed file: ticked ones are saved.
-    let path_chars = ((width - 48.0 - 24.0 - 14.0 - 12.0 - 90.0 - 24.0)
-        / theme::mono_width(1, 12.0))
-    .floor()
-    .max(4.0) as usize;
+    let path_chars = ((width - 24.0 - 14.0 - 12.0 - 90.0 - 24.0) / theme::mono_width(1, 12.0))
+        .floor()
+        .max(4.0) as usize;
     let mut list = column![].spacing(0);
     let ticked = |path: &String, untracked: bool| {
         let skipped = (untracked && !form.untracked) || (form.staged && !staged.contains(path));
@@ -169,6 +222,17 @@ pub fn form_panel<'a>(app: &'a App, form: &'a StashForm, width: f32) -> Element<
         ))
         .size(12)
         .color(pal.text_muted)
+        .into()
+    } else if compact {
+        // A few rows, then it scrolls: the lists below stay in sight.
+        container(
+            scrollable(list)
+                .direction(theme::vertical_scrollbar())
+                .style(theme::scroll_style),
+        )
+        .max_height(5.0 * theme::ITEM_H + 2.0)
+        .width(Fill)
+        .style(theme::bordered_box)
         .into()
     } else {
         container(list)
@@ -255,13 +319,28 @@ pub fn form_panel<'a>(app: &'a App, form: &'a StashForm, width: f32) -> Element<
             format!("Stash {n}")
         }
     };
+    // Compact: the height of the Commit button it stands in for.
+    let ctl = if compact {
+        theme::CONTROL_L
+    } else {
+        theme::CONTROL_M
+    };
     let go = primary_button(
         label,
-        theme::CONTROL_M,
+        ctl,
         (chosen > 0 && blocked.is_none()).then(|| stash_msg(StashMsg::Push)),
     );
     let go: Element<'a, Message> = match blocked {
         Some(reason) => tip(go, reason),
+        // Compact: the command in the tooltip, not in the form.
+        None if compact => tip(
+            go,
+            format!(
+                "git {}\n{}",
+                opts.args().join(" "),
+                i18n::tr("Enter in the message field", "Entrée dans le champ message")
+            ),
+        ),
         None => tip(
             go,
             i18n::tr("Enter in the message field", "Entrée dans le champ message"),
@@ -271,7 +350,7 @@ pub fn form_panel<'a>(app: &'a App, form: &'a StashForm, width: f32) -> Element<
         Space::new().width(Fill),
         text_button(
             i18n::tr("Cancel", "Annuler"),
-            theme::CONTROL_M,
+            ctl,
             Some(stash_msg(StashMsg::CloseForm))
         )
         .style(theme::button_secondary),
@@ -280,17 +359,11 @@ pub fn form_panel<'a>(app: &'a App, form: &'a StashForm, width: f32) -> Element<
     .spacing(8)
     .align_y(Alignment::Center);
 
-    let content = column![head, message, files_box, options, command, actions].spacing(16);
-    container(
-        scrollable(container(content).padding(Padding::from([20.0, 24.0])))
-            .direction(theme::vertical_scrollbar())
-            .style(theme::scroll_style)
-            .height(Fill),
-    )
-    .width(width)
-    .height(Fill)
-    .style(theme::detail_panel)
-    .into()
+    if compact {
+        column![head, message, files_box, options, actions].spacing(12)
+    } else {
+        column![head, message, files_box, options, command, actions].spacing(16)
+    }
 }
 
 /// A question under the actions of a stash (drop, branch name).

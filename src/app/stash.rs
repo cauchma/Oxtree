@@ -25,6 +25,9 @@ pub struct StashForm {
     pub staged: bool,
     /// Files unticked (all ticked by default).
     pub excluded: HashSet<String>,
+    /// Opened from the Changes screen: shown there, in place of the commit
+    /// form (else in the detail panel of the graph).
+    pub in_changes: bool,
 }
 
 impl Default for StashForm {
@@ -37,6 +40,7 @@ impl Default for StashForm {
             keep_index: false,
             staged: false,
             excluded: HashSet::new(),
+            in_changes: false,
         }
     }
 }
@@ -320,14 +324,30 @@ impl App {
                 if self.loaded().is_none() {
                     return Task::none();
                 }
-                if self.stash_form.is_none() {
+                // From Changes: the form takes the commit form's place, and
+                // what is staged there is what goes (when something is).
+                if self.changes_open {
+                    let staged = !self.staged_paths().is_empty();
+                    if !self.stash_form.as_ref().is_some_and(|f| f.in_changes) {
+                        self.stash_form = Some(StashForm {
+                            staged,
+                            in_changes: true,
+                            ..StashForm::default()
+                        });
+                    }
+                    self.pr_open = false;
+                    return Task::batch([
+                        self.refresh_changes(),
+                        iced::widget::operation::focus(iced::widget::Id::new(STASH_MESSAGE_ID)),
+                    ]);
+                }
+                if self.stash_form.as_ref().is_none_or(|f| f.in_changes) {
                     self.stash_form = Some(StashForm::default());
                 }
                 self.stash_selected = None;
                 self.stash_view = None;
                 self.detail_open = true;
                 self.diff_full = false;
-                self.changes_open = false;
                 self.pr_open = false;
                 // The list may be old: read again (the form follows it).
                 Task::batch([
@@ -603,8 +623,8 @@ impl App {
                 return Task::batch([reload, self.arm_notice()]);
             }
             (StashOp::Push, Ok(outcome)) => {
-                self.stash_form = None;
-                if self.stash_selected.is_none() && !self.wip_selected {
+                let in_changes = self.stash_form.take().is_some_and(|f| f.in_changes);
+                if !in_changes && self.stash_selected.is_none() && !self.wip_selected {
                     self.detail_open = false;
                 }
                 // The way back, as "Restore" after a deletion.

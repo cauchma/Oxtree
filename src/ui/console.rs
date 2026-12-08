@@ -155,10 +155,14 @@ fn output_area<'a>(app: &'a App, loaded: &'a Loaded) -> Element<'a, Message> {
         .font(theme::MONO)
         .size(SIZE)
         .line_height(theme::lh(LINE_H))
-        .padding(Padding::from([8.0, PAD]))
+        // No bottom padding: the prompt's own top padding is the gap.
+        .padding(Padding::from([8.0, PAD]).bottom(0.0))
         .height(Length::Shrink)
         .style(theme::console_output);
-    let out = scrollable(lines)
+    // In a column: the scrollable hands its content a minimum height (the
+    // whole view), which a lone editor would take and then add its padding
+    // to, always overflowing (scrollbar, first lines scrolled away).
+    let out = scrollable(column![lines])
         .id(CONSOLE_OUT_ID)
         .direction(theme::vertical_scrollbar())
         .style(theme::scroll_style)
