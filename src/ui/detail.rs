@@ -40,7 +40,11 @@ const STAT_W: f32 = 44.0;
 /// Label and value of the commit metadata. The row grows with the value (a
 /// long list of branches wraps); `pad` centres the value's first line on the
 /// 24 px label line.
-fn meta_row<'a>(label: &'a str, value: Element<'a, Message>, pad: f32) -> Element<'a, Message> {
+pub(crate) fn meta_row<'a>(
+    label: &'a str,
+    value: Element<'a, Message>,
+    pad: f32,
+) -> Element<'a, Message> {
     row![
         container(text(label).size(12).color(theme::p().text_muted))
             .width(90)
@@ -104,7 +108,7 @@ pub enum DiffIn {
 
 /// File list of the commit, `box_w` px wide (long paths keep their end). The
 /// file whose diff is shown is selected.
-fn files_box<'a>(app: &'a App, box_w: f32) -> Element<'a, Message> {
+pub(crate) fn files_box<'a>(app: &'a App, box_w: f32) -> Element<'a, Message> {
     let Some(detail) = &app.detail else {
         return text(i18n::tr(
             "Computing modified files…",
@@ -157,8 +161,13 @@ fn files_box<'a>(app: &'a App, box_w: f32) -> Element<'a, Message> {
             None => f.path.clone(),
         };
         let path = format::ellipsize_start(&path, path_chars).into_owned();
+        // A stash's untracked file: "U", as in Modifications.
+        let untracked = app
+            .stash_view
+            .as_ref()
+            .is_some_and(|v| v.untracked.contains(&f.path));
         let item = row![
-            text(f.status.letter())
+            text(if untracked { "U" } else { f.status.letter() })
                 .size(12)
                 .font(theme::MONO)
                 .color(status_color(f.status))
@@ -579,7 +588,8 @@ fn diff_header<'a>(app: &'a App, place: DiffIn, width: f32) -> Element<'a, Messa
             ..Padding::ZERO
         }));
     }
-    if place == DiffIn::Panel {
+    // A stash's diff stays in the panel (the full window is a commit's).
+    if place == DiffIn::Panel && app.stash_selected.is_none() {
         bar = bar.push(
             container(tip(
                 button(

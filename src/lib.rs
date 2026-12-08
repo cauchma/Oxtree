@@ -18,6 +18,7 @@ pub mod repo;
 pub mod rules_draft;
 pub mod settings;
 pub mod sizes;
+pub mod stash;
 pub mod theme;
 mod ui;
 pub mod worktree;

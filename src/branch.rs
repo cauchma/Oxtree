@@ -384,7 +384,7 @@ pub fn switch(workdir: &Path, target: &SwitchTarget) -> Result<Switched, SwitchE
 }
 
 /// Name of the git operation `state` stands for, when one is in progress.
-fn operation_in_progress(state: RepositoryState) -> Option<&'static str> {
+pub(crate) fn operation_in_progress(state: RepositoryState) -> Option<&'static str> {
     match state {
         RepositoryState::Clean => None,
         RepositoryState::Merge => Some("merge"),

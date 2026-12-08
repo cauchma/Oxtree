@@ -17,6 +17,7 @@ mod rules;
 mod search;
 mod settings;
 pub(crate) mod sidebar;
+mod stash;
 
 use iced::widget::text::Wrapping;
 use iced::widget::{
@@ -25,7 +26,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Element, Fill, Length, Padding, mouse};
 
-use crate::app::{App, LoadState, Loaded, Message, NoticeAction, PopupMsg};
+use crate::app::{App, LoadState, Loaded, Message, NoticeAction, PopupMsg, StashMsg};
 use crate::branch::SwitchTarget;
 use crate::format;
 use crate::i18n;
@@ -1307,7 +1308,12 @@ fn main_screen<'a>(app: &'a App, loaded: &'a Loaded) -> Element<'a, Message> {
     // gets the rest.
     let full = app.diff_full && app.selected.is_some();
     let show_side = app.sidebar_open && !full;
-    let show_detail = app.detail_open && (app.selected.is_some() || app.wip_selected) && !full;
+    let show_detail = app.detail_open
+        && (app.selected.is_some()
+            || app.wip_selected
+            || app.stash_selected.is_some()
+            || app.stash_form.is_some())
+        && !full;
     let side_w = current_size(app, Divider::Sidebar);
     let detail_w = current_size(app, Divider::Detail);
     let cols = commit_list::columns(app, list_width(app));
@@ -1338,7 +1344,11 @@ fn main_screen<'a>(app: &'a App, loaded: &'a Loaded) -> Element<'a, Message> {
     };
     let (detail, detail_line) = if show_detail {
         (
-            if app.wip_selected {
+            if let Some(form) = &app.stash_form {
+                stash::form_panel(app, form, detail_w)
+            } else if app.stash_selected.is_some() {
+                stash::panel(app, loaded, detail_w)
+            } else if app.wip_selected {
                 detail::wip_panel(app, loaded, detail_w)
             } else {
                 detail::panel(app, loaded, detail_w)
@@ -2079,6 +2089,40 @@ fn remote_notice(app: &App) -> Option<Element<'_, Message>> {
                 i18n::tr("Open this worktree", "Ouvrir ce worktree"),
                 Message::OpenProject(path.clone()),
             ));
+        }
+        Some(NoticeAction::RestoreStash(oid, message)) => {
+            bar = bar.push(tip(
+                text_button(
+                    i18n::tr("Restore", "Restaurer"),
+                    theme::CONTROL_S,
+                    (!app.branch_busy)
+                        .then(|| Message::Stash(StashMsg::Undo(*oid, message.clone()))),
+                ),
+                i18n::tr(
+                    "Put the stash back (on top of the list)",
+                    "Remettre le stash (en haut de la liste)",
+                ),
+            ));
+        }
+        Some(NoticeAction::PopStash(oid, label)) => {
+            let blocked = app.stash_blocked();
+            let button = text_button(
+                format!("Pop {label}"),
+                theme::CONTROL_S,
+                blocked
+                    .is_none()
+                    .then(|| Message::Stash(StashMsg::Pop(*oid))),
+            );
+            bar = bar.push(match blocked {
+                Some(reason) => tip(button, reason),
+                None => tip(
+                    button,
+                    i18n::tr(
+                        "Bring those changes back and drop the stash",
+                        "Remettre ces modifications et supprimer le stash",
+                    ),
+                ),
+            });
         }
         Some(NoticeAction::CreatePr) => {
             bar = bar.push(action(

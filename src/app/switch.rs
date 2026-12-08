@@ -625,6 +625,7 @@ impl App {
         self.switching = false;
         self.switch_name = None;
         self.branch_confirm = None;
+        let stashed = std::mem::take(&mut self.stash_switched);
         // The base of a branch created (or not: dropped either way).
         let at = self.new_branch_at.take();
         let then = self.new_branch_then.take();
@@ -664,6 +665,32 @@ impl App {
                         format!("{hash} is no longer on any branch")
                     });
                 }
+                if stashed {
+                    let from = prev.as_deref().unwrap_or("HEAD");
+                    text.push('\n');
+                    text.push_str(&if i18n::is_fr() {
+                        format!(
+                            "Vos modifications de {from} sont dans stash@{{0}}\u{a0}: \
+                             revenez sur {from} pour les remettre."
+                        )
+                    } else {
+                        format!(
+                            "Your changes from {from} are in stash@{{0}}: switch back to \
+                             {from} to pop them."
+                        )
+                    });
+                }
+                // Back on a branch left with "Stash and switch": its changes
+                // offered back (read before the reload: the list is the same).
+                let pop = self.auto_stash_for(name);
+                if let Some((_, label)) = &pop {
+                    text.push('\n');
+                    text.push_str(&if i18n::is_fr() {
+                        format!("Les modifications laissées ici sont dans {label}")
+                    } else {
+                        format!("The changes you left here are in {label}")
+                    });
+                }
                 self.remote_notice = Some((true, text));
                 // One action: back (none when leaving a detached HEAD), else
                 // what to keep of the notice.
@@ -672,6 +699,9 @@ impl App {
                     .or(prev.filter(|p| p != name).map(NoticeAction::SwitchBack))
                     .or_else(|| orphans.map(NoticeAction::CopyHash))
                     .or_else(|| s.warning.as_ref().map(|_| NoticeAction::CopyMessage));
+                if let Some((oid, label)) = pop {
+                    self.notice_action = Some(NoticeAction::PopStash(oid, label));
+                }
                 let expire = if keep {
                     // A new notice: an older timer must not close it.
                     self.notice_id += 1;
@@ -687,8 +717,34 @@ impl App {
                 if self.creation_refused(name, &e) {
                     return Task::none();
                 }
-                self.remote_notice = Some((false, refusal(name, &e)));
+                let mut text = refusal(name, &e);
+                // Stashed then refused: the stash was popped back, unless
+                // it is still there (that pop failed too).
+                let left = stashed
+                    .then(|| crate::stash::find_auto(&self.path, name))
+                    .flatten();
+                if stashed {
+                    text.push('\n');
+                    text.push_str(&match (left, i18n::is_fr()) {
+                        (None, true) => {
+                            "Vos modifications ont été remises depuis le stash.".to_string()
+                        }
+                        (None, false) => "Your changes were put back from the stash.".to_string(),
+                        (Some((_, i)), true) => format!(
+                            "Vos modifications sont toujours dans stash@{{{i}}}\u{a0}: \
+                             faites un pop une fois le problème réglé."
+                        ),
+                        (Some((_, i)), false) => format!(
+                            "Your changes are still in stash@{{{i}}}: pop it once the problem \
+                             is fixed."
+                        ),
+                    });
+                }
+                self.remote_notice = Some((false, text));
                 self.notice_action = match &e {
+                    _ if left.is_some() => {
+                        left.map(|(oid, i)| NoticeAction::PopStash(oid, format!("stash@{{{i}}}")))
+                    }
                     SwitchError::WouldOverwrite(_) | SwitchError::Untracked(_) => {
                         Some(NoticeAction::OpenChanges)
                     }

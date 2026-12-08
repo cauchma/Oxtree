@@ -104,7 +104,17 @@ pub struct RefInfo {
 #[derive(Debug, Clone)]
 pub struct StashInfo {
     pub index: usize,
+    /// Its reflog message ("On main: words", "WIP on main: abc1234 subject").
     pub message: String,
+    /// The stash commit (names it whatever its index becomes).
+    pub oid: Oid,
+    /// Short hash of its base (the commit it was made on) and that commit
+    /// in the graph, when loaded.
+    pub base_short: String,
+    pub base: Option<usize>,
+    /// When it was made (seconds since the epoch) and its UTC offset.
+    pub time: i64,
+    pub offset_minutes: i32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -195,15 +205,29 @@ pub fn load(path: &Path) -> Result<RepoData, RepoError> {
 
     // Stashes need `&mut Repository` but only read the reflog.
     let mut stashes = Vec::new();
-    let mut stash_oids = Vec::new();
+    let mut stash_bases = Vec::new();
     repo.stash_foreach(|index, message, oid| {
         stashes.push(StashInfo {
             index,
             message: message.to_string(),
+            oid: *oid,
+            base_short: String::new(),
+            base: None,
+            time: 0,
+            offset_minutes: 0,
         });
-        stash_oids.push(*oid);
         true
     })?;
+    for s in &mut stashes {
+        let commit = repo.find_commit(s.oid)?;
+        s.time = commit.time().seconds();
+        s.offset_minutes = commit.time().offset_minutes();
+        let base = commit.parent_id(0).ok();
+        if let Some(b) = base {
+            s.base_short = b.to_string().chars().take(7).collect();
+        }
+        stash_bases.push(base);
+    }
 
     // Collect ref targets first; they are the starting points of the walk.
     struct RawRef {
@@ -402,6 +426,10 @@ pub fn load(path: &Path) -> Result<RepoData, RepoError> {
             )
         })
         .unwrap_or_default();
+
+    for (s, base) in stashes.iter_mut().zip(stash_bases) {
+        s.base = base.and_then(|b| index_of.get(&b).copied());
+    }
 
     Ok(RepoData {
         workdir,

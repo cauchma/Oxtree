@@ -17,6 +17,7 @@ Au lancement, une tâche de fond ouvre le dépôt (`Repository::discover`), lit 
 | `src/changes.rs` | Statut de l'arbre de travail, indexation (fichiers, dossiers, blocs, lignes), commit et amend (via `git commit` : hooks et signature GPG) | Écriture sur action explicite |
 | `src/merge.rs` | Détection et résolution des conflits de fusion (blocs ou trois colonnes), commit / annulation | Écriture sur action explicite |
 | `src/branch.rs` | Switch, création (`--no-track`), suppression et restauration de branches ; `branch/name.rs` valide les noms (règles de `git check-ref-format`) | Écriture sur action explicite |
+| `src/stash.rs` | Stashes via `git stash` (push avec options et fichiers choisis, apply, pop, drop, store, clear, branch) et `git restore --source` pour un fichier ; lecture `git2` des fichiers d'un stash (non suivis : `stash^3`). Chaque action désigne le stash par son commit, l'index `stash@{n}` est relu juste avant | Écriture sur action explicite |
 | `src/init.rs` | Création d'un dépôt (`git init`) dans un dossier sans git | Écriture (un dossier `.git`) sur action explicite |
 | `src/worktree.rs` | Liste, création et suppression sécurisée des worktrees Git | Écriture sur action explicite |
 | `src/commit_rules.rs` | Règles de message de commit du dépôt (`.oxtree/commit-rules`) : lecture, vérification, complétion | Aucune |
