@@ -32,8 +32,8 @@ Au lancement, une tâche de fond ouvre le dépôt (`Repository::discover`), lit 
 | `src/sizes.rs` | Bornes et redimensionnement à la souris des volets et colonnes | Aucune |
 | `src/format.rs` | Dates relatives, initiales, troncature de chemins et recherche insensible à la casse | Aucune |
 | `src/logo.rs` | Rendu procédural du logo Oxtree (icône de fenêtre, `.ico` Windows) | Aucune |
-| `src/app.rs` | État iced, messages, `update`, raccourcis clavier et orchestration des tâches de fond | Orchestration |
-| `src/ui/*` | Vues pures par écran/panneau (`commit_list`, `detail`, `sidebar`, `search`, `changes`, `conflicts`, `projects`, `pr`, `console`, `settings`, `rules`, `merge_bar`, `branch_popup`, `minimap`, `graph_canvas`, `icons`) | Aucune |
+| `src/app.rs`, `src/app/*` | État iced, messages, `update`, composants (dont `worktrees`), raccourcis clavier et orchestration des tâches de fond | Orchestration |
+| `src/ui/*` | Vues pures par écran/panneau (`commit_list`, `detail`, `sidebar`, `search`, `changes`, `conflicts`, `projects`, `worktrees`, `stash`, `pr`, `console`, `settings`, `rules`, `merge_bar`, `branch_popup`, `minimap`, `graph_canvas`, `icons`) | Aucune |
 
 ## Décisions d'architecture (ADR)
 
