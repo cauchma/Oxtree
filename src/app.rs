@@ -2011,7 +2011,7 @@ impl App {
         };
         let y = crate::ui::sidebar::row_y(self, loaded, index);
         self.ref_cursor = Some(index);
-        // As a click (shows hidden branches first), never toggling it off.
+        // As a click, never toggling the highlight off.
         self.highlight = None;
         let select = self.click_ref(index);
         let scroll = match y {
@@ -4260,23 +4260,6 @@ impl App {
     }
 
     fn click_ref(&mut self, i: usize) -> Task<Message> {
-        // A branch hidden by "Branche courante seule": show everything first.
-        let hidden = self.only_current
-            && self.loaded().is_some_and(|l| {
-                l.data
-                    .refs
-                    .get(i)
-                    .is_some_and(|r| !l.focus.contains(r.target))
-            });
-        let unhide = if hidden {
-            self.set_only_current(false)
-        } else {
-            Task::none()
-        };
-        Task::batch([unhide, self.click_ref_shown(i)])
-    }
-
-    fn click_ref_shown(&mut self, i: usize) -> Task<Message> {
         let Some(loaded) = self.loaded() else {
             return Task::none();
         };
