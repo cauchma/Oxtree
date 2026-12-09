@@ -4,10 +4,11 @@
 //! confirmation first (see the UI). Deleting a branch on a remote goes
 //! through `remote.rs`.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use git2::{BranchType, ErrorCode, Oid, Repository, RepositoryState, StatusOptions};
+use git2::{BranchType, ConfigLevel, ErrorCode, Oid, Repository, RepositoryState, StatusOptions};
 
 use crate::i18n;
 use crate::repo::{self, RepoError};
@@ -121,8 +122,78 @@ pub fn delete(
         }));
     }
     let tracking = tracking_of(&repo, name)?;
+    clear_branch_config(&repo, name)?;
+    #[cfg(windows)]
+    clear_readonly_ref_dirs(&repo, name);
     branch.delete()?;
     Ok(Deleted { oid: tip, tracking })
+}
+
+/// Clears the Windows `ReadOnly` attribute on parent directories of a branch's
+/// ref and reflog (e.g. `.git/logs/refs/heads/feat/`).
+///
+/// OneDrive and Windows Explorer often set `ReadOnly` on folders; on Windows
+/// `rmdir` on a non-empty `ReadOnly` directory returns `EACCES` instead of
+/// `ENOTEMPTY`, causing libgit2's `branch.delete()` to fail when pruning
+/// parent directories of slash-separated branch names.
+#[cfg(windows)]
+fn clear_readonly_ref_dirs(repo: &Repository, name: &str) {
+    let Some(parent) = Path::new(name).parent() else {
+        return;
+    };
+    if parent.as_os_str().is_empty() {
+        return;
+    }
+    let common = repo.commondir();
+    for base in [common.join("refs/heads"), common.join("logs/refs/heads")] {
+        let mut dir = base.join(parent);
+        while dir != base && dir.starts_with(&base) {
+            if let Ok(meta) = std::fs::metadata(&dir) {
+                let mut perms = meta.permissions();
+                if perms.readonly() {
+                    perms.set_readonly(false);
+                    let _ = std::fs::set_permissions(&dir, perms);
+                }
+            }
+            let Some(next) = dir.parent() else { break };
+            dir = next.to_path_buf();
+        }
+    }
+}
+
+/// Removes local `branch.<name>.*` config entries once per unique key.
+///
+/// Works around a libgit2 bug in `git_branch_delete` where duplicate
+/// multivar keys (e.g. `github-pr-owner-number` written repeatedly by
+/// VS Code's GitHub PR extension) cause `NotFound` on the second entry
+/// and abort branch deletion.
+fn clear_branch_config(repo: &Repository, name: &str) -> Result<(), git2::Error> {
+    let mut config = match repo.config()?.open_level(ConfigLevel::Local) {
+        Ok(c) => c,
+        Err(e) if e.code() == ErrorCode::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    let prefix = format!("branch.{name}.");
+    let mut keys = BTreeSet::new();
+    let mut entries = config.entries(None)?;
+    while let Some(entry) = entries.next() {
+        let entry = entry?;
+        if let Ok(key) = entry.name()
+            && let Some(rest) = key.strip_prefix(&prefix)
+            && !rest.contains('.')
+        {
+            keys.insert(key.to_string());
+        }
+    }
+    drop(entries);
+    for key in keys {
+        match config.remove_multivar(&key, ".*") {
+            Ok(()) => {}
+            Err(e) if e.code() == ErrorCode::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
 }
 
 /// Recreates the local branch `name` at `oid`, with its upstream settings.
@@ -578,6 +649,60 @@ mod tests {
         let feat = t.repo.find_branch("feat", BranchType::Local).expect("feat");
         let up = feat.upstream().expect("upstream back");
         assert_eq!(up.name().ok().flatten(), Some("origin/feat"));
+    }
+
+    #[test]
+    fn delete_handles_duplicate_config_keys() {
+        let (t, _, _, c) = setup("br-dup-cfg");
+        let mut cfg = t
+            .repo
+            .config()
+            .expect("config")
+            .open_level(ConfigLevel::Local)
+            .expect("local config");
+        // Duplicate multivar key (the exact pattern VS Code's GitHub PR extension writes).
+        cfg.set_multivar("branch.feat.github-pr-owner-number", "^$", "org#repo#1")
+            .expect("set 1");
+        cfg.set_multivar("branch.feat.github-pr-owner-number", "^$", "org#repo#1")
+            .expect("set 2");
+        // Another branch sharing the same prefix must not have its config touched.
+        cfg.set_str("branch.feat-v2.remote", "origin")
+            .expect("set sibling");
+        drop(cfg);
+
+        delete(&t.dir, "feat", c, 1).expect("delete with duplicate config keys");
+        assert!(t.repo.find_branch("feat", BranchType::Local).is_err());
+
+        let cfg = t
+            .repo
+            .config()
+            .expect("config")
+            .open_level(ConfigLevel::Local)
+            .expect("local config");
+        assert!(cfg.get_string("branch.feat.github-pr-owner-number").is_err());
+        assert_eq!(
+            cfg.get_string("branch.feat-v2.remote").expect("sibling kept"),
+            "origin"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn delete_handles_readonly_ref_parent_dir() {
+        let (t, a, _, _) = setup("br-ro-dir");
+        create(&t.dir, "topic/one", a).expect("create topic/one");
+        create(&t.dir, "topic/two", a).expect("create topic/two");
+        for sub in ["refs/heads/topic", "logs/refs/heads/topic"] {
+            let dir = t.dir.join(".git").join(sub);
+            if let Ok(meta) = std::fs::metadata(&dir) {
+                let mut perms = meta.permissions();
+                perms.set_readonly(true);
+                std::fs::set_permissions(&dir, perms).expect("set readonly");
+            }
+        }
+        delete(&t.dir, "topic/one", a, 0).expect("delete with readonly parent dir");
+        assert!(t.repo.find_branch("topic/one", BranchType::Local).is_err());
+        assert!(t.repo.find_branch("topic/two", BranchType::Local).is_ok());
     }
 
     #[test]
