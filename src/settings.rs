@@ -68,6 +68,11 @@ pub fn enforcement_for(list: &[(PathBuf, Level)], path: &Path) -> Option<Level> 
 
 /// Location of the settings file, if the configuration folder is known.
 pub fn path() -> Option<PathBuf> {
+    // Unit tests drive `App`, whose saves run for real: never on the
+    // user's own file.
+    if cfg!(test) {
+        return None;
+    }
     let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
     let dir = if cfg!(windows) {
         var("APPDATA").map(|d| PathBuf::from(d).join("Oxtree"))

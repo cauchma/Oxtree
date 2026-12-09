@@ -289,12 +289,8 @@ impl App {
 
     fn other_worktree_of(&self, branch: &str) -> Option<PathBuf> {
         self.worktrees
-            .as_ref()?
-            .as_ref()
-            .ok()?
-            .iter()
-            .find(|w| !w.current && w.head == branch)
-            .map(|w| w.path.clone())
+            .checked_out_elsewhere(branch)
+            .map(Path::to_path_buf)
     }
 
     /// Source menu: local branches, remote ones, then tags; the target aside.

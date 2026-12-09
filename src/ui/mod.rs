@@ -18,6 +18,7 @@ mod search;
 mod settings;
 pub(crate) mod sidebar;
 mod stash;
+mod worktrees;
 
 use iced::widget::text::Wrapping;
 use iced::widget::{
@@ -336,7 +337,7 @@ fn centered(content: Element<'_, Message>) -> Element<'_, Message> {
     container(content).center(Fill).into()
 }
 
-pub(super) fn hline<'a>() -> Element<'a, Message> {
+pub(super) fn hline<'a, M: 'a>() -> Element<'a, M> {
     container(Space::new())
         .width(Fill)
         .height(1)
@@ -407,29 +408,29 @@ pub(crate) fn segmented(choices: Vec<Segment<'_>>, height: f32) -> Element<'_, M
 }
 
 /// Tooltip with the app's style, below the element.
-pub(crate) fn tip<'a>(
-    content: impl Into<Element<'a, Message>>,
+pub(crate) fn tip<'a, M: 'a>(
+    content: impl Into<Element<'a, M>>,
     label: impl text::IntoFragment<'a>,
-) -> Element<'a, Message> {
+) -> Element<'a, M> {
     tip_at(content, label, tooltip::Position::Bottom, 0.0)
 }
 
 /// `tip` shown only after a pause on the element: a hint on a row hovered
 /// in passing (the sidebar's branches) must not flash at every move.
-pub(crate) fn tip_slow<'a>(
-    content: impl Into<Element<'a, Message>>,
+pub(crate) fn tip_slow<'a, M: 'a>(
+    content: impl Into<Element<'a, M>>,
     label: impl text::IntoFragment<'a>,
-) -> Element<'a, Message> {
+) -> Element<'a, M> {
     tip_slow_at(content, label, tooltip::Position::Bottom, 0.0)
 }
 
 /// `tip_slow` on that side of the element, `gap` px away from it.
-pub(crate) fn tip_slow_at<'a>(
-    content: impl Into<Element<'a, Message>>,
+pub(crate) fn tip_slow_at<'a, M: 'a>(
+    content: impl Into<Element<'a, M>>,
     label: impl text::IntoFragment<'a>,
     position: tooltip::Position,
     gap: f32,
-) -> Element<'a, Message> {
+) -> Element<'a, M> {
     tooltip(
         content,
         container(text(label).size(12))
@@ -454,19 +455,19 @@ pub(crate) fn more_files(more: usize) -> String {
 
 /// `tip` above the element, for the status bar: below it there is no room,
 /// and iced pushes the tooltip back up over the element (issue #1).
-pub(crate) fn tip_above<'a>(
-    content: impl Into<Element<'a, Message>>,
+pub(crate) fn tip_above<'a, M: 'a>(
+    content: impl Into<Element<'a, M>>,
     label: impl text::IntoFragment<'a>,
-) -> Element<'a, Message> {
+) -> Element<'a, M> {
     tip_at(content, label, tooltip::Position::Top, 6.0)
 }
 
-fn tip_at<'a>(
-    content: impl Into<Element<'a, Message>>,
+fn tip_at<'a, M: 'a>(
+    content: impl Into<Element<'a, M>>,
     label: impl text::IntoFragment<'a>,
     position: tooltip::Position,
     gap: f32,
-) -> Element<'a, Message> {
+) -> Element<'a, M> {
     tooltip(
         content,
         container(text(label).size(12))
@@ -480,29 +481,29 @@ fn tip_at<'a>(
 
 /// Secondary button with a text label: `height` px high (`CONTROL_L` / `_M` /
 /// `_S`), label centred vertically and never wrapped. Restyle it with `.style`.
-pub(crate) fn text_button<'a>(
+pub(crate) fn text_button<'a, M: Clone + 'a>(
     label: impl text::IntoFragment<'a>,
     height: f32,
-    msg: Option<Message>,
-) -> button::Button<'a, Message> {
+    msg: Option<M>,
+) -> button::Button<'a, M> {
     labelled_button(label, height, msg, theme::SANS).style(theme::button_secondary)
 }
 
 /// Primary (orange) button: `text_button` in semibold.
-pub(crate) fn primary_button<'a>(
+pub(crate) fn primary_button<'a, M: Clone + 'a>(
     label: impl text::IntoFragment<'a>,
     height: f32,
-    msg: Option<Message>,
-) -> button::Button<'a, Message> {
+    msg: Option<M>,
+) -> button::Button<'a, M> {
     labelled_button(label, height, msg, theme::SANS_SEMIBOLD).style(theme::button_primary)
 }
 
-fn labelled_button<'a>(
+fn labelled_button<'a, M: Clone + 'a>(
     label: impl text::IntoFragment<'a>,
     height: f32,
-    msg: Option<Message>,
+    msg: Option<M>,
     font: iced::Font,
-) -> button::Button<'a, Message> {
+) -> button::Button<'a, M> {
     let (size, pad) = if height >= theme::CONTROL_L {
         (13, 14.0)
     } else if height >= theme::CONTROL_M {
@@ -522,7 +523,7 @@ fn labelled_button<'a>(
 
 /// Way back to the graph: flat, an arrow and a label, like the project and
 /// branch buttons of the top bar (issue #8: no more bordered "← …" button).
-pub(crate) fn back_button<'a>(label: &'a str, msg: Message) -> Element<'a, Message> {
+pub(crate) fn back_button<'a, M: Clone + 'static>(label: &'a str, msg: M) -> Element<'a, M> {
     back_button_hint(
         label,
         i18n::tr("Back to graph (Esc)", "Revenir au graphe (Échap)"),
@@ -531,11 +532,11 @@ pub(crate) fn back_button<'a>(label: &'a str, msg: Message) -> Element<'a, Messa
 }
 
 /// `back_button` with its own tooltip (another destination than the graph).
-pub(crate) fn back_button_hint<'a>(
+pub(crate) fn back_button_hint<'a, M: Clone + 'static>(
     label: &'a str,
     hint: &'a str,
-    msg: Message,
-) -> Element<'a, Message> {
+    msg: M,
+) -> Element<'a, M> {
     tip(
         button(
             row![
@@ -563,11 +564,11 @@ pub(crate) fn back_button_hint<'a>(
 }
 
 /// Square flat icon button (✕, previous / next…), `size` px wide and high.
-pub(crate) fn flat_icon_button<'a>(
+pub(crate) fn flat_icon_button<'a, M: Clone + 'a>(
     label: &'a str,
     size: f32,
-    msg: Option<Message>,
-) -> button::Button<'a, Message> {
+    msg: Option<M>,
+) -> button::Button<'a, M> {
     // Disabled: a muted glyph, so that it does not look clickable.
     let color = if msg.is_some() {
         theme::p().text_2

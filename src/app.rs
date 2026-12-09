@@ -26,15 +26,19 @@ use crate::settings::{self, Settings};
 use crate::sizes::{self, Divider, Drag, Sizes};
 use crate::theme;
 use crate::ui;
-use crate::worktree::{self, WorktreeInfo};
 
 mod branch_list;
 mod branch_popup;
 mod branches;
+mod component;
 mod editor;
 mod merge_bar;
 mod stash;
 mod switch;
+pub(crate) mod worktrees;
+
+#[cfg(test)]
+mod scenarios;
 pub(crate) use branch_list::{
     Active, BranchList, EnterAction, FooterLevel, HEADER_H, LIST_ID as BRANCH_LIST_ID, ROW_H,
     Section, footer_text, list_max_h,
@@ -530,18 +534,8 @@ pub struct App {
     /// and the branch to offer after it ("Create a branch here first").
     new_branch_at: Option<String>,
     new_branch_then: Option<String>,
-    /// Worktrees of the open repository (Projets screen), once read.
-    pub worktrees: Option<Result<Vec<WorktreeInfo>, String>>,
-    /// "Nouveau worktree" form: branch and folder.
-    pub wt_branch: String,
-    pub wt_path: String,
-    /// The folder was typed: it no longer follows the branch name.
-    pub wt_path_edited: bool,
-    pub wt_busy: bool,
-    /// Worktree whose deletion awaits a confirmation (its name).
-    pub wt_confirm: Option<String>,
-    /// Outcome of the last worktree action: (success?, message).
-    pub wt_notice: Option<(bool, String)>,
+    /// Worktrees of the open repository (Projets screen).
+    pub(crate) worktrees: worktrees::Worktrees,
     /// Folded folders of that tree: (staged list?, folder path).
     pub collapsed: HashSet<(bool, String)>,
     pub commit_subject: String,
@@ -791,18 +785,8 @@ pub enum Message {
     CloseRequested(window::Id),
     /// The window was maximized?: write the settings and quit.
     CloseWindow(bool),
-    /// Worktrees read for this working tree.
-    WorktreesLoaded(PathBuf, Result<Vec<WorktreeInfo>, String>),
-    WtBranchChanged(String),
-    WtPathChanged(String),
-    CreateWorktree,
-    /// (working tree it was asked from, result).
-    WorktreeCreated(PathBuf, Result<PathBuf, String>),
-    /// Ask to confirm the deletion of a worktree (its name).
-    AskRemoveWorktree(String),
-    CancelRemoveWorktree,
-    RemoveWorktree(String),
-    WorktreeRemoved(PathBuf, Result<(), String>),
+    /// The worktrees of the "Projets" screen.
+    Worktrees(worktrees::Msg),
     /// Fold / unfold a folder of that tree: (staged list?, folder path).
     ToggleFolder(bool, String),
     /// Pick / unpick a line of the Modifications diff (Shift: the range from
@@ -1184,6 +1168,15 @@ fn wip_scroll(scroll_y: f32, before: bool, after: bool) -> Option<f32> {
     }
 }
 
+/// Working directory of the loaded repository (a free function: it borrows
+/// `state` alone, next to a `&mut` of another field).
+fn workdir(state: &LoadState) -> Option<&Path> {
+    match state {
+        LoadState::Ready(l) => Some(l.data.workdir.as_path()),
+        _ => None,
+    }
+}
+
 fn load_task(path: PathBuf) -> Task<Message> {
     let asked = path.clone();
     Task::perform(background(move || load_all(path)), move |r| {
@@ -1292,9 +1285,19 @@ impl App {
     pub fn boot(path: Option<PathBuf>, saved: Settings) -> (App, Task<Message>) {
         i18n::set_lang(saved.lang);
         theme::set_theme(saved.theme);
+        let mut app = App::new(path, saved);
+        // Status read with the history: the "Uncommitted changes" row comes
+        // with the graph instead of pushing the list just after it.
+        let task = Task::batch([load_task(app.path.clone()), app.refresh_changes()]);
+        (app, task)
+    }
+
+    /// The state at launch, nothing read yet. Leaves the language and theme
+    /// globals alone (`boot` sets them): tests build an `App` with it.
+    fn new(path: Option<PathBuf>, saved: Settings) -> App {
         let implicit = path.is_none();
         let path = path.unwrap_or_else(|| PathBuf::from("."));
-        let mut app = App {
+        App {
             path: path.clone(),
             implicit,
             projects: saved.projects,
@@ -1387,13 +1390,7 @@ impl App {
             popup_anchor: 0.0,
             new_branch_at: None,
             new_branch_then: None,
-            worktrees: None,
-            wt_branch: String::new(),
-            wt_path: String::new(),
-            wt_path_edited: false,
-            wt_busy: false,
-            wt_confirm: None,
-            wt_notice: None,
+            worktrees: worktrees::Worktrees::default(),
             collapsed: HashSet::new(),
             commit_subject: String::new(),
             commit_body: text_editor::Content::new(),
@@ -1438,11 +1435,7 @@ impl App {
             stash_hover: None,
             stash_target: None,
             stash_switched: false,
-        };
-        // Status read with the history: the "Uncommitted changes" row comes
-        // with the graph instead of pushing the list just after it.
-        let task = Task::batch([load_task(path), app.refresh_changes()]);
-        (app, task)
+        }
     }
 
     /// "projet (branche) — Oxtree": the repository first, as in the taskbar
@@ -2399,6 +2392,8 @@ impl App {
                             .filter(|l| self.implicit && !format::same_path(l, &self.path))
                         {
                             self.path = last;
+                            // Work still running was asked for the other folder.
+                            self.worktrees.reset();
                             return Task::batch([self.reload(), self.refresh_changes()]);
                         }
                         // Not a repository (and not the shortcut's "."): one can be created.
@@ -2524,8 +2519,8 @@ impl App {
                     && self.graph_shown()
                 {
                     self.stash_form = None;
-                } else if self.projects_open && !self.settings_open && self.wt_confirm.is_some() {
-                    self.wt_confirm = None;
+                } else if self.projects_open && !self.settings_open && self.worktrees.escape() {
+                    // Used by the worktrees: their deletion question closed.
                 } else if self.merge_error.is_some() && !self.settings_open {
                     self.merge_error = None;
                 } else if self.branch_confirm.is_some() && self.graph_shown() {
@@ -3012,125 +3007,10 @@ impl App {
             }
             Message::Stage(paths) | Message::Unstage(paths) if paths.is_empty() => Task::none(),
             Message::Stage(paths) => self.change_op(move |w| changes::stage(w, &paths)),
-            Message::WorktreesLoaded(asked, _) if asked != self.path => Task::none(),
-            Message::WorktreesLoaded(_, result) => {
-                self.worktrees = Some(result);
-                self.suggest_wt_path();
-                Task::none()
-            }
-            Message::WtBranchChanged(s) => {
-                self.wt_branch = s;
-                self.suggest_wt_path();
-                Task::none()
-            }
-            Message::WtPathChanged(s) => {
-                self.wt_path_edited = !s.trim().is_empty();
-                self.wt_path = s;
-                Task::none()
-            }
-            Message::CreateWorktree => {
-                let branch = self.wt_branch.trim().to_string();
-                // "Copy as path" in the Explorer adds quotes.
-                let folder = PathBuf::from(self.wt_path.trim().trim_matches('"'));
-                if self.wt_busy || branch.is_empty() || folder.as_os_str().is_empty() {
-                    return Task::none();
-                }
-                self.wt_busy = true;
-                self.wt_notice = None;
-                let dir = self.path.clone();
-                let asked = dir.clone();
-                Task::perform(
-                    background(move || {
-                        worktree::create(&dir, &folder, &branch).map_err(|e| e.to_string())
-                    }),
-                    move |r| {
-                        Message::WorktreeCreated(
-                            asked.clone(),
-                            r.unwrap_or_else(|| {
-                                Err(i18n::tr("operation interrupted", "opération interrompue")
-                                    .to_string())
-                            }),
-                        )
-                    },
-                )
-            }
-            Message::WorktreeCreated(asked, _) | Message::WorktreeRemoved(asked, _)
-                if asked != self.path =>
-            {
-                Task::none()
-            }
-            Message::WorktreeCreated(_, result) => {
-                self.wt_busy = false;
-                match result {
-                    Ok(path) => {
-                        self.wt_notice = Some((
-                            true,
-                            if i18n::is_fr() {
-                                format!(
-                                    "Worktree créé dans {} : cliquez-le pour l'ouvrir.",
-                                    path.display()
-                                )
-                            } else {
-                                format!("Worktree created in {}: click it to open.", path.display())
-                            },
-                        ));
-                        self.wt_branch.clear();
-                        self.wt_path.clear();
-                        self.wt_path_edited = false;
-                        // A new branch may have been made: the graph shows it.
-                        Task::batch([self.load_worktrees(), self.reload()])
-                    }
-                    Err(e) => {
-                        self.wt_notice = Some((false, e));
-                        Task::none()
-                    }
-                }
-            }
-            Message::AskRemoveWorktree(name) => {
-                self.wt_confirm = Some(name);
-                self.wt_notice = None;
-                Task::none()
-            }
-            Message::CancelRemoveWorktree => {
-                self.wt_confirm = None;
-                Task::none()
-            }
-            Message::RemoveWorktree(name) => {
-                self.wt_confirm = None;
-                if self.wt_busy {
-                    return Task::none();
-                }
-                self.wt_busy = true;
-                self.wt_notice = None;
-                let dir = self.path.clone();
-                let asked = dir.clone();
-                Task::perform(
-                    background(move || worktree::remove(&dir, &name).map_err(|e| e.to_string())),
-                    move |r| {
-                        Message::WorktreeRemoved(
-                            asked.clone(),
-                            r.unwrap_or_else(|| {
-                                Err(i18n::tr("operation interrupted", "opération interrompue")
-                                    .to_string())
-                            }),
-                        )
-                    },
-                )
-            }
-            Message::WorktreeRemoved(_, result) => {
-                self.wt_busy = false;
-                self.wt_notice = Some(match result {
-                    Ok(()) => (
-                        true,
-                        i18n::tr(
-                            "Worktree removed (its branch is kept).",
-                            "Worktree supprimé (sa branche est conservée).",
-                        )
-                        .to_string(),
-                    ),
-                    Err(e) => (false, e),
-                });
-                self.load_worktrees()
+            Message::Worktrees(msg) => {
+                let (wt, ctx) = self.worktrees_mut();
+                let update = wt.update(msg, ctx);
+                self.worktrees_done(update)
             }
             Message::ToggleThemeMenu => {
                 if self.theme_menu {
@@ -3798,8 +3678,6 @@ impl App {
                 let worktrees = if self.loaded().is_some() {
                     self.projects_open = true;
                     self.settings_open = false;
-                    self.wt_notice = None;
-                    self.wt_confirm = None;
                     self.load_worktrees()
                 } else {
                     // The welcome screen is the projects list: shown again.
@@ -4744,43 +4622,33 @@ impl App {
         )
     }
 
-    /// Reads the worktrees of the open repository (`WorktreesLoaded`).
-    fn load_worktrees(&self) -> Task<Message> {
-        let dir = self.path.clone();
-        let asked = dir.clone();
-        Task::perform(
-            background(move || worktree::list(&dir).map_err(|e| e.to_string())),
-            move |r| {
-                Message::WorktreesLoaded(
-                    asked.clone(),
-                    r.unwrap_or_else(|| {
-                        Err(i18n::tr("read interrupted", "lecture interrompue").to_string())
-                    }),
-                )
-            },
-        )
+    /// The "Projets" screen opens: the worktrees are read again.
+    fn load_worktrees(&mut self) -> Task<Message> {
+        let (wt, ctx) = self.worktrees_mut();
+        let update = wt.open(ctx);
+        self.worktrees_done(update)
     }
 
-    /// The new worktree's folder follows the branch typed, until edited.
-    fn suggest_wt_path(&mut self) {
-        if self.wt_path_edited {
-            return;
-        }
-        let main = self
-            .worktrees
-            .as_ref()
-            .and_then(|w| w.as_ref().ok())
-            .and_then(|w| w.iter().find(|i| i.name.is_none()))
-            .map(|i| i.path.clone())
-            .or_else(|| self.loaded().map(|l| l.data.workdir.clone()));
-        self.wt_path = match main {
-            Some(main) if !self.wt_branch.trim().is_empty() => {
-                worktree::suggested_path(&main, self.wt_branch.trim())
-                    .display()
-                    .to_string()
-            }
-            _ => String::new(),
+    /// Runs what the worktrees feature asked for.
+    fn worktrees_done(&mut self, update: worktrees::Update) -> Task<Message> {
+        let task = update.task.map(Message::Worktrees);
+        let then = match update.event {
+            None => return task,
+            Some(worktrees::Event::Reload) => self.reload(),
+            Some(worktrees::Event::OpenProject(path)) => self.update(Message::OpenProject(path)),
+            Some(worktrees::Event::CloseProjects) => self.update(Message::CloseProjects),
         };
+        Task::batch([task, then])
+    }
+
+    /// The worktrees feature and what it reads, borrowed field by field (a
+    /// `&self` getter for the context would lock all of `App`).
+    fn worktrees_mut(&mut self) -> (&mut worktrees::Worktrees, worktrees::Ctx<'_>) {
+        let ctx = worktrees::Ctx {
+            path: &self.path,
+            workdir: workdir(&self.state),
+        };
+        (&mut self.worktrees, ctx)
     }
 
     /// Forgets the picked lines, the Shift+click anchor and the hovered handle.
@@ -5250,8 +5118,7 @@ impl App {
     /// `workdir`.
     fn switch_to(&mut self, workdir: PathBuf) -> Task<Message> {
         self.path = workdir;
-        self.worktrees = None;
-        self.wt_busy = false;
+        self.worktrees.reset();
         self.branch_busy = false;
         self.branch_popup = None;
         self.new_branch_at = None;
@@ -5267,11 +5134,6 @@ impl App {
         self.merge_return = None;
         self.select_on_load = None;
         self.conflicts_on_load = false;
-        self.wt_branch.clear();
-        self.wt_path.clear();
-        self.wt_path_edited = false;
-        self.wt_confirm = None;
-        self.wt_notice = None;
         self.collapsed.clear();
         self.clear_pick();
         self.mark_confirm = None;

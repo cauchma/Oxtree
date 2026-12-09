@@ -2,7 +2,7 @@
 //! opens, when the filter changes and on each load, never in `view`), the
 //! active row, what Enter does, and its keys.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use iced::Task;
 use iced::widget::{Id, operation, scrollable};
@@ -454,7 +454,10 @@ impl App {
             Some(Blocker::NoCommit)
         } else if self.merge.is_some() {
             Some(Blocker::Merge)
-        } else if self.branch_busy || self.remote_busy.is_some() || self.wt_busy || self.committing
+        } else if self.branch_busy
+            || self.remote_busy.is_some()
+            || self.worktrees.is_busy()
+            || self.committing
         {
             Some(Blocker::Busy)
         } else {
@@ -465,10 +468,9 @@ impl App {
 
     /// The other worktree where branch `name` is checked out.
     pub(crate) fn worktree_of(&self, name: &str) -> Option<PathBuf> {
-        let list = self.worktrees.as_ref()?.as_ref().ok()?;
-        list.iter()
-            .find(|w| !w.current && w.head == name)
-            .map(|w| w.path.clone())
+        self.worktrees
+            .checked_out_elsewhere(name)
+            .map(Path::to_path_buf)
     }
 
     /// What Enter does now in the selector (`None`: nothing to say).

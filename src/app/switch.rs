@@ -311,10 +311,8 @@ impl App {
         if self.merge.is_some() {
             return Some(busy_reason("merge"));
         }
-        if let Some(Ok(list)) = &self.worktrees
-            && let Some(w) = list.iter().find(|w| !w.current && w.head == target.local())
-        {
-            return Some(worktree_reason(target.local(), &w.path));
+        if let Some(path) = self.worktrees.checked_out_elsewhere(target.local()) {
+            return Some(worktree_reason(target.local(), path));
         }
         None
     }
@@ -403,13 +401,8 @@ impl App {
         if let Some(reason) = blocked {
             let worktree = self
                 .worktrees
-                .as_ref()
-                .and_then(|w| w.as_ref().ok())
-                .and_then(|l| {
-                    l.iter()
-                        .find(|w| !w.current && w.head == plan.target.local())
-                        .map(|w| w.path.clone())
-                });
+                .checked_out_elsewhere(plan.target.local())
+                .map(Path::to_path_buf);
             self.remote_notice = Some((false, reason));
             self.notice_action = worktree.map(NoticeAction::OpenWorktree);
             return self.arm_notice();

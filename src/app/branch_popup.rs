@@ -477,7 +477,7 @@ impl App {
             let refs = &self.loaded()?.data.refs;
             return check_message(&check, &f.name, refs, true).map(|(_, m)| m);
         }
-        if self.branch_busy || self.remote_busy.is_some() || self.wt_busy {
+        if self.branch_busy || self.remote_busy.is_some() || self.worktrees.is_busy() {
             return Some(
                 i18n::tr(
                     "An operation is already in progress…",
