@@ -19,7 +19,7 @@ export const TRANSLATIONS = {
     'nav.menu_open': 'Open navigation menu',
     'nav.menu_close': 'Close navigation menu',
 
-    'hero.eyebrow': 'v0.3.1 · Free & Open Source (GPLv3) · Native Rust · Zero Electron',
+    'hero.eyebrow': 'v0.3.2 · Free & Open Source (GPLv3) · Native Rust · Zero Electron',
     'hero.title': 'Your Git history, at native speed.',
     'hero.subtitle':
       'Oxtree is a lightweight desktop Git client built in Rust with iced and git2. Opens 50,000 commits in ~0.7s, stays read-only until you click, and gives you branch & merge previews, full stash management, surgical staging, and an integrated Git console.',
@@ -93,7 +93,7 @@ export const TRANSLATIONS = {
     'views.caption.graph':
       'Multi-lane DAG graph with cubic bezier routing, an Uncommitted changes row at the top with live diff preview, branch selector, Merge… button, Changes count badge, Git console toggle, and instant virtualized scrolling.',
     'views.alt.graph':
-      'Oxtree commit graph view showing the Uncommitted changes row, colored lanes, branch pills, merge commits, and v0.2.0 and v0.3.1 tags',
+      'Oxtree commit graph view showing the Uncommitted changes row, colored lanes, branch pills, merge commits, and v0.2.0 and v0.3.2 tags',
 
     'views.caption.detail':
       'Select any commit to inspect metadata, clickable parents, create a branch right from that commit, copy the hash, open files in your editor, and browse a resizable inline diff preview.',
@@ -153,14 +153,14 @@ export const TRANSLATIONS = {
 
     'install.win.installer_title': 'Windows x64 Installer (Inno Setup 6)',
     'install.win.installer_desc':
-      'Download the latest oxtree-x64-setup.exe (v0.3.1) from GitHub Releases (a portable .zip archive is also available). Installs per-user by default without administrator privileges (system-wide install is also offered).',
+      'Download the latest oxtree-x64-setup.exe (v0.3.2) from GitHub Releases (a portable .zip archive is also available). Installs per-user by default without administrator privileges (system-wide install is also offered).',
     'install.win.feature_1': 'Start Menu entry and clean uninstaller',
     'install.win.feature_2': 'Optional “Open in Oxtree” folder right-click menu',
     'install.win.feature_3': 'Optional oxtree CLI command added to your PATH',
     'install.win.download_btn': 'Installer',
     'install.win.portable_btn': 'Portable archive',
     'install.checksums_link': 'Verify downloads with SHA256SUMS.txt',
-    'install.release_notes': 'Release notes (v0.3.1)',
+    'install.release_notes': 'Release notes (v0.3.2)',
     'install.win.smartscreen_title': 'About Windows SmartScreen',
     'install.win.smartscreen_body':
       'The installer is currently unsigned, so Windows SmartScreen displays “Unknown publisher” on first launch. Click “More info” → “Run anyway” to proceed safely — or verify the build directly from this open-source repository.',
@@ -261,7 +261,7 @@ export const TRANSLATIONS = {
     'nav.menu_open': 'Ouvrir le menu de navigation',
     'nav.menu_close': 'Fermer le menu de navigation',
 
-    'hero.eyebrow': 'v0.3.1 · Gratuit & open source (GPLv3) · Rust natif · Zéro Electron',
+    'hero.eyebrow': 'v0.3.2 · Gratuit & open source (GPLv3) · Rust natif · Zéro Electron',
     'hero.title': 'Votre historique Git, à vitesse native.',
     'hero.subtitle':
       'Oxtree est un client Git desktop léger écrit en Rust avec iced et git2. Ouvre 50 000 commits en ~0,7 s, reste en lecture seule tant que vous ne cliquez pas, et offre gestion des branches, stashes complets, aperçu de merge, staging chirurgical et console Git intégrée.',
@@ -335,7 +335,7 @@ export const TRANSLATIONS = {
     'views.caption.graph':
       'Graphe DAG multi-pistes avec courbes de Bézier, ligne « Modifications non commitées » en tête avec aperçu diff, sélecteur de branche, bouton Merge…, pastille de compteur, bouton Console Git et défilement virtualisé.',
     'views.alt.graph':
-      'Vue principale du graphe Oxtree montrant la ligne des modifications non commitées, les pistes colorées, badges de branches, merges et tags v0.2.0 et v0.3.1',
+      'Vue principale du graphe Oxtree montrant la ligne des modifications non commitées, les pistes colorées, badges de branches, merges et tags v0.2.0 et v0.3.2',
 
     'views.caption.detail':
       'Sélectionnez un commit pour consulter ses métadonnées, parents cliquables, créer une branche sur ce commit, copier le hash, ouvrir un fichier dans votre éditeur et lire l’aperçu diff redimensionnable.',
@@ -395,14 +395,14 @@ export const TRANSLATIONS = {
 
     'install.win.installer_title': 'Installeur Windows x64 (Inno Setup 6)',
     'install.win.installer_desc':
-      'Téléchargez oxtree-x64-setup.exe (v0.3.1) depuis GitHub Releases (une archive .zip portable est aussi proposée). S’installe par défaut pour l’utilisateur courant, sans droits administrateur (« pour tous » reste proposé).',
+      'Téléchargez oxtree-x64-setup.exe (v0.3.2) depuis GitHub Releases (une archive .zip portable est aussi proposée). S’installe par défaut pour l’utilisateur courant, sans droits administrateur (« pour tous » reste proposé).',
     'install.win.feature_1': 'Entrée dans le menu Démarrer et désinstalleur propre',
     'install.win.feature_2': 'Option « Ouvrir dans Oxtree » au clic droit sur un dossier',
     'install.win.feature_3': 'Option commande oxtree ajoutée au PATH',
     'install.win.download_btn': 'Installeur',
     'install.win.portable_btn': 'Archive portable',
     'install.checksums_link': 'Vérifier les fichiers via SHA256SUMS.txt',
-    'install.release_notes': 'Notes de version (v0.3.1)',
+    'install.release_notes': 'Notes de version (v0.3.2)',
     'install.win.smartscreen_title': 'À propos de Windows SmartScreen',
     'install.win.smartscreen_body':
       'L’installeur n’est pas encore signé : au premier lancement, Windows SmartScreen affiche « éditeur inconnu ». Cliquez sur « Informations complémentaires » → « Exécuter quand même » pour poursuivre sereinement — ou compilez directement depuis ce dépôt open-source.',
