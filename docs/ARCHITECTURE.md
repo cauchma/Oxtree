@@ -14,7 +14,7 @@ Au lancement, une tâche de fond ouvre le dépôt (`Repository::discover`), lit 
 |---|---|---|
 | `src/repo.rs` | Lecture pure via `git2` (commits, refs, stashes, diffs, branches récentes) ; `repo/preview.rs` : aperçus sans rien écrire (merge en mémoire, switch refusé d'avance) | Aucune (lecture seule) |
 | `src/graph.rs` | Attribution des lanes et routage des courbes (indépendant de git, testé isolément) | Aucune |
-| `src/changes.rs` | Statut de l'arbre de travail, indexation (fichiers, dossiers, blocs, lignes), commit et amend (via `git commit` : hooks et signature GPG) | Écriture sur action explicite |
+| `src/changes.rs` | Statut de l'arbre de travail, diffs, staging (fichiers, dossiers, blocs, lignes), commit et amend (via `git commit` : hooks et signature GPG) | Écriture sur action explicite |
 | `src/merge.rs` | Détection et résolution des conflits de fusion (blocs ou trois colonnes), commit / annulation | Écriture sur action explicite |
 | `src/branch.rs` | Switch, création (`--no-track`), suppression et restauration de branches ; `branch/name.rs` valide les noms (règles de `git check-ref-format`) | Écriture sur action explicite |
 | `src/stash.rs` | Stashes via `git stash` (push avec options et fichiers choisis, apply, pop, drop, store, clear, branch) et `git restore --source` pour un fichier ; lecture `git2` des fichiers d'un stash (non suivis : `stash^3`). Chaque action désigne le stash par son commit, l'index `stash@{n}` est relu juste avant | Écriture sur action explicite |
@@ -39,7 +39,7 @@ Au lancement, une tâche de fond ouvre le dépôt (`Repository::discover`), lit 
 
 ### ADR-001 — Stack minimale (2 crates)
 - **Contexte** : application desktop Linux et Windows rapide, légère et prévisible.
-- **Décision** : dépendre uniquement d'`iced` 0.14 (`features = ["canvas"]`) et de `git2` 0.21 (features par défaut, sans `https`/`ssh`), avec toolchain Rust épinglée dans `rust-toolchain.toml`.
+- **Décision** : dépendre uniquement d'`iced` 0.14 (`features = ["canvas", "advanced"]`) et de `git2` 0.21 (features par défaut, sans `https`/`ssh`), avec toolchain Rust épinglée dans `rust-toolchain.toml`.
 - **Conséquences** : temps de compilation maîtrisé, empreinte mémoire réduite, absence de runtime web ; le formatage de dates, la persistance INI, le parsing CLI et le dessin du logo sont écrits en Rust standard.
 
 ### ADR-002 — Virtualisation de la liste de commits

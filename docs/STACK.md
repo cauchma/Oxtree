@@ -5,7 +5,7 @@ Oxtree limite volontairement ses dépendances à deux crates principales afin de
 | Composant | Version | Détails | Emplacement |
 |---|---|---|---|
 | **Rust** | `1.99.1` (édition 2024) | Toolchain épinglée via `rustup` | [rust-toolchain.toml](../rust-toolchain.toml) |
-| **iced** | `0.14` | Interface graphique native (`features = ["canvas"]`, rendu GPU `wgpu` ou logiciel `tiny-skia`) | [Cargo.toml](../Cargo.toml) |
+| **iced** | `0.14` | Interface graphique native (`features = ["canvas", "advanced"]`, rendu GPU `wgpu` ou logiciel `tiny-skia`) | [Cargo.toml](../Cargo.toml) |
 | **git2** | `0.21` | Accès Git local via `libgit2` embarquée (`libgit2-sys`), features par défaut (sans `https` ni `ssh`) | [Cargo.toml](../Cargo.toml) |
 | **Polices** | Inter 4.1, JetBrains Mono 2.304 | Embarquées dans le binaire, licence SIL OFL 1.1 | `assets/fonts/` |
 | **Licence** | GNU GPLv3 (`GPL-3.0-only`) | Licence du projet | [LICENSE](../LICENSE) |
