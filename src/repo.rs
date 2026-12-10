@@ -539,7 +539,7 @@ pub struct FileDiff {
 }
 
 /// Maximum number of diff lines kept for display.
-const MAX_DIFF_LINES: usize = 4000;
+pub(crate) const MAX_DIFF_LINES: usize = 4000;
 
 fn commit_diff<'r>(
     repo: &'r Repository,
@@ -619,7 +619,7 @@ pub fn commit_detail(workdir: &Path, oid: Oid) -> Result<CommitDetail, RepoError
 pub fn file_diff(workdir: &Path, oid: Oid, path: &str) -> Result<FileDiff, RepoError> {
     let repo = discover(workdir)?;
     let diff = commit_diff(&repo, oid, Some(path))?;
-    let (lines, binary, truncated) = diff_lines(&diff);
+    let (lines, binary, truncated) = diff_lines(&diff)?;
     Ok(FileDiff {
         oid,
         path: path.to_string(),
@@ -646,13 +646,15 @@ pub(crate) fn display_text(content: &[u8]) -> String {
 
 /// Lines of a diff (hunk headers included), whether it is binary and
 /// whether it was cut at `MAX_DIFF_LINES`.
-pub(crate) fn diff_lines(diff: &git2::Diff<'_>) -> (Vec<DiffLine>, bool, bool) {
+pub(crate) fn diff_lines(diff: &git2::Diff<'_>) -> Result<(Vec<DiffLine>, bool, bool), RepoError> {
     let mut lines = Vec::new();
     let mut binary = false;
     let mut truncated = false;
     for i in 0..diff.deltas().len() {
-        let Ok(Some(patch)) = git2::Patch::from_diff(diff, i) else {
-            binary = true;
+        let Some(patch) = git2::Patch::from_diff(diff, i)? else {
+            if diff.get_delta(i).is_some_and(|d| d.flags().is_binary()) {
+                binary = true;
+            }
             continue;
         };
         if patch.delta().flags().is_binary() {
@@ -699,7 +701,7 @@ pub(crate) fn diff_lines(diff: &git2::Diff<'_>) -> (Vec<DiffLine>, bool, bool) {
             break;
         }
     }
-    (lines, binary, truncated)
+    Ok((lines, binary, truncated))
 }
 
 /// Commits (as given) that touch `path` (a file or a directory prefix).

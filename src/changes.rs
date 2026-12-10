@@ -2,6 +2,7 @@
 //! files, stage / unstage, diff, commit (or amend). Writes to the repository.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 
 use git2::{
@@ -146,11 +147,11 @@ pub fn status(workdir: &Path) -> Result<Changes, RepoError> {
         ..Changes::default()
     };
     for e in statuses.iter() {
-        let path = lossy(e.path_bytes());
+        let fallback = lossy(e.path_bytes());
         let st = e.status();
         if st.is_conflicted() {
             out.unstaged.push(Change {
-                path,
+                path: fallback,
                 kind: ChangeKind::Conflicted,
             });
             continue;
@@ -167,10 +168,16 @@ pub fn status(workdir: &Path) -> Result<Changes, RepoError> {
             None
         };
         if let Some(kind) = staged {
-            out.staged.push(Change {
-                path: path.clone(),
-                kind,
-            });
+            let path = e
+                .head_to_index()
+                .and_then(|d| {
+                    d.new_file()
+                        .path_bytes()
+                        .or_else(|| d.old_file().path_bytes())
+                })
+                .map(lossy)
+                .unwrap_or_else(|| fallback.clone());
+            out.staged.push(Change { path, kind });
         }
         let unstaged = if st.contains(Status::WT_NEW) {
             Some(ChangeKind::Untracked)
@@ -182,28 +189,70 @@ pub fn status(workdir: &Path) -> Result<Changes, RepoError> {
             None
         };
         if let Some(kind) = unstaged {
+            let path = e
+                .index_to_workdir()
+                .and_then(|d| {
+                    d.new_file()
+                        .path_bytes()
+                        .or_else(|| d.old_file().path_bytes())
+                })
+                .map(lossy)
+                .unwrap_or(fallback);
             out.unstaged.push(Change { path, kind });
         }
     }
     Ok(out)
 }
 
-/// Diff of one file: index against HEAD (`staged`) or working tree against
-/// the index. An untracked file is shown whole, as added.
-pub fn diff(workdir: &Path, path: &str, staged: bool) -> Result<FileDiff, RepoError> {
-    let repo = open(workdir)?;
+/// Diff options for a single exact working-tree or index path.
+///
+/// `disable_pathspec_match(true)` restricts both the index and workdir iterators
+/// to `path`, so for an untracked file in a subdirectory the index iterator yields
+/// nothing (`oitem == NULL`) and libgit2 will not descend into its parent folders
+/// unless `recurse_untracked_dirs` (and `recurse_ignored_dirs`, when a negated
+/// file lives under an ignored directory with a tracked sibling) are enabled.
+fn diff_options(path: &str) -> DiffOptions {
     let mut opts = DiffOptions::new();
     opts.pathspec(path)
         .disable_pathspec_match(true)
         .include_untracked(true)
+        .recurse_untracked_dirs(true)
+        .recurse_ignored_dirs(true)
         .show_untracked_content(true);
-    let diff = if staged {
+    opts
+}
+
+/// Diff of one file: index against HEAD (`staged`) or working tree against
+/// the index. An untracked file is shown whole, as added.
+pub fn diff(workdir: &Path, path: &str, staged: bool) -> Result<FileDiff, RepoError> {
+    let repo = open(workdir)?;
+    let (lines, binary, truncated) = if staged {
+        let mut opts = diff_options(path);
         let head = repo.head().ok().and_then(|h| h.peel_to_tree().ok());
-        repo.diff_tree_to_index(head.as_ref(), None, Some(&mut opts))?
+        let diff = repo.diff_tree_to_index(head.as_ref(), None, Some(&mut opts))?;
+        diff_lines(&diff)?
     } else {
-        repo.diff_index_to_workdir(None, Some(&mut opts))?
+        // Retry once if the file changed on disk between libgit2's stat and read.
+        let mut attempt = 0;
+        loop {
+            let mut opts = diff_options(path);
+            let diff = repo.diff_index_to_workdir(None, Some(&mut opts))?;
+            match diff_lines(&diff) {
+                Ok((lines, binary, truncated)) => {
+                    if diff.deltas().len() == 0
+                        && let Some(direct) = untracked_file_diff(&repo, path)
+                    {
+                        break direct;
+                    }
+                    break (lines, binary, truncated);
+                }
+                Err(_) if attempt == 0 => {
+                    attempt += 1;
+                }
+                Err(e) => return Err(e),
+            }
+        }
     };
-    let (lines, binary, truncated) = diff_lines(&diff);
     Ok(FileDiff {
         oid: Oid::ZERO_SHA1,
         path: path.to_string(),
@@ -211,6 +260,111 @@ pub fn diff(workdir: &Path, path: &str, staged: bool) -> Result<FileDiff, RepoEr
         lines,
         truncated,
     })
+}
+
+/// Direct diff for an untracked regular file on disk when `diff_index_to_workdir`
+/// yielded no delta (for example, inside a directory containing a `.git` entry
+/// alongside a tracked sibling). Returns `None` if the path is tracked, ignored,
+/// or not a regular file on disk.
+fn untracked_file_diff(repo: &Repository, path: &str) -> Option<(Vec<repo::DiffLine>, bool, bool)> {
+    if path.is_empty() || path.split('/').any(|p| p == "..") {
+        return None;
+    }
+    let index = repo.index().ok()?;
+    let rel = Path::new(path);
+    if (0..=3).any(|stage| index.get_path(rel, stage).is_some()) {
+        return None;
+    }
+    if repo.status_should_ignore(rel).unwrap_or(false) {
+        return None;
+    }
+    let root = repo.workdir()?;
+    let file_path = path
+        .split('/')
+        .fold(root.to_path_buf(), |dir, part| dir.join(part));
+    let meta = std::fs::symlink_metadata(&file_path).ok()?;
+    if !meta.file_type().is_file() {
+        return None;
+    }
+    let len = meta.len();
+    if len == 0 {
+        return Some((Vec::new(), false, false));
+    }
+    // Same 512 MiB cap as libgit2's DIFF_MAX_FILESIZE.
+    const MAX_TEXT_BYTES: u64 = 512 * 1024 * 1024;
+    if len > MAX_TEXT_BYTES {
+        return Some((Vec::new(), true, false));
+    }
+    let mut file = std::fs::File::open(&file_path).ok()?;
+    // Same 8000-byte binary sniff window as git / libgit2.
+    const BINARY_SNIFF: usize = 8000;
+    let mut sniff = vec![0u8; BINARY_SNIFF.min(len as usize)];
+    let mut read_n = 0;
+    while read_n < sniff.len() {
+        match file.read(&mut sniff[read_n..]) {
+            Ok(0) => break,
+            Ok(n) => read_n += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+        }
+    }
+    sniff.truncate(read_n);
+    if sniff.is_empty() {
+        return Some((Vec::new(), false, false));
+    }
+    if sniff.contains(&0) {
+        return Some((Vec::new(), true, false));
+    }
+
+    // Cap total bytes buffered to avoid huge allocations on single-line files.
+    const MAX_FALLBACK_READ: u64 = 16 * 1024 * 1024;
+    let mut reader = BufReader::new(
+        std::io::Cursor::new(sniff)
+            .chain(file)
+            .take(MAX_FALLBACK_READ),
+    );
+    let mut lines = vec![repo::DiffLine {
+        kind: repo::LineKind::Hunk,
+        old_no: None,
+        new_no: None,
+        text: String::new(),
+    }];
+    let mut truncated = false;
+    let mut buf = Vec::new();
+    let mut bytes_read: u64 = 0;
+    let mut line_no: u32 = 0;
+    loop {
+        buf.clear();
+        let n = reader.read_until(b'\n', &mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        bytes_read += n as u64;
+        line_no = line_no.saturating_add(1);
+        if lines.len() >= repo::MAX_DIFF_LINES {
+            truncated = true;
+            break;
+        }
+        lines.push(repo::DiffLine {
+            kind: repo::LineKind::Added,
+            old_no: None,
+            new_no: Some(line_no),
+            text: repo::display_text(&buf),
+        });
+    }
+    if !truncated && len > bytes_read {
+        truncated = true;
+    }
+    if lines.len() <= 1 {
+        return Some((Vec::new(), false, false));
+    }
+    let shown = (lines.len() - 1) as u32;
+    lines[0].text = if !truncated && shown == 1 {
+        "@@ -0,0 +1 @@".into()
+    } else {
+        format!("@@ -0,0 +1,{shown} @@")
+    };
+    Some((lines, false, truncated))
 }
 
 fn no_workdir() -> RepoError {
@@ -447,11 +601,7 @@ pub fn apply_lines(
         Err(e) if e.code() == ErrorCode::UnbornBranch => None,
         Err(e) => return Err(e.into()),
     };
-    let mut opts = DiffOptions::new();
-    opts.pathspec(path)
-        .disable_pathspec_match(true)
-        .include_untracked(true)
-        .show_untracked_content(true);
+    let mut opts = diff_options(path);
     let diff = if staged {
         repo.diff_tree_to_index(head_tree.as_ref(), Some(&index), Some(&mut opts))?
     } else {
@@ -1020,6 +1170,171 @@ mod tests {
         let c = status(&dir).expect("status");
         assert!(c.staged.iter().any(|s| s.path == "b.txt"));
         assert!(c.unstaged.iter().any(|s| s.path == "b.txt"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn added_lines(d: &FileDiff) -> Vec<&str> {
+        d.lines
+            .iter()
+            .filter(|l| l.kind == crate::repo::LineKind::Added)
+            .map(|l| l.text.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn untracked_file_in_untracked_subdir_has_diff_and_line_staging() {
+        let dir = init("untracked-subdir");
+        // Tracked parent dir with a committed file, plus untracked nested subdirs
+        // (mirrors docs/existing.md + docs/tests/analyse_scenarios_chatbot.md).
+        fs::create_dir_all(dir.join("docs")).expect("mkdir");
+        fs::write(dir.join("docs/existing.md"), "old\n").expect("write");
+        stage(&dir, &["docs/existing.md".into()]).expect("stage");
+        commit(&dir, "first", false).expect("commit");
+
+        fs::write(dir.join("docs/new.md"), "in tracked dir\n").expect("write");
+        fs::create_dir_all(dir.join("docs/tests")).expect("mkdir");
+        fs::write(
+            dir.join("docs/tests/analyse_scenarios_chatbot.md"),
+            "# TP 21 — Scénarios\n\nContenu\n",
+        )
+        .expect("write");
+        fs::create_dir_all(dir.join("tests/chatbot")).expect("mkdir");
+        fs::write(dir.join("tests/chatbot/scenarios.yaml"), "a: 1\nb: 2\n").expect("write");
+        fs::create_dir_all(dir.join("app")).expect("mkdir");
+        fs::write(dir.join("app/[id].tsx"), "export default 1;\n").expect("write");
+        fs::write(dir.join("docs/résumé éà.md"), "ligne 1\n").expect("write");
+        fs::create_dir_all(dir.join("data/parquet")).expect("mkdir");
+        fs::write(dir.join("data/parquet/sample.parquet"), b"PAR1\0\x01\x02").expect("write");
+        fs::write(dir.join("docs/empty.md"), "").expect("write");
+
+        assert_eq!(
+            added_lines(&diff(&dir, "docs/new.md", false).expect("diff")),
+            vec!["in tracked dir"]
+        );
+        assert_eq!(
+            added_lines(
+                &diff(&dir, "docs/tests/analyse_scenarios_chatbot.md", false).expect("diff")
+            ),
+            vec!["# TP 21 — Scénarios", "", "Contenu"]
+        );
+        assert_eq!(
+            added_lines(&diff(&dir, "tests/chatbot/scenarios.yaml", false).expect("diff")),
+            vec!["a: 1", "b: 2"]
+        );
+        assert_eq!(
+            added_lines(&diff(&dir, "app/[id].tsx", false).expect("diff")),
+            vec!["export default 1;"]
+        );
+        assert_eq!(
+            added_lines(&diff(&dir, "docs/résumé éà.md", false).expect("diff")),
+            vec!["ligne 1"]
+        );
+        let bin = diff(&dir, "data/parquet/sample.parquet", false).expect("binary diff");
+        assert!(bin.binary, "binary untracked file in subdir is detected");
+        let empty = diff(&dir, "docs/empty.md", false).expect("empty diff");
+        assert!(!empty.binary && empty.lines.is_empty());
+
+        let picked = vec![(LineRef::New(1), "a: 1".into())];
+        apply_lines(&dir, "tests/chatbot/scenarios.yaml", false, &picked).expect("stage line");
+        assert_eq!(index_text(&dir, "tests/chatbot/scenarios.yaml"), "a: 1\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn untracked_file_under_ignored_parent_dir_with_negation_has_diff() {
+        let dir = init("ignored-parent");
+        fs::write(
+            dir.join(".gitignore"),
+            "out/*\n!out/sub/\nout/sub/*\n!out/sub/keep.txt\n",
+        )
+        .expect("gitignore");
+        stage(&dir, &[".gitignore".into()]).expect("stage");
+        commit(&dir, "first", false).expect("commit");
+
+        fs::create_dir_all(dir.join("out/sub")).expect("mkdir");
+        fs::write(dir.join("out/ignored.txt"), "skip\n").expect("write");
+        fs::write(dir.join("out/sub/keep.txt"), "kept 1\nkept 2\n").expect("write");
+        let c = status(&dir).expect("status");
+        assert!(
+            c.unstaged
+                .iter()
+                .any(|u| u.path == "out/sub/keep.txt" && u.kind == ChangeKind::Untracked),
+            "status lists negated file under ignored dir: {:?}",
+            c.unstaged
+        );
+        assert_eq!(
+            added_lines(&diff(&dir, "out/sub/keep.txt", false).expect("diff")),
+            vec!["kept 1", "kept 2"]
+        );
+        let picked = vec![(LineRef::New(1), "kept 1".into())];
+        apply_lines(&dir, "out/sub/keep.txt", false, &picked).expect("stage line");
+        assert_eq!(index_text(&dir, "out/sub/keep.txt"), "kept 1\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn untracked_file_fallback_handles_nested_git_dir_with_tracked_sibling() {
+        let dir = init("nested-git-fallback");
+        fs::create_dir_all(dir.join("sub")).expect("mkdir");
+        fs::write(dir.join("sub/tracked.txt"), "v1\n").expect("write");
+        stage(&dir, &["sub/tracked.txt".into()]).expect("stage");
+        commit(&dir, "first", false).expect("commit");
+
+        // A nested .git entry next to a tracked file causes libgit2's
+        // single-pathspec diff to stop descending into `sub/` even though
+        // `status()` descends into it because of the tracked sibling.
+        Repository::init(dir.join("sub")).expect("nested init");
+        fs::write(dir.join("sub/new.txt"), "hello\nworld\n").expect("write");
+        fs::write(dir.join("sub/bin.dat"), b"abc\0def").expect("write bin");
+
+        let c = status(&dir).expect("status");
+        assert!(
+            c.unstaged
+                .iter()
+                .any(|u| u.path == "sub/new.txt" && u.kind == ChangeKind::Untracked)
+        );
+        assert_eq!(
+            added_lines(&diff(&dir, "sub/new.txt", false).expect("diff")),
+            vec!["hello", "world"]
+        );
+        assert!(diff(&dir, "sub/bin.dat", false).expect("bin diff").binary);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn renamed_staged_file_with_unstaged_edits_uses_new_path_and_has_diff() {
+        let dir = init("renamed-edit");
+        fs::write(dir.join("old.txt"), "line 1\nline 2\nline 3\n").expect("write");
+        stage(&dir, &["old.txt".into()]).expect("stage");
+        commit(&dir, "first", false).expect("commit");
+
+        fs::rename(dir.join("old.txt"), dir.join("new.txt")).expect("rename");
+        stage(&dir, &["old.txt".into(), "new.txt".into()]).expect("stage rename");
+        fs::write(dir.join("new.txt"), "line 1\nline 2\nline 3\nline 4\n").expect("edit");
+
+        let c = status(&dir).expect("status");
+        assert!(
+            c.staged
+                .iter()
+                .any(|s| s.path == "new.txt" && s.kind == ChangeKind::Renamed),
+            "staged rename reports new path: {:?}",
+            c.staged
+        );
+        assert!(
+            c.unstaged
+                .iter()
+                .any(|u| u.path == "new.txt" && u.kind == ChangeKind::Modified),
+            "unstaged edit after rename reports new path: {:?}",
+            c.unstaged
+        );
+        assert_eq!(
+            added_lines(&diff(&dir, "new.txt", true).expect("staged diff")),
+            vec!["line 1", "line 2", "line 3"]
+        );
+        assert_eq!(
+            added_lines(&diff(&dir, "new.txt", false).expect("unstaged diff")),
+            vec!["line 4"]
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

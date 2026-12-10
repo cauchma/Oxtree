@@ -475,6 +475,9 @@ pub struct App {
     /// Selected file (path, staged?) and its diff.
     pub change_sel: Option<(String, bool)>,
     pub change_diff: Option<Result<FileDiff, RepoError>>,
+    /// Sequence number of the latest diff read, so an older background read
+    /// finishing late cannot overwrite a fresher diff.
+    change_diff_req: u64,
     /// Lines of that diff are being staged: it stays on screen (no flash, the
     /// scroll position is kept) until it is read again, but its lines can no
     /// longer be picked (they would be shifted).
@@ -771,7 +774,7 @@ pub enum Message {
     /// Status of the working tree (the folder it was read from).
     ChangesLoaded(PathBuf, Arc<Result<Changes, RepoError>>),
     ChangeSelect(String, bool),
-    ChangeDiffLoaded(String, bool, Arc<Result<FileDiff, RepoError>>),
+    ChangeDiffLoaded(u64, String, bool, Arc<Result<FileDiff, RepoError>>),
     Stage(Vec<String>),
     Unstage(Vec<String>),
     /// Changed files as a tree (true) or a list.
@@ -1367,6 +1370,7 @@ impl App {
             changes_read: Reread::default(),
             change_sel: None,
             change_diff: None,
+            change_diff_req: 0,
             diff_stale: false,
             diff_gen: 0,
             diff_view: None,
@@ -2984,8 +2988,9 @@ impl App {
                 self.clear_pick();
                 self.load_change_diff(path, staged)
             }
-            Message::ChangeDiffLoaded(path, staged, result) => {
-                if self.change_sel.as_ref() == Some(&(path, staged)) {
+            Message::ChangeDiffLoaded(req, path, staged, result) => {
+                if req == self.change_diff_req && self.change_sel.as_ref() == Some(&(path, staged))
+                {
                     let fresh = Arc::unwrap_or_clone(result);
                     // Same lines (window focus, nothing changed): the picks stay;
                     // otherwise the indices of the previous diff mean nothing.
@@ -4566,6 +4571,7 @@ impl App {
                     Some((p, st)) => self.load_change_diff(p, st),
                     None => {
                         self.change_diff = None;
+                        self.change_diff_req = self.change_diff_req.wrapping_add(1);
                         self.diff_stale = false;
                         Task::none()
                     }
@@ -4587,12 +4593,15 @@ impl App {
     }
 
     fn load_change_diff(&mut self, path: String, staged: bool) -> Task<Message> {
+        self.change_diff_req = self.change_diff_req.wrapping_add(1);
+        let req = self.change_diff_req;
         let dir = self.path.clone();
         let p = path.clone();
         Task::perform(
             background(move || changes::diff(&dir, &p, staged)),
             move |r| {
                 Message::ChangeDiffLoaded(
+                    req,
                     path.clone(),
                     staged,
                     Arc::new(r.unwrap_or_else(|| {
@@ -5142,6 +5151,7 @@ impl App {
         self.change_count = None;
         self.change_sel = None;
         self.change_diff = None;
+        self.change_diff_req = self.change_diff_req.wrapping_add(1);
         self.diff_stale = false;
         self.changes_error = None;
         self.commit_subject.clear();

@@ -580,3 +580,49 @@ fn escape_on_dirty_rules_asks_and_leaving_opens_nothing() {
     assert!(app.rules_editor.is_none());
     assert_eq!(screens(&app), GRAPH);
 }
+
+#[test]
+fn stale_change_diff_loaded_cannot_overwrite_fresher_diff() {
+    let mut app = app("stale-diff");
+    drive(&mut app, [Message::ChangeSelect("new.md".into(), false)]);
+    let stale_req = app.change_diff_req;
+    drive(&mut app, [Message::ChangeSelect("new.md".into(), false)]);
+    let fresh_req = app.change_diff_req;
+    assert_ne!(stale_req, fresh_req);
+
+    let fresh = FileDiff {
+        oid: git2::Oid::ZERO_SHA1,
+        path: "new.md".into(),
+        binary: false,
+        lines: vec![crate::repo::DiffLine {
+            kind: crate::repo::LineKind::Added,
+            old_no: None,
+            new_no: Some(1),
+            text: "hello".into(),
+        }],
+        truncated: false,
+    };
+    let stale = FileDiff {
+        oid: git2::Oid::ZERO_SHA1,
+        path: "new.md".into(),
+        binary: false,
+        lines: Vec::new(),
+        truncated: false,
+    };
+
+    drive(
+        &mut app,
+        [
+            Message::ChangeDiffLoaded(fresh_req, "new.md".into(), false, Arc::new(Ok(fresh))),
+            Message::ChangeDiffLoaded(stale_req, "new.md".into(), false, Arc::new(Ok(stale))),
+        ],
+    );
+
+    let shown = app
+        .change_diff
+        .as_ref()
+        .and_then(|r| r.as_ref().ok())
+        .expect("fresh diff kept");
+    assert_eq!(shown.lines.len(), 1);
+    assert_eq!(shown.lines[0].text, "hello");
+}
