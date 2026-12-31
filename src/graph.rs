@@ -47,6 +47,9 @@ pub struct Graph {
     pub rows: Vec<Row>,
     /// Highest lane index used + 1.
     pub width: usize,
+    /// Lane free of any commit or line above HEAD, for the "Uncommitted
+    /// changes" row: 0, or 1 when commits ahead of HEAD hold lane 0.
+    pub wip_lane: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -56,15 +59,42 @@ struct Expect {
     from: usize,
 }
 
+/// The commits that continue HEAD's line: from the most recent tip whose
+/// first parents lead to HEAD, down to HEAD (left out).
+fn ahead_of_head(parents: &[Vec<usize>], head: usize) -> HashSet<usize> {
+    let first_parent = |c: usize| parents[c].first().copied();
+    let mut leads = vec![false; head];
+    for c in (0..head).rev() {
+        leads[c] = first_parent(c).is_some_and(|p| p == head || (p < head && leads[p]));
+    }
+    let tip = leads.iter().position(|&l| l);
+    std::iter::successors(tip, |&c| first_parent(c))
+        .take_while(|&c| c != head)
+        .collect()
+}
+
 /// Computes the graph. `head_chain` is the set of commits on HEAD's
-/// first-parent chain (may be empty).
+/// first-parent chain (may be empty). It holds lane 0, and so do the commits
+/// that continue it above HEAD, in their own colour: nothing diverges there.
 pub fn layout(parents: &[Vec<usize>], head_chain: &HashSet<usize>) -> Graph {
     let mut lanes: Vec<Option<Expect>> = Vec::new();
     let mut rows = Vec::with_capacity(parents.len());
     let mut width = 0;
     let mut next_color = 0usize;
     let reserve_zero = !head_chain.is_empty();
-    let mut head_started = false;
+    let mut line_started = false;
+    // Parents come after their children: HEAD is the first of its chain.
+    let head = head_chain.iter().min().copied();
+    let ahead = head.map_or_else(HashSet::new, |h| ahead_of_head(parents, h));
+    let wip_lane = usize::from(!ahead.is_empty());
+    // First lane of the other branches.
+    let first_lane = |idx: usize| {
+        if head.is_some_and(|h| idx < h) {
+            1 + wip_lane
+        } else {
+            usize::from(reserve_zero)
+        }
+    };
 
     let mut new_color = || {
         let c = 1 + next_color % (COLORS - 1);
@@ -87,6 +117,7 @@ pub fn layout(parents: &[Vec<usize>], head_chain: &HashSet<usize>) -> Graph {
 
     for (idx, ps) in parents.iter().enumerate() {
         let on_head = head_chain.contains(&idx);
+        let on_line = on_head || ahead.contains(&idx);
         let expecting: Vec<usize> = lanes
             .iter()
             .enumerate()
@@ -102,15 +133,15 @@ pub fn layout(parents: &[Vec<usize>], head_chain: &HashSet<usize>) -> Graph {
             lanes.push(None);
         }
         let lane0_free = lanes[0].is_none();
-        if on_head {
-            head_started = true;
+        if on_line {
+            line_started = true;
         }
-        let node_lane = if on_head && (expecting.contains(&0) || lane0_free) {
+        let node_lane = if on_line && (expecting.contains(&0) || lane0_free) {
             0
         } else if let Some(&first) = expecting.first() {
             first
         } else {
-            free_lane(&mut lanes, usize::from(reserve_zero))
+            free_lane(&mut lanes, first_lane(idx))
         };
         let node_color = match lanes[node_lane] {
             _ if on_head => 0,
@@ -156,25 +187,27 @@ pub fn layout(parents: &[Vec<usize>], head_chain: &HashSet<usize>) -> Graph {
 
         for (k, &p) in ps.iter().enumerate() {
             let parent_on_head = head_chain.contains(&p);
+            let parent_on_line = parent_on_head || ahead.contains(&p);
             let existing = lanes.iter().position(|e| e.is_some_and(|e| e.target == p));
             let lane0_free = lanes.first().is_some_and(Option::is_none);
             let seg = match existing {
-                // HEAD's chain stays on lane 0 whenever lane 0 is free.
-                _ if head_started
-                    && parent_on_head
+                // HEAD's line stays on lane 0 whenever lane 0 is free.
+                _ if line_started
+                    && parent_on_line
                     && lane0_free
-                    && (existing.is_none() || on_head) =>
+                    && (existing.is_none() || on_line) =>
                 {
+                    let line_color = if on_line { node_color } else { 0 };
                     lanes[0] = Some(Expect {
                         target: p,
-                        color: 0,
+                        color: line_color,
                         from: idx,
                     });
                     // Joining main from a branch: coloured like the branch.
                     let color = if node_lane != 0 && k == 0 {
                         node_color
                     } else {
-                        0
+                        line_color
                     };
                     Segment {
                         lane: 0,
@@ -196,7 +229,7 @@ pub fn layout(parents: &[Vec<usize>], head_chain: &HashSet<usize>) -> Graph {
                         to: p,
                     }
                 }
-                None if k == 0 && !(reserve_zero && node_lane == 0 && !on_head) => {
+                None if k == 0 && !(reserve_zero && node_lane == 0 && !on_line) => {
                     lanes[node_lane] = Some(Expect {
                         target: p,
                         color: node_color,
@@ -210,7 +243,7 @@ pub fn layout(parents: &[Vec<usize>], head_chain: &HashSet<usize>) -> Graph {
                     }
                 }
                 None => {
-                    let lane = free_lane(&mut lanes, usize::from(reserve_zero));
+                    let lane = free_lane(&mut lanes, first_lane(idx));
                     let color = if parent_on_head { 0 } else { new_color() };
                     lanes[lane] = Some(Expect {
                         target: p,
@@ -244,7 +277,11 @@ pub fn layout(parents: &[Vec<usize>], head_chain: &HashSet<usize>) -> Graph {
         width = width.max(used + 1);
         rows.push(row);
     }
-    Graph { rows, width }
+    Graph {
+        rows,
+        width: width.max(wip_lane + 1),
+        wip_lane,
+    }
 }
 
 /// Layout of the commits of `keep` only (sorted indices). Parents left out
@@ -284,6 +321,7 @@ pub fn subgraph(parents: &[Vec<usize>], keep: &[usize], head_chain: &HashSet<usi
     Graph {
         rows,
         width: g.width,
+        wip_lane: g.wip_lane,
     }
 }
 
@@ -516,43 +554,128 @@ mod tests {
         assert_eq!(g.width, 2);
     }
 
-    /// Lane 0 is free above HEAD (no node, segment nor curve there): the
+    /// `wip_lane` is free above HEAD (no node, segment nor curve there): the
     /// dashed line of the "Uncommitted changes" row (T-015) crosses nothing.
-    fn assert_lane_zero_free_above(g: &Graph, head: usize, shown: &[usize]) {
+    fn assert_wip_lane_free_above(g: &Graph, head: usize, shown: &[usize]) {
         assert_eq!(g.rows[head].lane, 0);
+        assert_eq!(g.rows[head].color, 0);
+        assert!(g.width > g.wip_lane);
         for &i in shown.iter().filter(|&&i| i < head) {
             let r = &g.rows[i];
-            assert_ne!(r.lane, 0, "node of row {i} on lane 0");
+            assert_ne!(r.lane, g.wip_lane, "node of row {i}");
             let mut segs = r.passing.iter().chain(&r.converging).chain(&r.outgoing);
-            assert!(segs.all(|s| s.lane != 0), "segment on lane 0 in row {i}");
+            assert!(segs.all(|s| s.lane != g.wip_lane), "segment in row {i}");
         }
+        // HEAD's row: the line comes in from its top.
+        let r = &g.rows[head];
+        let mut from_top = r.passing.iter().chain(&r.converging).chain(&r.top);
+        assert!(
+            from_top.all(|s| s.lane != g.wip_lane),
+            "segment in HEAD's row"
+        );
     }
 
     #[test]
-    fn lane_zero_is_free_above_head() {
+    fn commits_ahead_of_head_stay_on_its_line() {
+        // 0 -> 1 -> 2 (HEAD) -> 3: nothing diverges.
+        let parents = vec![vec![1], vec![2], vec![3], vec![]];
+        let head = first_parent_chain(&parents, Some(2));
+        let g = layout(&parents, &head);
+        check_consistency(&parents, &g);
+        assert_wip_lane_free_above(&g, 2, &[0, 1, 2, 3]);
+        assert_eq!(g.wip_lane, 1);
+        assert!(g.rows.iter().all(|r| r.lane == 0));
+        // Their own colour, down to HEAD.
+        assert_ne!(g.rows[0].color, 0);
+        assert_eq!(g.rows[1].color, g.rows[0].color);
+        assert_eq!(g.rows[2].top.map(|s| s.color), Some(g.rows[0].color));
+        assert_eq!(g.rows[3].top.map(|s| s.color), Some(0));
+
+        // Once committed on HEAD: 0 (HEAD) and 1 -> 2 both start from 3.
+        let parents = vec![vec![3], vec![2], vec![3], vec![]];
+        let head = first_parent_chain(&parents, Some(0));
+        let g = layout(&parents, &head);
+        check_consistency(&parents, &g);
+        assert_eq!(g.wip_lane, 0);
+        let lanes: Vec<usize> = g.rows.iter().map(|r| r.lane).collect();
+        assert_eq!(lanes, [0, 1, 1, 0]);
+    }
+
+    #[test]
+    fn only_the_latest_branch_ahead_is_aligned() {
+        // 0 -> 2 and 1 -> 2: two branches start from HEAD (2).
+        let parents = vec![vec![2], vec![2], vec![]];
+        let head = first_parent_chain(&parents, Some(2));
+        let g = layout(&parents, &head);
+        check_consistency(&parents, &g);
+        assert_wip_lane_free_above(&g, 2, &[0, 1, 2]);
+        assert_eq!(g.rows[0].lane, 0);
+        assert_eq!(g.rows[1].lane, 2);
+        assert_ne!(g.rows[0].color, g.rows[1].color);
+    }
+
+    #[test]
+    fn a_branch_that_merged_head_is_not_aligned() {
+        // 0 merges HEAD (2) into 1: HEAD is not on its own line.
+        let parents = vec![vec![1, 2], vec![3], vec![3], vec![]];
+        let head = first_parent_chain(&parents, Some(2));
+        let g = layout(&parents, &head);
+        check_consistency(&parents, &g);
+        assert_eq!(g.wip_lane, 0);
+        assert_wip_lane_free_above(&g, 2, &[0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn wip_lane_is_free_above_head() {
         // 0: feature tip -> 2 ; 1: other tip, merge of 2 and 3 ; 2: HEAD ;
         // 3: branch from 4 merged by 1 ; 4: root.
         let parents = vec![vec![2], vec![2, 3], vec![4], vec![4], vec![]];
         let head = first_parent_chain(&parents, Some(2));
         let g = layout(&parents, &head);
         check_consistency(&parents, &g);
-        assert_lane_zero_free_above(&g, 2, &[0, 1, 2, 3, 4]);
+        assert_wip_lane_free_above(&g, 2, &[0, 1, 2, 3, 4]);
 
-        // Detached HEAD under main: 0 (main) -> 1 -> 2 (HEAD) -> 3.
-        let parents = vec![vec![1], vec![2], vec![3], vec![]];
-        let head = first_parent_chain(&parents, Some(2));
-        let g = layout(&parents, &head);
-        check_consistency(&parents, &g);
-        assert_lane_zero_free_above(&g, 2, &[0, 1, 2, 3]);
-
-        // "Current branch only": the subgraph keeps it free too.
+        // "Current branch only", with what a pull would bring (1).
         let parents = vec![vec![3], vec![2], vec![3], vec![]];
         let head = first_parent_chain(&parents, Some(2));
         let mut keep: Vec<usize> = ancestors(&parents, 2).into_iter().collect();
         keep.push(1);
         keep.sort_unstable();
         let sub = subgraph(&parents, &keep, &head);
-        assert_lane_zero_free_above(&sub, 2, &keep);
+        assert_wip_lane_free_above(&sub, 2, &keep);
+        assert_eq!((sub.rows[1].lane, sub.wip_lane), (0, 1));
+    }
+
+    #[test]
+    fn any_history_keeps_its_edges_and_the_wip_lane() {
+        let mut seed = 1u64;
+        let mut next = |n: usize| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % n
+        };
+        for _ in 0..2000 {
+            let n = 3 + next(14);
+            let parents: Vec<Vec<usize>> = (0..n)
+                .map(|i| {
+                    let mut ps = Vec::new();
+                    for _ in 0..[1, 1, 1, 2, 2, 3][next(6)] {
+                        if i + 1 < n {
+                            let p = i + 1 + next((n - i - 1).min(5));
+                            if !ps.contains(&p) {
+                                ps.push(p);
+                            }
+                        }
+                    }
+                    ps
+                })
+                .collect();
+            let at = next(n);
+            let g = layout(&parents, &first_parent_chain(&parents, Some(at)));
+            check_consistency(&parents, &g);
+            assert_wip_lane_free_above(&g, at, &(0..n).collect::<Vec<_>>());
+        }
     }
 
     #[test]

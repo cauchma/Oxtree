@@ -48,7 +48,7 @@ Au lancement, une tâche de fond ouvre le dépôt (`Repository::discover`), lit 
 - **Décision** : un `scrollable` contenant un espaceur haut, uniquement les lignes visibles (± 12 lignes de marge) et un espaceur bas ; la position est suivie par `on_scroll`. Le graphe est dessiné dans un `canvas` unique superposé à la fenêtre visible.
 - **Conséquences** : le coût par frame est proportionnel à la hauteur de la fenêtre, jamais à la taille de l'historique (~0,7 s de chargement pour 50 000 commits en release).
 
-### ADR-003 — Lane 0 réservée à la chaîne principale de `HEAD`
+### ADR-003 — Lane 0 réservée à la ligne de `HEAD`
 - **Contexte** : garder la branche courante immédiatement repérable visuellement.
-- **Décision** : la chaîne des premiers parents de `HEAD` occupe toujours la lane 0 (gauche, couleur primaire du thème). Les autres branches prennent la première lane libre à partir de 1 et recyclent les lanes libérées.
+- **Décision** : la chaîne des premiers parents de `HEAD` occupe toujours la lane 0 (gauche, couleur primaire du thème). Les commits qui la prolongent au-dessus de `HEAD` (branche la plus récente en avance, upstream à puller) y restent aussi, dans leur propre couleur : rien ne diverge. Les autres branches prennent la première lane libre à partir de 1 (de 2 au-dessus de `HEAD` dans ce cas : la lane 1 y est gardée pour les modifications non commitées) et recyclent les lanes libérées.
 - **Conséquences** : graphe compact, stable et lisible ; les courbes de fork et de fusion sont tracées depuis la ligne de l'enfant.

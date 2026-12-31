@@ -646,6 +646,7 @@ pub fn list<'a>(app: &'a App, loaded: &'a Loaded, cols: &Columns) -> Element<'a,
         head_y: head
             .and_then(|h| app.position_of(h))
             .map(|p| rel(p) + theme::ROW_H / 2.0),
+        lane: app.graph(loaded).wip_lane,
         color,
         selected: app.wip_selected,
         opacity,
