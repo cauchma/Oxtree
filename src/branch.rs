@@ -679,9 +679,13 @@ mod tests {
             .expect("config")
             .open_level(ConfigLevel::Local)
             .expect("local config");
-        assert!(cfg.get_string("branch.feat.github-pr-owner-number").is_err());
+        assert!(
+            cfg.get_string("branch.feat.github-pr-owner-number")
+                .is_err()
+        );
         assert_eq!(
-            cfg.get_string("branch.feat-v2.remote").expect("sibling kept"),
+            cfg.get_string("branch.feat-v2.remote")
+                .expect("sibling kept"),
             "origin"
         );
     }
