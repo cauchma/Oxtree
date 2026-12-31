@@ -8,6 +8,7 @@
 use std::path::Path;
 use std::process::Command;
 
+use crate::changes::git_cmd;
 use crate::i18n;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,8 +54,8 @@ impl RemoteOp {
 /// Runs the operation in `workdir`. `Ok` carries git's own summary, `Err` its
 /// error message.
 pub fn run(workdir: &Path, op: RemoteOp) -> Result<String, String> {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(workdir).args(op.args());
+    let mut cmd = git_cmd::command(workdir);
+    cmd.args(op.args());
     exec(cmd, "git", op.label())
 }
 
@@ -76,10 +77,8 @@ pub fn delete_remote_branch(
     {
         return Err(i18n::tr("invalid branch name", "nom de branche invalide").to_string());
     }
-    let mut cmd = Command::new("git");
-    cmd.arg("-C")
-        .arg(workdir)
-        .args(["push", remote])
+    let mut cmd = git_cmd::command(workdir);
+    cmd.args(["push", remote])
         .arg(format!("--force-with-lease=refs/heads/{branch}:{expected}"))
         .arg("--delete")
         .arg(format!("refs/heads/{branch}"));
@@ -97,6 +96,8 @@ pub fn create_pr(workdir: &Path, title: &str, body: &str, base: &str) -> Result<
         ])
         // Never ask questions on a terminal that does not exist.
         .env("GH_PROMPT_DISABLED", "1");
+    // `gh` asks git for the repository and the branch.
+    git_cmd::clean_env(&mut cmd);
     exec(cmd, "gh", "Pull request")
 }
 

@@ -27,8 +27,20 @@ pub(crate) fn command(workdir: &Path) -> Command {
         // Read before LC_ALL by gettext on some systems.
         .env_remove("LANGUAGE")
         .env_remove("GPG_TTY");
-    // A repository chosen by `-C`, not by a variable inherited from a hook
-    // or a terminal Oxtree was started from.
+    clean_env(&mut cmd);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW: no console flashing up.
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd
+}
+
+/// The repository is the one of `-C` (or of the current directory), not of
+/// a variable inherited from a hook or a terminal Oxtree was started from:
+/// `GIT_DIR` wins over both. For every process that is, or starts, `git`.
+pub(crate) fn clean_env(cmd: &mut Command) {
     for var in [
         "GIT_DIR",
         "GIT_WORK_TREE",
@@ -38,13 +50,6 @@ pub(crate) fn command(workdir: &Path) -> Command {
     ] {
         cmd.env_remove(var);
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // CREATE_NO_WINDOW: no console flashing up.
-        cmd.creation_flags(0x0800_0000);
-    }
-    cmd
 }
 
 /// Why `git` did not do it.
@@ -190,7 +195,10 @@ pub(crate) fn hook(repo: &git2::Repository, name: &str, script: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::branch::{self, SwitchTarget};
+    use crate::remote::{self, RemoteOp};
     use crate::repo::testutil::TempRepo;
+    use std::path::PathBuf;
 
     fn setup(name: &str) -> TempRepo {
         let mut t = TempRepo::new(name);
@@ -230,5 +238,56 @@ mod tests {
         );
         assert_eq!(result, Err(Failure::TimedOut("commit".into())));
         assert!(started.elapsed() < Duration::from_secs(4));
+    }
+
+    const CHILD_REPO: &str = "OXTREE_TEST_SHOWN_REPO";
+
+    /// Started with `GIT_DIR` naming another repository, Oxtree still acts
+    /// on the one it shows. The variable is set on a process of its own
+    /// (this test binary, running `inherited_git_dir_child` only).
+    #[test]
+    fn an_inherited_git_dir_is_ignored() {
+        let shown = setup("env-shown");
+        let other = setup("env-other");
+        let remote = TempRepo::new("env-remote");
+        for t in [&shown, &other] {
+            t.repo
+                .remote("origin", &remote.dir.to_string_lossy())
+                .expect("remote");
+        }
+        let out = Command::new(std::env::current_exe().expect("exe"))
+            .args([
+                "--exact",
+                "changes::git_cmd::tests::inherited_git_dir_child",
+                "--nocapture",
+            ])
+            .env(CHILD_REPO, &shown.dir)
+            .env("GIT_DIR", other.repo.path())
+            .output()
+            .expect("child");
+        assert!(out.status.success(), "{out:?}");
+        for name in ["switched", "from-console"] {
+            let name = format!("refs/heads/{name}");
+            assert!(shown.repo.find_reference(&name).is_ok(), "{name} missing");
+            assert!(other.repo.find_reference(&name).is_err(), "{name} in other");
+        }
+        assert!(remote.repo.find_reference("refs/heads/switched").is_ok());
+    }
+
+    /// Does nothing unless started by `an_inherited_git_dir_is_ignored`.
+    #[test]
+    fn inherited_git_dir_child() {
+        let Some(dir) = std::env::var_os(CHILD_REPO).map(PathBuf::from) else {
+            return;
+        };
+        let target = SwitchTarget::New {
+            local: "switched".into(),
+            start: None,
+        };
+        branch::switch(&dir, &target).expect("switch");
+        remote::run(&dir, RemoteOp::PushNew).expect("push");
+        let args = ["branch", "from-console"].map(String::from);
+        let out = crate::console::run(&dir, &args);
+        assert!(out.ok, "{out:?}");
     }
 }

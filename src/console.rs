@@ -14,7 +14,7 @@ use std::sync::Arc;
 use git2::BranchType;
 use iced::widget::text_editor;
 
-use crate::changes::{self, ChangeKind};
+use crate::changes::{self, ChangeKind, git_cmd};
 use crate::i18n;
 use crate::repo;
 
@@ -772,6 +772,8 @@ pub fn run(workdir: &Path, args: &[String]) -> Output {
         .env("PAGER", "cat")
         .env("GIT_EDITOR", "true")
         .env("GIT_SEQUENCE_EDITOR", "true");
+    // Not `git_cmd::command`: git answers in the user's language here.
+    git_cmd::clean_env(&mut cmd);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
