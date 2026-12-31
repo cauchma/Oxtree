@@ -12,7 +12,7 @@ use std::path::Path;
 use git2::{Oid, Repository};
 
 use crate::branch;
-use crate::changes::git_cmd;
+use crate::changes::git_cmd::{self, Failure};
 use crate::i18n;
 use crate::repo::{self, CommitDetail, FileDiff, RepoError};
 
@@ -172,22 +172,33 @@ fn conflicts(workdir: &Path) -> Vec<String> {
 /// error: the files are listed, and git keeps the stash (even on pop).
 /// Local changes in the way: git refuses and writes nothing.
 pub fn apply(workdir: &Path, oid: Oid, pop: bool) -> Result<Applied, String> {
+    apply_with(workdir, oid, pop, |args| git_cmd::run(workdir, args, None))
+}
+
+/// `apply`, git run by `git`.
+fn apply_with(
+    workdir: &Path,
+    oid: Oid,
+    pop: bool,
+    git: impl Fn(&[&str]) -> Result<String, Failure>,
+) -> Result<Applied, String> {
     let name = locate(workdir, oid)?;
     let verb = if pop { "pop" } else { "apply" };
     // `--index` first: what was staged comes back staged. git refuses it
     // before writing anything when the index cannot take it back; then a
-    // plain apply, said in the notice.
+    // plain apply, said in the notice. Not after a timeout: git was stopped
+    // midway, maybe leaving its lock or half the files.
     let mut index_lost = false;
-    let mut result = run(workdir, &["stash", verb, "--index", &name]);
-    if let Err(out) = &result
+    let mut result = git(&["stash", verb, "--index", &name]);
+    if let Err(Failure::Refused(out)) = &result
         && conflicts(workdir).is_empty()
         && !out.contains("would be overwritten")
         && !out.contains("already exists")
     {
         index_lost = true;
-        result = run(workdir, &["stash", verb, &name]);
+        result = git(&["stash", verb, &name]);
     }
-    applied(workdir, result, index_lost)
+    applied(workdir, result.map_err(|e| e.to_string()), index_lost)
 }
 
 /// What a command that applies a stash left: done, conflicts, or refused.
@@ -503,6 +514,30 @@ mod tests {
         assert_eq!(count(&mut t), 1);
         let mut repo = Repository::open(&dir).expect("open");
         assert_eq!(index_of(&mut repo, oid).expect("index"), Some(0));
+    }
+
+    #[test]
+    fn a_stash_that_timed_out_is_not_applied_again() {
+        let t = setup("stash-timeout");
+        let dir = t.dir.clone();
+        fs::write(dir.join("a.txt"), "changed\n").expect("write");
+        let oid = push(&dir, &PushOpts::default())
+            .expect("push")
+            .expect("stash");
+        let calls = std::cell::Cell::new(0);
+        let answer = |failure: Failure| {
+            calls.set(0);
+            apply_with(&dir, oid, false, |_| {
+                calls.set(calls.get() + 1);
+                Err(failure.clone())
+            })
+        };
+        let error = answer(Failure::TimedOut("stash".into())).expect_err("stopped");
+        assert!(error.starts_with("git stash "), "{error}");
+        assert_eq!(calls.get(), 1);
+        // Refused with --index: tried once more without it.
+        assert!(answer(Failure::Refused("index".into())).is_err());
+        assert_eq!(calls.get(), 2);
     }
 
     #[test]
