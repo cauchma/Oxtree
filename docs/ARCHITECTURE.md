@@ -26,6 +26,7 @@ Au lancement, une tâche de fond ouvre le dépôt (`Repository::discover`), lit 
 | `src/i18n.rs` | Langue de l'interface (anglais par défaut, français en direct) | Aucune |
 | `src/console.rs` | Console Git : complétion (`git2`), découpage de la ligne, exécution de `git` sans terminal (ni pager, ni éditeur, ni invite de mot de passe), détection des commandes qui écrivent | Écriture et réseau sur action explicite (Entrée) |
 | `src/remote.rs` | `fetch --all --prune`, `pull --ff-only`, `push`, pull requests via `git` et `gh` | Réseau sur clic (avec les commandes tapées dans `console.rs`) |
+| `src/cancel.rs` | Exécution d'un processus annulable (réseau, console) : arrêt de `git` et des processus qu'il a lancés, durée affichée | Aucun par lui-même |
 | `src/settings.rs` | Persistance des préférences utilisateur hors du dépôt (`settings.ini`) | Config utilisateur uniquement |
 | `src/picker.rs` | Sélecteur de dossier natif (COM `IFileOpenDialog` sous Windows, `zenity`/`kdialog` sous Linux) | Aucune |
 | `src/theme.rs` | 19 palettes de thèmes (4 familles), polices embarquées, échelle visuelle et styles iced | Aucune |
@@ -33,7 +34,7 @@ Au lancement, une tâche de fond ouvre le dépôt (`Repository::discover`), lit 
 | `src/format.rs` | Dates relatives, initiales, troncature de chemins et recherche insensible à la casse | Aucune |
 | `src/logo.rs` | Rendu procédural du logo Oxtree (icône de fenêtre, `.ico` Windows) | Aucune |
 | `src/app.rs`, `src/app/*` | État iced, messages, `update`, composants (dont `worktrees`), raccourcis clavier et orchestration des tâches de fond | Orchestration |
-| `src/ui/*` | Vues pures par écran/panneau (`commit_list`, `detail`, `sidebar`, `search`, `changes`, `conflicts`, `projects`, `worktrees`, `stash`, `pr`, `console`, `settings`, `rules`, `merge_bar`, `branch_popup`, `minimap`, `graph_canvas`, `icons`) | Aucune |
+| `src/ui/*` | Vues pures par écran/panneau (`commit_list`, `detail`, `sidebar`, `search`, `changes`, `conflicts`, `projects`, `worktrees`, `stash`, `pr`, `console`, `settings`, `rules`, `merge_bar`, `branch_popup`, `minimap`, `graph_canvas`, `spinner`, `icons`) | Aucune |
 
 ## Décisions d'architecture (ADR)
 

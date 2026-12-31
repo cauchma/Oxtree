@@ -160,7 +160,7 @@ fn run_within(
 }
 
 /// Reads `pipe` to its end on a thread of its own.
-fn drain(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
+pub(crate) fn drain(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
     std::thread::spawn(move || {
         let mut buf = Vec::new();
         if let Some(mut pipe) = pipe {
@@ -196,6 +196,7 @@ pub(crate) fn hook(repo: &git2::Repository, name: &str, script: &str) {
 mod tests {
     use super::*;
     use crate::branch::{self, SwitchTarget};
+    use crate::cancel::Cancel;
     use crate::remote::{self, RemoteOp};
     use crate::repo::testutil::TempRepo;
     use std::path::PathBuf;
@@ -285,9 +286,9 @@ mod tests {
             start: None,
         };
         branch::switch(&dir, &target).expect("switch");
-        remote::run(&dir, RemoteOp::PushNew).expect("push");
+        remote::run(&dir, RemoteOp::PushNew, &Cancel::default()).expect("push");
         let args = ["branch", "from-console"].map(String::from);
-        let out = crate::console::run(&dir, &args);
+        let out = crate::console::run(&dir, &args, &Cancel::default());
         assert!(out.ok, "{out:?}");
     }
 }

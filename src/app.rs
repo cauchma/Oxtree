@@ -11,6 +11,7 @@ use iced::widget::{Id, operation, scrollable, text_editor};
 use iced::{Element, Point, Size, Subscription, Task, event, mouse, window};
 
 use crate::branch;
+use crate::cancel::Running;
 use crate::changes::{self, ChangeCount, Changes};
 use crate::commit_rules::{self, Level, RuleError, Violation};
 use crate::console::{self, Console};
@@ -33,6 +34,7 @@ mod branches;
 mod component;
 mod editor;
 mod merge_bar;
+mod running;
 mod stash;
 mod switch;
 pub(crate) mod worktrees;
@@ -51,6 +53,7 @@ pub use branches::{BranchConfirm, BranchTarget};
 pub use editor::{EditorMsg, EditorState};
 pub(crate) use merge_bar::{Badge, MergeBar, no_source, short_ref};
 pub use merge_bar::{MergeBarMsg, Outcome, RefChoice};
+pub use running::RunMsg;
 pub use stash::{STASH_BRANCH_ID, STASH_MESSAGE_ID, StashAsk, StashForm, StashMsg, StashView};
 pub(crate) use stash::{push_opts, stash_ref};
 pub use switch::{SwitchAsk, SwitchPlan};
@@ -457,6 +460,10 @@ pub struct App {
     pub merge_error: Option<String>,
     /// Fetch / pull / push running.
     pub remote_busy: Option<RemoteOp>,
+    /// The same operation: its clock, and the way to cancel it.
+    pub remote_run: Option<Running>,
+    /// The timer of the clocks shown (`RunMsg::Tick`) is running.
+    run_ticking: bool,
     /// Result of the last remote operation (shown under the top bar).
     pub remote_notice: Option<(bool, String)>,
     /// Sidebar: only local branches that also exist on the remote.
@@ -636,6 +643,9 @@ pub struct App {
 #[derive(Debug, Clone)]
 pub enum NoticeAction {
     Url(String),
+    /// Stopped by the user: run it again, or see what it did (the page of
+    /// the pull requests, if known).
+    Cancelled(RemoteOp, Option<String>),
     CreatePr,
     /// A local branch was deleted: put it back (same tip, same upstream).
     Restore {
@@ -738,7 +748,9 @@ pub enum Message {
     MergeDone(Result<(), MergeError>),
     DismissError,
     RemoteRun(RemoteOp),
-    RemoteDone(RemoteOp, Result<String, String>),
+    RemoteDone(RemoteOp, Result<String, remote::Failure>),
+    /// Clock and "Cancel" of what runs.
+    Run(RunMsg),
     DismissRemote,
     ToggleOnlyOrigin,
     ToggleOnlyCurrent,
@@ -890,7 +902,7 @@ pub enum Message {
     /// (working tree it was asked from, branch, short hash, result).
     BranchDeleted(PathBuf, String, String, Result<branch::Deleted, String>),
     /// (remote, branch, git's output or error).
-    RemoteBranchDeleted(String, String, Result<String, String>),
+    RemoteBranchDeleted(String, String, Result<String, remote::Failure>),
     /// "Restore" of the notice that follows a local deletion.
     RestoreBranch,
     BranchRestored(PathBuf, String, Result<(), String>),
@@ -1360,6 +1372,8 @@ impl App {
             confirm: None,
             merge_error: None,
             remote_busy: None,
+            remote_run: None,
+            run_ticking: false,
             remote_notice: None,
             only_origin: saved.only_origin,
             // Saved between sessions (see `settings`).
@@ -2796,37 +2810,43 @@ impl App {
                     }
                     _ => op,
                 };
-                self.remote_busy = Some(op);
-                self.hold_notice(match (op, i18n::is_fr()) {
+                let label = match (op, i18n::is_fr()) {
                     (RemoteOp::PullRequest, true) => "Création de la pull request…".into(),
                     (RemoteOp::PullRequest, false) => "Creating the pull request…".into(),
                     (_, true) => format!("{} en cours…", op.label()),
                     (_, false) => format!("{} in progress…", op.label()),
-                });
+                };
+                let (cancel, tick) = self.start_remote(op, label);
                 let path = self.path.clone();
                 let pr = (
                     self.pr_title.trim().to_string(),
                     self.pr_body.text().trim().to_string(),
                     self.pr_base.trim().to_string(),
                 );
-                Task::perform(
+                let work = Task::perform(
                     background(move || match op {
-                        RemoteOp::PullRequest => remote::create_pr(&path, &pr.0, &pr.1, &pr.2),
-                        _ => remote::run(&path, op),
+                        RemoteOp::PullRequest => {
+                            remote::create_pr(&path, &pr.0, &pr.1, &pr.2, &cancel)
+                        }
+                        _ => remote::run(&path, op, &cancel),
                     }),
                     move |r| {
                         Message::RemoteDone(
                             op,
                             r.unwrap_or_else(|| {
-                                Err(i18n::tr("operation interrupted", "opération interrompue")
-                                    .to_string())
+                                Err(remote::Failure::Failed(
+                                    i18n::tr("operation interrupted", "opération interrompue")
+                                        .to_string(),
+                                ))
                             }),
                         )
                     },
-                )
+                );
+                Task::batch([work, tick])
             }
+            Message::Run(msg) => self.run_update(msg),
             Message::RemoteDone(op, result) => {
-                self.remote_busy = None;
+                self.end_remote();
                 match result {
                     Ok(text) => {
                         let headline = match op {
@@ -2851,7 +2871,8 @@ impl App {
                         self.remote_notice = Some((true, format!("{headline}\n{text}")));
                         Task::batch([self.reload(), self.arm_notice()])
                     }
-                    Err(e) => {
+                    Err(remote::Failure::Cancelled { moved }) => self.remote_cancelled(op, moved),
+                    Err(remote::Failure::Failed(e)) => {
                         let headline = remote::explain(&e).map_or_else(
                             || format!("{} {}", op.label(), i18n::tr("failed", "a échoué")),
                             str::to_string,
@@ -4870,14 +4891,28 @@ impl App {
             console::Submit::Run(args) => {
                 let Some(workdir) = self.loaded().map(|l| l.data.workdir.clone()) else {
                     self.console.running = None;
+                    self.console.run = None;
                     return Task::none();
                 };
                 let writes = console::writes(&args);
                 let asked = workdir.clone();
+                let cancel = self
+                    .console
+                    .run
+                    .as_ref()
+                    .map(Running::handle)
+                    .unwrap_or_default();
+                // The view is built again when the running line is due.
+                let due = Task::perform(
+                    background(|| std::thread::sleep(console::RUN_SHOW_AFTER)),
+                    |_| Message::Noop,
+                );
                 Task::batch([
                     self.console_focus(),
+                    self.tick(),
+                    due,
                     Task::perform(
-                        background(move || console::run(&workdir, &args)),
+                        background(move || console::run(&workdir, &args, &cancel)),
                         move |out| {
                             Message::ConsoleDone(
                                 asked.clone(),
@@ -4886,6 +4921,7 @@ impl App {
                                     ok: false,
                                     stdout: String::new(),
                                     stderr: "interrupted".into(),
+                                    cancelled: false,
                                 })),
                             )
                         },

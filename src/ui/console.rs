@@ -15,7 +15,8 @@ use iced::{Alignment, Color, Element, Fill, Length, Padding};
 
 use super::icons::{Icon, icon};
 use super::{flat_icon_button, hline, panel_divider, tip, tip_above};
-use crate::app::{App, CONSOLE_ID, CONSOLE_OUT_ID, Loaded, Message};
+use crate::app::{App, CONSOLE_ID, CONSOLE_OUT_ID, Loaded, Message, RunMsg};
+use crate::cancel::Running;
 use crate::changes::ChangeKind;
 use crate::console::{self, Kind, LineKind};
 use crate::i18n;
@@ -77,15 +78,6 @@ fn header<'a>(app: &'a App) -> Element<'a, Message> {
     .font(theme::SANS_SEMIBOLD)
     .color(theme::p().text_muted)
     .wrapping(Wrapping::None);
-    let status: Element<'a, Message> = match &c.running {
-        Some(cmd) => text(format!("{} {cmd}", i18n::tr("running:", "en cours :")))
-            .size(12)
-            .font(theme::MONO)
-            .color(theme::p().tag)
-            .wrapping(Wrapping::None)
-            .into(),
-        None => Space::new().into(),
-    };
     let square = |content: Element<'a, Message>, msg: Message, active: bool| {
         button(container(content).center(Fill))
             .width(theme::CONTROL_S)
@@ -121,7 +113,7 @@ fn header<'a>(app: &'a App) -> Element<'a, Message> {
             .font(theme::SANS_SEMIBOLD)
             .wrapping(Wrapping::None),
         only,
-        container(status).width(Fill).clip(true),
+        Space::new().width(Fill),
         clear,
         full,
         close,
@@ -176,6 +168,9 @@ fn output_area<'a>(app: &'a App, loaded: &'a Loaded) -> Element<'a, Message> {
 
 fn popup<'a>(app: &'a App, loaded: &'a Loaded) -> Option<Element<'a, Message>> {
     let c = &app.console;
+    if c.run_shown().is_some() {
+        return None;
+    }
     let p = c.popup.as_ref().filter(|p| p.items.len() > 1)?;
     let rows = popup_rows(app).min(p.items.len());
     let first = (p.sel + 1)
@@ -273,8 +268,38 @@ fn popup<'a>(app: &'a App, loaded: &'a Loaded) -> Option<Element<'a, Message>> {
     )
 }
 
+/// In place of the prompt while a command lasts (another would be refused):
+/// "Cancel" where the user has just typed. As high as the prompt.
+fn running_line<'a>(run: &Running) -> Element<'a, Message> {
+    let state = if run.stuck() {
+        i18n::tr("git does not stop", "git ne s'arrête pas")
+    } else if run.stopping() {
+        i18n::tr("cancelling…", "annulation…")
+    } else {
+        i18n::tr("running", "en cours")
+    };
+    let line = row![
+        super::cancel_button(run, RunMsg::CancelConsole),
+        super::spinner::spinner(12.0, theme::p().tag),
+        text(format!("{state} · {}", run.clock()))
+            .size(12)
+            .font(theme::MONO)
+            .color(theme::p().tag)
+            .wrapping(Wrapping::None),
+    ]
+    .spacing(12)
+    .align_y(Alignment::Center);
+    container(line)
+        .padding(Padding::from([6.0, PAD]).bottom(8.0))
+        .width(Fill)
+        .into()
+}
+
 fn prompt<'a>(app: &'a App, loaded: &'a Loaded) -> Element<'a, Message> {
     let c = &app.console;
+    if let Some(run) = c.run_shown() {
+        return running_line(run);
+    }
     let input = text_input(
         i18n::tr("git status, git switch ⇥", "git status, git switch ⇥"),
         &c.input,
@@ -389,6 +414,7 @@ impl Highlighter for OutHighlighter {
                 None => vec![(0..line.len(), p.text)],
             },
             LineKind::Err => vec![(0..line.len(), p.error_text)],
+            LineKind::Warn => vec![(0..line.len(), p.tag)],
             LineKind::Hint => vec![(0..line.len(), p.text_muted)],
             LineKind::Out => vec![(0..line.len(), p.text_2)],
         };
