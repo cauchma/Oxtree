@@ -703,6 +703,9 @@ pub fn commit(workdir: &Path) -> Result<Oid, MergeError> {
     crate::changes::git_cmd::run(workdir, &["commit", "--no-edit", "--cleanup=strip"], None)
         .map_err(|e| match e {
             crate::changes::git_cmd::Failure::Refused(text) => MergeError::Refused(text),
+            timeout @ crate::changes::git_cmd::Failure::TimedOut(_) => {
+                MergeError::Refused(timeout.to_string())
+            }
             launch @ crate::changes::git_cmd::Failure::Launch(_) => {
                 MergeError::Invalid(launch.to_string())
             }

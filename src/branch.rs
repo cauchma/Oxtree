@@ -6,10 +6,10 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use git2::{BranchType, ConfigLevel, ErrorCode, Oid, Repository, RepositoryState, StatusOptions};
 
+use crate::changes::git_cmd;
 use crate::i18n;
 use crate::repo::{self, RepoError};
 use crate::worktree;
@@ -137,6 +137,10 @@ pub fn delete(
 /// `ENOTEMPTY`, causing libgit2's `branch.delete()` to fail when pruning
 /// parent directories of slash-separated branch names.
 #[cfg(windows)]
+#[allow(
+    clippy::permissions_set_readonly_false,
+    reason = "world-writable on Unix only"
+)]
 fn clear_readonly_ref_dirs(repo: &Repository, name: &str) {
     let Some(parent) = Path::new(name).parent() else {
         return;
@@ -387,12 +391,9 @@ pub fn switch(workdir: &Path, target: &SwitchTarget) -> Result<Switched, SwitchE
             .and_then(|h| h.shorthand().ok().map(str::to_string))
     };
     let before = head_name(&repo);
-    let mut cmd = Command::new("git");
-    cmd.arg("-C")
-        .arg(workdir)
-        // Paths listed as they are (not octal-quoted) in refusals.
-        .args(["-c", "core.quotePath=false"])
-        .args(["switch", "--no-guess", "--no-overwrite-ignore"]);
+    // Paths listed as they are (not octal-quoted) in refusals.
+    let mut cmd = git_cmd::command(workdir);
+    cmd.args(["switch", "--no-guess", "--no-overwrite-ignore"]);
     match target {
         SwitchTarget::Local { name } => {
             cmd.args(["--", name]);
@@ -409,13 +410,6 @@ pub fn switch(workdir: &Path, target: &SwitchTarget) -> Result<Switched, SwitchE
                 cmd.arg(oid.to_string());
             }
         }
-    }
-    cmd.env("GIT_TERMINAL_PROMPT", "0").env("LC_ALL", "C");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // CREATE_NO_WINDOW: no console flashing up.
-        cmd.creation_flags(0x0800_0000);
     }
     let out = cmd.output().map_err(|e| {
         SwitchError::Other(format!(
@@ -679,9 +673,13 @@ mod tests {
             .expect("config")
             .open_level(ConfigLevel::Local)
             .expect("local config");
-        assert!(cfg.get_string("branch.feat.github-pr-owner-number").is_err());
+        assert!(
+            cfg.get_string("branch.feat.github-pr-owner-number")
+                .is_err()
+        );
         assert_eq!(
-            cfg.get_string("branch.feat-v2.remote").expect("sibling kept"),
+            cfg.get_string("branch.feat-v2.remote")
+                .expect("sibling kept"),
             "origin"
         );
     }
@@ -751,7 +749,7 @@ mod tests {
         use std::fs;
 
         fn git(dir: &Path, args: &[&str]) -> std::process::Output {
-            Command::new("git")
+            std::process::Command::new("git")
                 .arg("-C")
                 .arg(dir)
                 .args(["-c", "user.name=t", "-c", "user.email=t@t"])

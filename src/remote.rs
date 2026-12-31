@@ -8,6 +8,8 @@
 use std::path::Path;
 use std::process::Command;
 
+use crate::cancel::{self, Cancel, Ended};
+use crate::changes::git_cmd;
 use crate::i18n;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,12 +52,40 @@ impl RemoteOp {
     }
 }
 
-/// Runs the operation in `workdir`. `Ok` carries git's own summary, `Err` its
-/// error message.
-pub fn run(workdir: &Path, op: RemoteOp) -> Result<String, String> {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(workdir).args(op.args());
-    exec(cmd, "git", op.label())
+/// Why an operation did not go through.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failure {
+    /// Stopped by the user; `moved`: the current branch moved meanwhile.
+    Cancelled { moved: bool },
+    /// Git's (or `gh`'s) error message.
+    Failed(String),
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Failure::Cancelled { .. } => f.write_str(i18n::tr("cancelled", "annulé")),
+            Failure::Failed(text) => f.write_str(text),
+        }
+    }
+}
+
+/// Commit of HEAD, read from disk.
+fn head(workdir: &Path) -> Option<git2::Oid> {
+    crate::repo::discover(workdir).ok()?.head().ok()?.target()
+}
+
+/// Runs the operation in `workdir`. `Ok` carries git's own summary.
+pub fn run(workdir: &Path, op: RemoteOp, cancel: &Cancel) -> Result<String, Failure> {
+    let before = head(workdir);
+    let mut cmd = git_cmd::command(workdir);
+    cmd.args(op.args());
+    exec(cmd, "git", op.label(), cancel).map_err(|e| match e {
+        Failure::Cancelled { .. } => Failure::Cancelled {
+            moved: head(workdir) != before,
+        },
+        failed @ Failure::Failed(_) => failed,
+    })
 }
 
 /// Deletes `branch` on `remote` (`git push <remote> --delete`), for
@@ -66,7 +96,8 @@ pub fn delete_remote_branch(
     remote: &str,
     branch: &str,
     expected: &str,
-) -> Result<String, String> {
+    cancel: &Cancel,
+) -> Result<String, Failure> {
     // Never read as an option; the full name cannot match a tag.
     if remote.is_empty()
         || branch.is_empty()
@@ -74,22 +105,28 @@ pub fn delete_remote_branch(
         || expected.is_empty()
         || !expected.chars().all(|c| c.is_ascii_hexdigit())
     {
-        return Err(i18n::tr("invalid branch name", "nom de branche invalide").to_string());
+        return Err(Failure::Failed(
+            i18n::tr("invalid branch name", "nom de branche invalide").to_string(),
+        ));
     }
-    let mut cmd = Command::new("git");
-    cmd.arg("-C")
-        .arg(workdir)
-        .args(["push", remote])
+    let mut cmd = git_cmd::command(workdir);
+    cmd.args(["push", remote])
         .arg(format!("--force-with-lease=refs/heads/{branch}:{expected}"))
         .arg("--delete")
         .arg(format!("refs/heads/{branch}"));
-    exec(cmd, "git", "Push --delete")
+    exec(cmd, "git", "Push --delete", cancel)
 }
 
 /// Opens a pull request for the current branch with the GitHub CLI (`gh`,
 /// already signed in by the user: no token is handled here). The branch must
 /// have been pushed. `Ok` carries the URL of the pull request.
-pub fn create_pr(workdir: &Path, title: &str, body: &str, base: &str) -> Result<String, String> {
+pub fn create_pr(
+    workdir: &Path,
+    title: &str,
+    body: &str,
+    base: &str,
+    cancel: &Cancel,
+) -> Result<String, Failure> {
     let mut cmd = Command::new("gh");
     cmd.current_dir(workdir)
         .args([
@@ -97,7 +134,29 @@ pub fn create_pr(workdir: &Path, title: &str, body: &str, base: &str) -> Result<
         ])
         // Never ask questions on a terminal that does not exist.
         .env("GH_PROMPT_DISABLED", "1");
-    exec(cmd, "gh", "Pull request")
+    // `gh` asks git for the repository and the branch.
+    git_cmd::clean_env(&mut cmd);
+    exec(cmd, "gh", "Pull request", cancel)
+}
+
+/// Web page of the pull requests of `origin`, if its address tells it.
+pub fn pulls_page(workdir: &Path) -> Option<String> {
+    let repo = crate::repo::discover(workdir).ok()?;
+    let origin = repo.find_remote("origin").ok()?;
+    pulls_url(origin.url().ok()?)
+}
+
+/// `https://host/owner/repo/pulls` from the URL of a remote, without the
+/// credentials it may hold.
+fn pulls_url(url: &str) -> Option<String> {
+    let (host, path) = match url.split_once("://") {
+        Some((_, rest)) => rest.split_once('/')?,
+        // git@host:owner/repo
+        None => url.split_once(':')?,
+    };
+    let host = host.rsplit('@').next()?.split(':').next()?;
+    let path = path.trim_end_matches('/').trim_end_matches(".git");
+    (host.contains('.') && path.contains('/')).then(|| format!("https://{host}/{path}/pulls"))
 }
 
 /// Last `http(s)` URL of a text (the pull request link `gh` prints last).
@@ -235,7 +294,7 @@ pub fn explain(raw: &str) -> Option<&'static str> {
     }
 }
 
-fn exec(mut cmd: Command, program: &str, label: &str) -> Result<String, String> {
+fn exec(mut cmd: Command, program: &str, label: &str, cancel: &Cancel) -> Result<String, Failure> {
     // Never wait for a password on a terminal that does not exist.
     cmd.env("GIT_TERMINAL_PROMPT", "0").env("LC_ALL", "C");
     #[cfg(windows)]
@@ -244,8 +303,8 @@ fn exec(mut cmd: Command, program: &str, label: &str) -> Result<String, String> 
         // CREATE_NO_WINDOW: no console flashing up.
         cmd.creation_flags(0x0800_0000);
     }
-    let out = cmd.output().map_err(|e| {
-        if program == "gh" {
+    let ended = cancel::output(cmd, cancel).map_err(|e| {
+        Failure::Failed(if program == "gh" {
             if i18n::is_fr() {
                 format!(
                     "GitHub CLI (gh) introuvable : installez-le (cli.github.com) puis `gh auth login` ({e})"
@@ -260,8 +319,12 @@ fn exec(mut cmd: Command, program: &str, label: &str) -> Result<String, String> 
                 "{} {program}: {e}",
                 i18n::tr("could not launch", "impossible de lancer")
             )
-        }
+        })
     })?;
+    let out = match ended {
+        Ended::Done(out) => out,
+        Ended::Cancelled => return Err(Failure::Cancelled { moved: false }),
+    };
     // git writes its progress and summaries on stderr.
     let text = format!(
         "{}{}",
@@ -276,13 +339,13 @@ fn exec(mut cmd: Command, program: &str, label: &str) -> Result<String, String> 
             text
         })
     } else if text.is_empty() {
-        Err(format!(
+        Err(Failure::Failed(format!(
             "{label} {} ({})",
             i18n::tr("failed", "a échoué"),
             out.status
-        ))
+        )))
     } else {
-        Err(text)
+        Err(Failure::Failed(text))
     }
 }
 
@@ -328,22 +391,28 @@ mod tests {
 
         fs::write(a.join("f.txt"), "2").expect("write");
         git(&a, &["commit", "-am", "two"]);
-        assert!(run(&a, RemoteOp::Push).is_ok());
-        assert!(run(&b, RemoteOp::Fetch).is_ok());
-        assert!(run(&b, RemoteOp::Pull).is_ok());
+        assert!(run(&a, RemoteOp::Push, &Cancel::default()).is_ok());
+        assert!(run(&b, RemoteOp::Fetch, &Cancel::default()).is_ok());
+        assert!(run(&b, RemoteOp::Pull, &Cancel::default()).is_ok());
         assert_eq!(fs::read_to_string(b.join("f.txt")).expect("read"), "2");
 
         // A new branch is published with its upstream set.
         git(&b, &["checkout", "-b", "feature"]);
-        assert!(run(&b, RemoteOp::Push).is_err(), "no upstream yet");
-        assert!(run(&b, RemoteOp::PushNew).is_ok());
-        assert!(run(&b, RemoteOp::Push).is_ok(), "upstream now set");
+        assert!(
+            run(&b, RemoteOp::Push, &Cancel::default()).is_err(),
+            "no upstream yet"
+        );
+        assert!(run(&b, RemoteOp::PushNew, &Cancel::default()).is_ok());
+        assert!(
+            run(&b, RemoteOp::Push, &Cancel::default()).is_ok(),
+            "upstream now set"
+        );
 
         // A branch deleted on the remote disappears after a fetch.
         git(&a, &["push", "origin", "main:tmp"]);
-        assert!(run(&b, RemoteOp::Fetch).is_ok());
+        assert!(run(&b, RemoteOp::Fetch, &Cancel::default()).is_ok());
         git(&a, &["push", "origin", "--delete", "tmp"]);
-        assert!(run(&b, RemoteOp::Fetch).is_ok());
+        assert!(run(&b, RemoteOp::Fetch, &Cancel::default()).is_ok());
         let refs = Command::new("git")
             .arg("-C")
             .arg(&b)
@@ -354,7 +423,7 @@ mod tests {
 
         // A branch deleted on the remote from here (its tracking ref goes too).
         git(&a, &["push", "origin", "main:gone"]);
-        assert!(run(&b, RemoteOp::Fetch).is_ok());
+        assert!(run(&b, RemoteOp::Fetch, &Cancel::default()).is_ok());
         let tip = String::from_utf8_lossy(
             &Command::new("git")
                 .arg("-C")
@@ -378,10 +447,14 @@ mod tests {
         )
         .trim()
         .to_string();
-        let stale = delete_remote_branch(&b, "origin", "gone", &first).expect_err("lease");
+        let stale = delete_remote_branch(&b, "origin", "gone", &first, &Cancel::default())
+            .expect_err("lease")
+            .to_string();
         assert!(explain(&stale).is_some(), "{stale}");
-        assert!(delete_remote_branch(&b, "origin", "gone", &tip).is_ok());
-        assert!(delete_remote_branch(&b, "--upload-pack=x", "main", &tip).is_err());
+        assert!(delete_remote_branch(&b, "origin", "gone", &tip, &Cancel::default()).is_ok());
+        assert!(
+            delete_remote_branch(&b, "--upload-pack=x", "main", &tip, &Cancel::default()).is_err()
+        );
         let refs = Command::new("git")
             .arg("-C")
             .arg(&b)
@@ -421,7 +494,56 @@ https://github.com/a/b/pull/7
         let root = tmp("err");
         git(&root, &["init"]);
         // No remote configured.
-        assert!(run(&root, RemoteOp::Push).is_err());
+        assert!(run(&root, RemoteOp::Push, &Cancel::default()).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn github_pages_come_from_any_form_of_url() {
+        for url in [
+            "https://github.com/a/b.git",
+            "https://user:secret@github.com/a/b",
+            "git@github.com:a/b.git",
+            "ssh://git@github.com:22/a/b.git/",
+        ] {
+            assert_eq!(
+                pulls_url(url).as_deref(),
+                Some("https://github.com/a/b/pulls"),
+                "{url}"
+            );
+        }
+        // An alias of ~/.ssh/config, a folder: no page to open.
+        assert_eq!(pulls_url("git@work:a/b.git"), None);
+        assert_eq!(pulls_url("/srv/git/b.git"), None);
+        assert_eq!(pulls_url("C:\\git\\b.git"), None);
+    }
+
+    /// A remote that never answers (its `ssh` sleeps).
+    #[cfg(unix)]
+    #[test]
+    fn a_hanging_operation_is_cancelled() {
+        let root = tmp("cancel");
+        git(&root, &["init", "-b", "main"]);
+        git(&root, &["commit", "--allow-empty", "-m", "one"]);
+        git(
+            &root,
+            &["remote", "add", "origin", "ssh://example.invalid/x"],
+        );
+        git(&root, &["config", "core.sshCommand", "sleep 30 #"]);
+        git(&root, &["config", "branch.main.remote", "origin"]);
+        git(&root, &["config", "branch.main.merge", "refs/heads/main"]);
+        for op in [RemoteOp::Fetch, RemoteOp::Pull, RemoteOp::PushNew] {
+            let cancel = Cancel::default();
+            let asked = cancel.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                asked.request();
+            });
+            let started = std::time::Instant::now();
+            let result = run(&root, op, &cancel);
+            assert_eq!(result, Err(Failure::Cancelled { moved: false }), "{op:?}");
+            assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        }
         let _ = fs::remove_dir_all(&root);
     }
 }

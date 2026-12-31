@@ -1672,6 +1672,23 @@ pub fn button_primary(_: &Theme, status: button::Status) -> button::Style {
     }
 }
 
+/// "Cancel" of what runs: outlined in the primary colour, to be found at once.
+pub fn button_cancel(theme: &Theme, status: button::Status) -> button::Style {
+    let base = button_secondary(theme, status);
+    if status == button::Status::Disabled {
+        return base;
+    }
+    button::Style {
+        // Nearer to the text colour: small print, readable on light themes.
+        text_color: mix(p().primary, p().text, 0.25),
+        border: Border {
+            color: p().primary,
+            ..base.border
+        },
+        ..base
+    }
+}
+
 /// Destructive confirmation (delete a worktree): filled in the deletion red.
 pub fn button_danger(_: &Theme, status: button::Status) -> button::Style {
     let bg = match status {

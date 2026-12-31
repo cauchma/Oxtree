@@ -626,3 +626,65 @@ fn stale_change_diff_loaded_cannot_overwrite_fresher_diff() {
     assert_eq!(shown.lines.len(), 1);
     assert_eq!(shown.lines[0].text, "hello");
 }
+
+#[test]
+fn a_long_remote_operation_shows_its_bar_and_is_cancelled() {
+    let mut app = app("cancel-remote");
+    let _ = app.start_remote(RemoteOp::Push, "x".into());
+    // Quick operations: no bar.
+    assert!(app.running_shown().is_none());
+    let old = Duration::from_secs(10);
+    app.remote_run.as_mut().expect("run").age(old);
+    assert!(app.running_shown().is_some_and(|(_, r)| !r.stopping()));
+    drive(&mut app, [Message::Run(RunMsg::CancelRemote)]);
+    assert!(
+        app.running_shown()
+            .is_some_and(|(_, r)| r.stopping() && !r.stuck())
+    );
+    // Git still there long after: said, and "Try again" asks once more.
+    app.remote_run.as_mut().expect("run").age(old);
+    assert!(app.running_shown().is_some_and(|(_, r)| r.stuck()));
+    drive(&mut app, [Message::Run(RunMsg::CancelRemote)]);
+    assert!(app.running_shown().is_some_and(|(_, r)| !r.stuck()));
+    let cancelled = remote::Failure::Cancelled { moved: false };
+    drive(
+        &mut app,
+        [Message::RemoteDone(RemoteOp::Push, Err(cancelled))],
+    );
+    assert!(app.remote_busy.is_none() && app.running_shown().is_none());
+    assert!(matches!(
+        app.notice_action,
+        Some(NoticeAction::Cancelled(RemoteOp::Push, _))
+    ));
+}
+
+#[test]
+fn a_running_operation_takes_the_place_of_the_notice_shown() {
+    let mut app = app("cancel-held");
+    app.remote_notice = Some((true, "x".into()));
+    let _ = app.start_remote(RemoteOp::Fetch, "y".into());
+    assert!(app.running_shown().is_some());
+    // Escape closes the notice, never the operation.
+    escape(&mut app);
+    assert!(app.remote_notice.is_none());
+    assert!(app.remote_run.as_ref().is_some_and(|r| !r.stopping()));
+}
+
+#[test]
+fn a_long_console_command_replaces_the_prompt() {
+    let mut app = app("console-run");
+    app.console.run = Some(Running::new("git fetch".into()));
+    assert!(app.console.run_shown().is_none());
+    let run = app.console.run.as_mut().expect("run");
+    run.age(Duration::from_secs(1));
+    assert!(app.console.run_shown().is_some_and(|r| !r.stopping()));
+    drive(&mut app, [Message::Run(RunMsg::CancelConsole)]);
+    assert!(app.console.run_shown().is_some_and(Running::stopping));
+    app.console.output(&console::Output {
+        ok: false,
+        stdout: String::new(),
+        stderr: String::new(),
+        cancelled: true,
+    });
+    assert!(app.console.run_shown().is_none());
+}

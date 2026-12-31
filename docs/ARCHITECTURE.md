@@ -26,6 +26,7 @@ Au lancement, une tâche de fond ouvre le dépôt (`Repository::discover`), lit 
 | `src/i18n.rs` | Langue de l'interface (anglais par défaut, français en direct) | Aucune |
 | `src/console.rs` | Console Git : complétion (`git2`), découpage de la ligne, exécution de `git` sans terminal (ni pager, ni éditeur, ni invite de mot de passe), détection des commandes qui écrivent | Écriture et réseau sur action explicite (Entrée) |
 | `src/remote.rs` | `fetch --all --prune`, `pull --ff-only`, `push`, pull requests via `git` et `gh` | Réseau sur clic (avec les commandes tapées dans `console.rs`) |
+| `src/cancel.rs` | Exécution d'un processus annulable (réseau, console) : arrêt de `git` et des processus qu'il a lancés, durée affichée | Aucun par lui-même |
 | `src/settings.rs` | Persistance des préférences utilisateur hors du dépôt (`settings.ini`) | Config utilisateur uniquement |
 | `src/picker.rs` | Sélecteur de dossier natif (COM `IFileOpenDialog` sous Windows, `zenity`/`kdialog` sous Linux) | Aucune |
 | `src/theme.rs` | 19 palettes de thèmes (4 familles), polices embarquées, échelle visuelle et styles iced | Aucune |
@@ -33,7 +34,7 @@ Au lancement, une tâche de fond ouvre le dépôt (`Repository::discover`), lit 
 | `src/format.rs` | Dates relatives, initiales, troncature de chemins et recherche insensible à la casse | Aucune |
 | `src/logo.rs` | Rendu procédural du logo Oxtree (icône de fenêtre, `.ico` Windows) | Aucune |
 | `src/app.rs`, `src/app/*` | État iced, messages, `update`, composants (dont `worktrees`), raccourcis clavier et orchestration des tâches de fond | Orchestration |
-| `src/ui/*` | Vues pures par écran/panneau (`commit_list`, `detail`, `sidebar`, `search`, `changes`, `conflicts`, `projects`, `worktrees`, `stash`, `pr`, `console`, `settings`, `rules`, `merge_bar`, `branch_popup`, `minimap`, `graph_canvas`, `icons`) | Aucune |
+| `src/ui/*` | Vues pures par écran/panneau (`commit_list`, `detail`, `sidebar`, `search`, `changes`, `conflicts`, `projects`, `worktrees`, `stash`, `pr`, `console`, `settings`, `rules`, `merge_bar`, `branch_popup`, `minimap`, `graph_canvas`, `spinner`, `icons`) | Aucune |
 
 ## Décisions d'architecture (ADR)
 
@@ -47,7 +48,7 @@ Au lancement, une tâche de fond ouvre le dépôt (`Repository::discover`), lit 
 - **Décision** : un `scrollable` contenant un espaceur haut, uniquement les lignes visibles (± 12 lignes de marge) et un espaceur bas ; la position est suivie par `on_scroll`. Le graphe est dessiné dans un `canvas` unique superposé à la fenêtre visible.
 - **Conséquences** : le coût par frame est proportionnel à la hauteur de la fenêtre, jamais à la taille de l'historique (~0,7 s de chargement pour 50 000 commits en release).
 
-### ADR-003 — Lane 0 réservée à la chaîne principale de `HEAD`
+### ADR-003 — Lane 0 réservée à la ligne de `HEAD`
 - **Contexte** : garder la branche courante immédiatement repérable visuellement.
-- **Décision** : la chaîne des premiers parents de `HEAD` occupe toujours la lane 0 (gauche, couleur primaire du thème). Les autres branches prennent la première lane libre à partir de 1 et recyclent les lanes libérées.
+- **Décision** : la chaîne des premiers parents de `HEAD` occupe toujours la lane 0 (gauche, couleur primaire du thème). Les commits qui la prolongent au-dessus de `HEAD` (branche la plus récente en avance, upstream à puller) y restent aussi, dans leur propre couleur : rien ne diverge. Les autres branches prennent la première lane libre à partir de 1 (de 2 au-dessus de `HEAD` dans ce cas : la lane 1 y est gardée pour les modifications non commitées) et recyclent les lanes libérées.
 - **Conséquences** : graphe compact, stable et lisible ; les courbes de fork et de fusion sont tracées depuis la ligne de l'enfant.

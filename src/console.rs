@@ -8,16 +8,20 @@
 //! never waits for input (no pager, no editor, no password prompt).
 
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::Arc;
+use std::time::Duration;
 
 use git2::BranchType;
 use iced::widget::text_editor;
 
-use crate::changes::{self, ChangeKind};
+use crate::cancel::{self, Cancel, Ended, Running};
+use crate::changes::{self, ChangeKind, git_cmd};
 use crate::i18n;
 use crate::repo;
 
+/// See `Console::run_shown`.
+pub const RUN_SHOW_AFTER: Duration = Duration::from_millis(500);
 /// Lines kept in the output (the oldest go first).
 const MAX_LINES: usize = 5000;
 /// Lines kept from one command's output.
@@ -757,32 +761,42 @@ pub struct Output {
     pub ok: bool,
     pub stdout: String,
     pub stderr: String,
+    /// Stopped by the user.
+    pub cancelled: bool,
 }
 
 /// Runs `git <args>` in `workdir`, with no terminal: no pager, no editor
 /// (a commit without `-m` is aborted, a merge keeps its default message), no
 /// password prompt (the credential manager may still show its own window).
-pub fn run(workdir: &Path, args: &[String]) -> Output {
+pub fn run(workdir: &Path, args: &[String], cancel: &Cancel) -> Output {
     let mut cmd = Command::new("git");
     cmd.current_dir(workdir)
         .args(args)
-        .stdin(Stdio::null())
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_PAGER", "cat")
         .env("PAGER", "cat")
         .env("GIT_EDITOR", "true")
         .env("GIT_SEQUENCE_EDITOR", "true");
+    // Not `git_cmd::command`: git answers in the user's language here.
+    git_cmd::clean_env(&mut cmd);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         // CREATE_NO_WINDOW: no console flashing up.
         cmd.creation_flags(0x0800_0000);
     }
-    match cmd.output() {
-        Ok(out) => Output {
+    match cancel::output(cmd, cancel) {
+        Ok(Ended::Cancelled) => Output {
+            ok: false,
+            stdout: String::new(),
+            stderr: String::new(),
+            cancelled: true,
+        },
+        Ok(Ended::Done(out)) => Output {
             ok: out.status.success(),
             stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+            cancelled: false,
         },
         Err(e) => Output {
             ok: false,
@@ -791,6 +805,7 @@ pub fn run(workdir: &Path, args: &[String]) -> Output {
                 "{} git: {e}",
                 i18n::tr("could not launch", "impossible de lancer")
             ),
+            cancelled: false,
         },
     }
 }
@@ -805,6 +820,8 @@ pub enum LineKind {
     Err,
     /// The console's own messages.
     Hint,
+    /// One of them to notice: a cancelled command.
+    Warn,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -850,6 +867,8 @@ pub struct Console {
     pub at_launch: bool,
     /// A command is running (the next one waits).
     pub running: Option<String>,
+    /// The same command: its clock, and the way to cancel it.
+    pub run: Option<Running>,
     pub ctx: Option<Context>,
     /// `repo (branch)`, written before each command in the output.
     pub label: String,
@@ -948,6 +967,17 @@ impl Console {
 
     /// Output of a finished command.
     pub fn output(&mut self, out: &Output) {
+        let run = self.run.take();
+        if out.cancelled {
+            let clock = run.map(|r| r.clock()).unwrap_or_default();
+            let msg = if i18n::is_fr() {
+                format!("Commande annulée après {clock}. Ce que git avait déjà fait est conservé.")
+            } else {
+                format!("Command cancelled after {clock}. What git had already done is kept.")
+            };
+            self.push(LineKind::Warn, &msg);
+            return;
+        }
         let mut shown = 0;
         let mut cut = false;
         for (text, kind) in [
@@ -977,6 +1007,12 @@ impl Console {
         if !out.ok && shown == 0 {
             self.push(LineKind::Err, i18n::tr("git failed", "git a échoué"));
         }
+    }
+
+    /// The command that runs, once it lasts: its line takes the place of the
+    /// prompt, which would flicker for a quick one.
+    pub fn run_shown(&self) -> Option<&Running> {
+        self.run.as_ref().filter(|r| r.elapsed() >= RUN_SHOW_AFTER)
     }
 
     /// Takes the input line: console commands act here, git ones are returned
@@ -1067,12 +1103,13 @@ impl Console {
             Parsed::Git(args) => {
                 if self.running.is_some() {
                     self.hint(i18n::tr(
-                        "A command is still running: wait for it to finish.",
-                        "Une commande est encore en cours : attendez sa fin.",
+                        "A command is still running: wait for it to finish, or cancel it.",
+                        "Une commande est encore en cours : attendez sa fin ou annulez-la.",
                     ));
                     return Submit::Nothing;
                 }
                 self.running = Some(trimmed.to_string());
+                self.run = Some(Running::new(trimmed.to_string()));
                 Submit::Run(args)
             }
         }

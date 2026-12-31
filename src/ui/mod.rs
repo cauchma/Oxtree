@@ -17,6 +17,7 @@ mod rules;
 mod search;
 mod settings;
 pub(crate) mod sidebar;
+mod spinner;
 mod stash;
 mod worktrees;
 
@@ -27,8 +28,9 @@ use iced::widget::{
 };
 use iced::{Alignment, Element, Fill, Length, Padding, mouse};
 
-use crate::app::{App, LoadState, Loaded, Message, NoticeAction, PopupMsg, StashMsg};
+use crate::app::{App, LoadState, Loaded, Message, NoticeAction, PopupMsg, RunMsg, StashMsg};
 use crate::branch::SwitchTarget;
+use crate::cancel::Running;
 use crate::format;
 use crate::i18n;
 use crate::remote::RemoteOp;
@@ -66,6 +68,15 @@ pub fn panel_height(app: &App) -> f32 {
 /// Height of the result notice under the top bar (0 when there is none): one
 /// bar, or two when git's output is shown under the headline.
 pub fn notice_height(app: &App) -> f32 {
+    if let Some((_, run)) = app.running_shown() {
+        // The room of the notice it replaces, if any: nothing moves.
+        let tall = run.stuck()
+            || app
+                .remote_notice
+                .as_ref()
+                .is_some_and(|(_, msg)| !notice_parts(msg).1.is_empty());
+        return if tall { NOTICE_TALL_H } else { theme::BAR_H };
+    }
     match &app.remote_notice {
         None => 0.0,
         Some((_, msg)) if notice_parts(msg).1.is_empty() => theme::BAR_H,
@@ -103,6 +114,96 @@ fn notice_waiting<'a>(app: &App, label: &'a str) -> Element<'a, Message> {
         .width(Fill)
         .clip(true)
         .style(theme::filled(theme::p().panel_bg))
+        .into()
+}
+
+/// "Cancel" for what runs: greyed out while git stops, back if it does not.
+pub(crate) fn cancel_button<'a>(run: &Running, msg: RunMsg) -> Element<'a, Message> {
+    let ready = !run.stopping() || run.stuck();
+    labelled_button(
+        if run.stuck() {
+            i18n::tr("Try again", "Réessayer")
+        } else {
+            i18n::tr("Cancel", "Annuler")
+        },
+        theme::CONTROL_S,
+        ready.then_some(Message::Run(msg)),
+        theme::SANS_SEMIBOLD,
+    )
+    .style(theme::button_cancel)
+    .into()
+}
+
+/// A remote operation that lasts: what runs, for how long, and "Cancel".
+fn running_notice<'a>(app: &'a App, op: RemoteOp, run: &'a Running) -> Element<'a, Message> {
+    let line = |label: String, color| {
+        text(label)
+            .size(13)
+            .line_height(theme::lh(18.0))
+            .color(color)
+            .wrapping(Wrapping::None)
+    };
+    let mut lines = column![];
+    if run.stuck() {
+        lines = lines
+            .push(line(
+                i18n::tr("⚠ Could not stop git", "⚠ Impossible d'arrêter git").to_string(),
+                theme::p().error_text,
+            ))
+            .push(
+                text(i18n::tr(
+                    "The operation is still running. You can try again.",
+                    "L'opération continue. Vous pouvez réessayer.",
+                ))
+                .size(11)
+                .line_height(theme::lh(15.0))
+                .font(theme::MONO)
+                .color(theme::p().text_muted)
+                .wrapping(Wrapping::None),
+            );
+    } else {
+        let label = if run.stopping() {
+            match op {
+                RemoteOp::Fetch => i18n::tr("Cancelling fetch…", "Annulation du fetch…"),
+                RemoteOp::Pull => i18n::tr("Cancelling pull…", "Annulation du pull…"),
+                RemoteOp::Push | RemoteOp::PushNew => {
+                    i18n::tr("Cancelling push…", "Annulation du push…")
+                }
+                RemoteOp::PullRequest => i18n::tr(
+                    "Cancelling the pull request…",
+                    "Annulation de la pull request…",
+                ),
+                RemoteOp::DeleteBranch => {
+                    i18n::tr("Cancelling the deletion…", "Annulation de la suppression…")
+                }
+            }
+            .to_string()
+        } else {
+            run.label.clone()
+        };
+        lines = lines.push(line(label, theme::p().text_2));
+    }
+    let bar = row![
+        container(lines).width(Fill).clip(true),
+        text(run.clock())
+            .size(12)
+            .font(theme::MONO)
+            .color(theme::p().text_muted)
+            .wrapping(Wrapping::None),
+        cancel_button(run, RunMsg::CancelRemote),
+    ]
+    .spacing(8)
+    .height(Fill)
+    .align_y(Alignment::Center);
+    container(bar)
+        .padding(Padding::from([0.0, theme::PAD_X]))
+        .height(notice_height(app))
+        .width(Fill)
+        .style(theme::filled(if run.stuck() {
+            theme::p().del_gutter
+        } else {
+            theme::p().panel_bg
+        }))
         .into()
 }
 
@@ -521,6 +622,38 @@ fn labelled_button<'a, M: Clone + 'a>(
     .on_press_maybe(msg)
 }
 
+/// Side padding of Fetch, Pull and Push: more than the other buttons, for the
+/// arc shown while they run.
+const SYNC_PAD: f32 = 16.0;
+
+/// `text_button` (or `primary_button`) of the operation that runs: disabled,
+/// with a turning arc before its label (greyed out only, it looked frozen).
+/// As wide as at rest (`SYNC_PAD`), so that nothing moves.
+fn running_button<'a>(label: String, primary: bool) -> button::Button<'a, Message> {
+    const ARC: f32 = 10.0;
+    const GAP: f32 = 4.0;
+    let font = if primary {
+        theme::SANS_SEMIBOLD
+    } else {
+        theme::SANS
+    };
+    let content = row![
+        // One pixel up: in the middle of the letters, not of their line.
+        container(spinner::spinner(ARC, theme::p().primary)).padding(Padding::ZERO.bottom(2.0)),
+        text(label).size(13).font(font).wrapping(Wrapping::None),
+    ]
+    .spacing(GAP)
+    .align_y(Alignment::Center);
+    button(container(content).height(Fill).center_y(Fill))
+        .height(theme::CONTROL_M)
+        .padding(Padding::from([0.0, SYNC_PAD - (ARC + GAP) / 2.0]))
+        .style(if primary {
+            theme::button_primary
+        } else {
+            theme::button_secondary
+        })
+}
+
 /// Way back to the graph: flat, an arrow and a label, like the project and
 /// branch buttons of the top bar (issue #8: no more bordered "← …" button).
 pub(crate) fn back_button<'a, M: Clone + 'static>(label: &'a str, msg: M) -> Element<'a, M> {
@@ -897,17 +1030,14 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
     // Only one action is highlighted: Push, when there is something to push.
     let sync_button = |op: RemoteOp, label: String, primary: bool, hint: &'static str| {
         let running = busy.is_some_and(|b| b.label() == op.label());
-        let label = if running {
-            format!("{}…", op.label())
-        } else {
-            label
-        };
         let msg = enabled.then_some(Message::RemoteRun(op));
         tip(
-            if primary {
-                primary_button(label, theme::CONTROL_M, msg)
+            if running {
+                running_button(label, primary)
+            } else if primary {
+                primary_button(label, theme::CONTROL_M, msg).padding(Padding::from([0.0, SYNC_PAD]))
             } else {
-                text_button(label, theme::CONTROL_M, msg)
+                text_button(label, theme::CONTROL_M, msg).padding(Padding::from([0.0, SYNC_PAD]))
             },
             if (busy.is_some() || app.branch_busy) && !running {
                 i18n::tr(
@@ -919,8 +1049,8 @@ fn top_actions(app: &App, tier: Tier) -> (Element<'_, Message>, f32) {
             },
         )
     };
-    // The running label ("Fetch…") is one character longer.
-    width += button_w("Fetch…") + button_w("Pull…") + button_w(&push_label) + 1.0;
+    width += button_w("Fetch") + button_w("Pull") + button_w(&push_label) + 1.0;
+    width += 3.0 * 2.0 * (SYNC_PAD - 12.0);
     count += 3;
     actions = actions
         .push(sync_button(
@@ -1940,6 +2070,9 @@ fn notice_slot(app: &App) -> Element<'_, Message> {
 /// git's output in small print, and the next useful action. Fixed height
 /// (`notice_height`): long lines are cut, never wrapped.
 fn remote_notice(app: &App) -> Option<Element<'_, Message>> {
+    if let Some((op, run)) = app.running_shown() {
+        return Some(running_notice(app, op, run));
+    }
     let (ok, msg) = app.remote_notice.as_ref()?;
     if let Some(label) = app.notice_waiting() {
         return Some(notice_waiting(app, label));
@@ -1947,13 +2080,17 @@ fn remote_notice(app: &App) -> Option<Element<'_, Message>> {
     let (headline, detail) = notice_parts(msg);
     let cut = msg.lines().filter(|l| !l.trim().is_empty()).count() > 1 + detail.len();
     // Colour and a symbol: the state does not rely on colour alone.
-    let (mark, color, bg) = if *ok {
-        ("✓", theme::p().add, theme::p().panel_bg)
-    } else {
-        ("⚠", theme::p().error_text, theme::p().del_gutter)
+    let (mark, color, bg) = match &app.notice_action {
+        // Asked for by the user: neither a success nor an error.
+        Some(NoticeAction::Cancelled(RemoteOp::Fetch | RemoteOp::Pull, _)) => {
+            ("", theme::p().text_2, theme::p().panel_bg)
+        }
+        Some(NoticeAction::Cancelled(..)) => ("", theme::p().tag, theme::p().panel_bg),
+        _ if *ok => ("✓ ", theme::p().add, theme::p().panel_bg),
+        _ => ("⚠ ", theme::p().error_text, theme::p().del_gutter),
     };
     let mut lines = column![
-        text(format!("{mark} {headline}"))
+        text(format!("{mark}{headline}"))
             .size(13)
             .line_height(theme::lh(18.0))
             .color(color)
@@ -1984,6 +2121,22 @@ fn remote_notice(app: &App) -> Option<Element<'_, Message>> {
         .height(Fill)
         .align_y(Alignment::Center);
     match &app.notice_action {
+        Some(NoticeAction::Cancelled(op @ (RemoteOp::Fetch | RemoteOp::Pull), _)) => {
+            bar = bar.push(action(
+                i18n::tr("Run again", "Relancer"),
+                Message::RemoteRun(*op),
+            ));
+        }
+        Some(NoticeAction::Cancelled(RemoteOp::PullRequest, Some(url))) => {
+            bar = bar.push(action(
+                i18n::tr("Open GitHub", "Ouvrir GitHub"),
+                Message::OpenUrl(url.clone()),
+            ));
+        }
+        Some(NoticeAction::Cancelled(RemoteOp::PullRequest, None)) => {}
+        Some(NoticeAction::Cancelled(..)) => {
+            bar = bar.push(action("Fetch", Message::RemoteRun(RemoteOp::Fetch)));
+        }
         Some(NoticeAction::Url(url)) => {
             bar = bar
                 .push(action(
@@ -2224,9 +2377,10 @@ mod tests {
             + button_w("Merge…")
             + search
             + BAR_SEPARATOR_W
-            + button_w("Fetch…")
-            + button_w("Pull…")
+            + button_w("Fetch")
+            + button_w("Pull")
             + button_w("Publish")
+            + 3.0 * 2.0 * (SYNC_PAD - 12.0)
             + 1.0
             + button_w(pr)
             + theme::CONTROL_M

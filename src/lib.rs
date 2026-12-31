@@ -2,6 +2,7 @@
 
 pub mod app;
 pub mod branch;
+pub mod cancel;
 pub mod changes;
 pub mod commit_rules;
 pub mod console;

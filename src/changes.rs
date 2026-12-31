@@ -785,6 +785,7 @@ impl From<git_cmd::Failure> for CommitError {
         match e {
             git_cmd::Failure::Launch(_) => CommitError::Invalid(e.to_string()),
             git_cmd::Failure::Refused(text) => CommitError::Refused(text),
+            git_cmd::Failure::TimedOut(_) => CommitError::Refused(e.to_string()),
         }
     }
 }
@@ -1380,6 +1381,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
     fn head(dir: &Path) -> Option<Oid> {
         let repo = Repository::open(dir).expect("open");
         repo.head().ok().and_then(|h| h.target())

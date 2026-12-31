@@ -247,23 +247,26 @@ impl App {
                 c.running = true;
                 let (remote, branch, expected) =
                     (remote.clone(), branch.clone(), c.oid.to_string());
-                self.remote_busy = Some(RemoteOp::DeleteBranch);
-                self.hold_notice(if i18n::is_fr() {
+                let label = if i18n::is_fr() {
                     format!("Suppression de {branch} sur {remote}…")
                 } else {
                     format!("Deleting {branch} on {remote}…")
-                });
+                };
+                let (cancel, tick) = self.start_remote(RemoteOp::DeleteBranch, label);
                 let (r, b) = (remote.clone(), branch.clone());
-                Task::perform(
-                    background(move || remote::delete_remote_branch(&path, &r, &b, &expected)),
+                let work = Task::perform(
+                    background(move || {
+                        remote::delete_remote_branch(&path, &r, &b, &expected, &cancel)
+                    }),
                     move |r| {
                         Message::RemoteBranchDeleted(
                             remote.clone(),
                             branch.clone(),
-                            r.unwrap_or_else(|| Err(interrupted())),
+                            r.unwrap_or_else(|| Err(remote::Failure::Failed(interrupted()))),
                         )
                     },
-                )
+                );
+                Task::batch([work, tick])
             }
             BranchTarget::Switch(_) => self.confirm_switch(),
         }
@@ -314,9 +317,9 @@ impl App {
         &mut self,
         remote: &str,
         branch: &str,
-        result: Result<String, String>,
+        result: Result<String, remote::Failure>,
     ) -> Task<Message> {
-        self.remote_busy = None;
+        self.end_remote();
         self.branch_confirm = None;
         self.notice_action = None;
         match result {
@@ -329,7 +332,10 @@ impl App {
                 self.remote_notice = Some((true, format!("{headline}\n{text}")));
                 Task::batch([self.reload(), self.arm_notice()])
             }
-            Err(e) => {
+            Err(remote::Failure::Cancelled { moved }) => {
+                self.remote_cancelled(RemoteOp::DeleteBranch, moved)
+            }
+            Err(remote::Failure::Failed(e)) => {
                 let headline = match (remote::explain(&e), i18n::is_fr()) {
                     (Some(cause), true) => {
                         format!("Impossible de supprimer {branch} sur {remote}\u{a0}: {cause}")

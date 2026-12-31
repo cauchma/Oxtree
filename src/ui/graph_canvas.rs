@@ -41,6 +41,8 @@ pub struct WipNode {
     /// Centre of HEAD's node in canvas coordinates, if HEAD is displayed
     /// (possibly below the built rows); no line without it.
     pub head_y: Option<f32>,
+    /// Its lane (`Graph::wip_lane`).
+    pub lane: usize,
     /// Lane colour index of HEAD.
     pub color: usize,
     pub selected: bool,
@@ -154,20 +156,37 @@ impl GraphLayer<'_> {
         }
     }
 
-    /// Dashed line from the "Uncommitted changes" node down to HEAD's, on
-    /// lane 0 (`graph::layout` keeps it free above HEAD). One path for every
-    /// built row: the dashes run on without a break. Never bold.
+    /// Dashed line from the "Uncommitted changes" node down to HEAD's, on its
+    /// own lane (`graph::layout` keeps it free above HEAD), curving into
+    /// HEAD's row like a branch when that lane is not HEAD's. One path for
+    /// every built row: the dashes run on without a break. Never bold.
     fn draw_wip_line(&self, frame: &mut Frame, w: &WipNode) {
         let Some(head_y) = w.head_y else {
             return;
         };
-        let x = self.x0 + lane_x(0);
+        let (x, head_x) = (self.x0 + lane_x(w.lane), self.x0 + lane_x(0));
         let from = w.top + theme::ROW_H / 2.0 + theme::WIP_R + 1.0;
         if head_y <= from {
             return;
         }
+        let path = if w.lane == 0 {
+            Path::line(Point::new(x, from), Point::new(x, head_y))
+        } else {
+            // Same curve as a converging branch (`draw_edges`).
+            let top = head_y - theme::ROW_H / 2.0;
+            let bottom = head_y + theme::ROW_H / 2.0;
+            Path::new(|b| {
+                b.move_to(Point::new(x, from));
+                b.line_to(Point::new(x, top));
+                b.bezier_curve_to(
+                    Point::new(x, bottom - 24.0),
+                    Point::new(head_x, bottom - 28.0),
+                    Point::new(head_x, head_y),
+                );
+            })
+        };
         frame.stroke(
-            &Path::line(Point::new(x, from), Point::new(x, head_y)),
+            &path,
             Stroke {
                 line_dash: LineDash {
                     segments: &theme::WIP_LINE_DASH,
@@ -298,7 +317,7 @@ impl<Message> canvas::Program<Message> for GraphLayer<'_> {
             }
             // Nodes after every edge, so that no line crosses a node.
             if let Some(w) = self.wip.as_ref().filter(|w| w.built) {
-                Self::draw_wip_node(frame, self.x0 + lane_x(0), w, hovered == Some(0));
+                Self::draw_wip_node(frame, self.x0 + lane_x(w.lane), w, hovered == Some(0));
             }
             for (i, r) in self.rows.iter().enumerate() {
                 self.draw_node(
