@@ -84,7 +84,6 @@ mod win {
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use std::path::{Path, PathBuf};
 
-    use crate::i18n;
     use std::ptr::null_mut;
 
     type Hresult = i32;

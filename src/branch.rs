@@ -137,6 +137,10 @@ pub fn delete(
 /// `ENOTEMPTY`, causing libgit2's `branch.delete()` to fail when pruning
 /// parent directories of slash-separated branch names.
 #[cfg(windows)]
+#[allow(
+    clippy::permissions_set_readonly_false,
+    reason = "world-writable on Unix only"
+)]
 fn clear_readonly_ref_dirs(repo: &Repository, name: &str) {
     let Some(parent) = Path::new(name).parent() else {
         return;

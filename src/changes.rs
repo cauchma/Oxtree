@@ -1381,6 +1381,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
     fn head(dir: &Path) -> Option<Oid> {
         let repo = Repository::open(dir).expect("open");
         repo.head().ok().and_then(|h| h.target())

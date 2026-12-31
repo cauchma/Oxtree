@@ -122,6 +122,10 @@ enum Phase {
 }
 
 #[derive(Debug, Clone)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "a few messages in a developer tool"
+)]
 enum Event {
     Inner(Message),
     Frame,

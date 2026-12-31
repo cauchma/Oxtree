@@ -170,12 +170,14 @@ pub(crate) fn drain(pipe: Option<impl Read + Send + 'static>) -> std::thread::Jo
     })
 }
 
-/// Test repositories: the user's global hooks and signing stay out.
+/// Test repositories: the user's global hooks and signing stay out, and so
+/// does the CRLF conversion Git for Windows turns on.
 #[cfg(test)]
 pub(crate) fn isolate(repo: &git2::Repository) {
     let mut cfg = repo.config().expect("config");
     cfg.set_bool("commit.gpgsign", false).expect("gpgsign");
     cfg.set_bool("tag.gpgsign", false).expect("tag gpgsign");
+    cfg.set_bool("core.autocrlf", false).expect("autocrlf");
     let hooks = repo.path().join("hooks");
     cfg.set_str("core.hooksPath", &hooks.to_string_lossy())
         .expect("hooksPath");
