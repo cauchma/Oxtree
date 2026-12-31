@@ -11,7 +11,8 @@ Ce document recense les principaux choix d'implémentation, compromis UX et limi
 ## Graphe et historique
 - **Parcours** : `revwalk` depuis `HEAD`, toutes les branches locales/distantes (hors `*/HEAD`) et les tags. Les stashes sont listés dans la barre latérale sans polluer le graphe principal (toujours vrai avec la gestion des stashes : ils s'ouvrent dans le panneau de détail).
 - **Largeur adaptative du graphe** : la colonne graphe s'ajuste dynamiquement aux lanes visibles à l'écran (entre 80 px et 420 px), tout en restant redimensionnable à la souris (double-clic pour réinitialiser).
-- **Mode « Branche courante seule » (`Ctrl+H`)** : recalcule un sous-graphe propre (`graph::subgraph`) contenant uniquement les commits qui impactent la branche courante et son upstream, afin de conserver des tracés exacts.
+- **Ordre des commits** : branche par branche (`Sort::TOPOLOGICAL`, même ordre que `git log --topo-order`), la plus récente d'abord. Les dates ne sont donc pas strictement décroissantes.
+- **Mode « Branche courante seule » (`Ctrl+H`)** : recalcule un sous-graphe propre (`graph::subgraph`) contenant uniquement les commits qui impactent la branche courante et son upstream, afin de conserver des tracés exacts. Décoché au premier lancement ; le choix est ensuite gardé.
 - **Diffs et performances** : détection des renommages activée ; diff texte plafonné pour préserver la fluidité sur les très gros fichiers ; minimap interactive (14 px) affichée dès que le diff dépasse la hauteur du volet.
 
 ## Staging partiel et conflits

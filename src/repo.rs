@@ -319,12 +319,23 @@ pub fn load(path: &Path) -> Result<RepoData, RepoError> {
 
     // Revwalk from every ref and HEAD.
     let mut walk = repo.revwalk()?;
-    walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME)?;
-    let mut pushed = HashSet::new();
-    for oid in raw_refs.iter().map(|r| r.oid).chain(head_oid) {
-        if pushed.insert(oid) {
-            walk.push(oid)?;
-        }
+    // Branch by branch (`git log --topo-order`), not by date: under a merge
+    // come the commits it brought, instead of those of other branches made at
+    // the same time.
+    walk.set_sorting(Sort::TOPOLOGICAL)?;
+    // The latest branch comes first: given last, as libgit2 starts from the
+    // last tip it was given.
+    let mut tips: Vec<(i64, Oid)> = raw_refs
+        .iter()
+        .map(|r| r.oid)
+        .chain(head_oid)
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .map(|oid| Ok((repo.find_commit(oid)?.time().seconds(), oid)))
+        .collect::<Result<_, git2::Error>>()?;
+    tips.sort_unstable();
+    for (_, oid) in tips {
+        walk.push(oid)?;
     }
     let oids: Vec<Oid> = walk.collect::<Result<_, _>>()?;
     let index_of: HashMap<Oid, usize> = oids.iter().enumerate().map(|(i, o)| (*o, i)).collect();
@@ -1054,5 +1065,32 @@ mod upstream_tests {
         };
         assert_eq!(remote_of("team/one/feat/x").as_deref(), Some("team/one"));
         assert_eq!(remote_of("stray/y"), None);
+    }
+
+    /// Two branches worked on in turn, then merged: each one's commits stay
+    /// together, those the merge brought first.
+    #[test]
+    fn commits_are_listed_branch_by_branch() {
+        let mut t = testutil::TempRepo::new("topo");
+        let base = t.commit(None, "base", &[], &[]);
+        let m1 = t.commit(None, "m1", &[base], &[]);
+        let f1 = t.commit(None, "f1", &[base], &[]);
+        let m2 = t.commit(None, "m2", &[m1], &[]);
+        let f2 = t.commit(None, "f2", &[f1], &[]);
+        t.commit(Some("refs/heads/main"), "merge", &[m2, f2], &[]);
+        t.repo.set_head("refs/heads/main").expect("head");
+        let data = load(&t.dir).expect("load");
+        let order: Vec<&str> = data.commits.iter().map(|c| c.summary.as_str()).collect();
+        assert_eq!(order, ["merge", "f2", "f1", "m2", "m1", "base"]);
+
+        // Branches not merged: the latest first, whatever their names.
+        t.commit(Some("refs/heads/a-old"), "old", &[base], &[]);
+        t.commit(Some("refs/heads/z-new"), "new", &[base], &[]);
+        let data = load(&t.dir).expect("load");
+        let order: Vec<&str> = data.commits.iter().map(|c| c.summary.as_str()).collect();
+        assert_eq!(
+            order,
+            ["new", "old", "merge", "f2", "f1", "m2", "m1", "base"]
+        );
     }
 }
