@@ -67,7 +67,7 @@ Prérequis : [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install 
 - **Règles de message de commit** : un fichier `.oxtree/commit-rules` versionné dans le dépôt normalise les messages de l'équipe (Conventional Commits, longueurs, ligne de ticket `Refs PROJ-42` pré-remplie depuis la branche, motifs). Les problèmes s'affichent sous le sujet, **Tab** complète le type ; selon le réglage, ils bloquent le commit ou avertissent. Le lien « Règles du dépôt › » ouvre l'éditeur des règles (aussi dans Réglages › Projet) : désactivation sur son ordinateur, modification du fichier en gardant ses commentaires. Exemple : [`.oxtree/commit-rules`](.oxtree/commit-rules).
 - **Conflits de fusion** : résolution par **blocs** ou en **trois colonnes**, avec vérification des marqueurs restants.
 - **Projets & worktrees (`Ctrl+O`)** : dépôts récents, liste/ouverture/création/suppression sécurisée des worktrees. Un dossier qui n'est pas un dépôt peut être initialisé (`git init`) d'un clic depuis le message d'erreur.
-- **Console Git (``Ctrl+` ``)** : panneau en bas ou en plein écran pour taper des commandes `git …` dans le projet ouvert, avec complétion **Tab** (sous-commandes, branches locales et distantes, tags, remotes, fichiers modifiés ou suivis, options) et historique **↑ / ↓** ; fermée au lancement par défaut ; dans les Réglages, on peut l'ouvrir au lancement et désactiver les suggestions pendant la frappe (Tab reste). Uniquement git, pas un shell système ; le graphe, les branches et les modifications se rafraîchissent après chaque commande qui écrit.
+- **Console Git (``Ctrl+` ``, `Ctrl+²` en AZERTY)** : panneau en bas ou en plein écran pour taper des commandes `git …` dans le projet ouvert, avec complétion **Tab** (sous-commandes, branches locales et distantes, tags, remotes, fichiers modifiés ou suivis, options) et historique **↑ / ↓** ; fermée au lancement par défaut ; dans les Réglages, on peut l'ouvrir au lancement et désactiver les suggestions pendant la frappe (Tab reste). Uniquement git, pas un shell système ; le graphe, les branches et les modifications se rafraîchissent après chaque commande qui écrit.
 - **Synchronisation** : Fetch (`--all --prune`), Pull (`--ff-only`), Push (publie aussi une branche sans upstream) et Pull Request (via le CLI `gh`), toujours sur clic uniquement. Une opération qui dure s'annule depuis la barre sous le menu.
 - **19 thèmes intégrés** : 4 familles (Classiques, Haut contraste, Doux, Originaux), choisis dans Réglages ou dans le menu de la barre d'état (↑ / ↓ pour les essayer en direct, Entrée pour garder, Échap pour annuler) ; préférences, tailles de volets et géométrie de fenêtre conservées entre sessions (`%APPDATA%\Oxtree\settings.ini` / `~/.config/oxtree/settings.ini`).
 
@@ -78,6 +78,8 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 ```
+
+Ces trois vérifications tournent aussi sur GitHub Actions, à chaque pull request et à chaque push sur `main` (format sous Linux, clippy et tests sous Linux et Windows) ; une release n'est publiée que si elles passent.
 
 Architecture et choix techniques : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/DECISIONS.md](docs/DECISIONS.md) · [docs/STACK.md](docs/STACK.md).
 
